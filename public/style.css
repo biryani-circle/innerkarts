@@ -1,0 +1,90 @@
+:root {
+  --red: #ff4d43;
+  --blue: #3d8bff;
+  --ink: #142033;
+  --panel: rgba(12, 22, 40, 0.72);
+  --gold: #ffd23f;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #8fcaff; font-family: 'Nunito', system-ui, sans-serif; color: #fff; user-select: none; }
+#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.hidden { display: none !important; }
+kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 2px; border-radius: 5px; background: #fff; color: var(--ink); font: 800 12px 'Nunito', sans-serif; box-shadow: 0 2px 0 #9bb; text-align: center; }
+
+/* Join screen */
+.screen { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px;
+  background: radial-gradient(ellipse at 50% 30%, #bfe6ff 0%, #6fb5f5 55%, #3a7fd6 100%); z-index: 10; }
+.card { width: min(440px, 100%); background: rgba(255, 255, 255, 0.95); color: var(--ink); border-radius: 22px; padding: 28px 28px 22px; box-shadow: 0 18px 0 rgba(20, 40, 80, 0.25), 0 30px 60px rgba(0, 0, 0, 0.25); text-align: center; }
+h1 { font: 400 54px/0.9 'Lilita One', sans-serif; margin: 0; color: var(--gold); -webkit-text-stroke: 2px var(--ink); text-shadow: 0 5px 0 var(--ink); letter-spacing: 1px; }
+h1 span { display: block; color: #fff; font-size: 40px; }
+.sub { margin: 12px 0 18px; font-weight: 800; color: #3a5a86; }
+.card label { display: block; text-align: left; font-weight: 800; font-size: 13px; color: #3a5a86; }
+#name { display: block; width: 100%; margin-top: 6px; padding: 12px 14px; font: 800 18px 'Nunito', sans-serif; border: 3px solid #cfe0f5; border-radius: 12px; outline: none; color: var(--ink); }
+#name:focus { border-color: var(--blue); }
+.teams { display: flex; gap: 8px; margin: 14px 0; }
+.teams label { flex: 1; text-align: center; cursor: pointer; }
+.teams input { display: none; }
+.teams span { display: block; padding: 10px 0; border-radius: 12px; border: 3px solid #cfe0f5; font: 400 18px 'Lilita One', sans-serif; color: #6a7f9c; }
+.t-red input:checked + span { background: var(--red); border-color: #b3261e; color: #fff; }
+.t-blue input:checked + span { background: var(--blue); border-color: #1f5bc0; color: #fff; }
+.t-auto input:checked + span { background: var(--ink); border-color: var(--ink); color: #fff; }
+#play { width: 100%; padding: 14px; border: 0; border-radius: 14px; background: var(--gold); color: var(--ink); font: 400 30px 'Lilita One', sans-serif; cursor: pointer; box-shadow: 0 6px 0 #c99a00; transition: transform 0.08s; }
+#play:hover { transform: translateY(-2px); }
+#play:active { transform: translateY(4px); box-shadow: 0 2px 0 #c99a00; }
+.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin: 18px 0 8px; font-size: 12px; font-weight: 800; color: #3a5a86; text-align: left; }
+.hint { font-size: 12px; color: #6a7f9c; margin: 8px 0 0; }
+
+/* HUD */
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+#scorebar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: stretch; filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.25)); }
+#scorebar .team { display: flex; align-items: center; gap: 10px; padding: 4px 16px; font: 400 36px 'Lilita One', sans-serif; }
+#scorebar .red { background: var(--red); border-radius: 14px 0 0 14px; }
+#scorebar .blue { background: var(--blue); border-radius: 0 14px 14px 0; }
+#timer { background: var(--ink); padding: 6px 14px; font: 400 26px 'Lilita One', sans-serif; display: flex; align-items: center; min-width: 86px; justify-content: center; }
+.flagstate { font-size: 20px; min-width: 24px; text-align: center; }
+#minimap { position: absolute; top: 12px; right: 12px; width: 216px; height: 132px; border-radius: 12px; background: rgba(12, 30, 60, 0.45); border: 2px solid rgba(255, 255, 255, 0.5); }
+#feed { position: absolute; top: 156px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.feed-item { background: var(--panel); padding: 4px 10px; border-radius: 8px; font-weight: 800; font-size: 14px; animation: fadein 0.2s; }
+.feed-item .r { color: #ff8a83; } .feed-item .b { color: #8fbaff; }
+#announce { position: absolute; top: 22%; left: 0; right: 0; text-align: center; font: 400 40px 'Lilita One', sans-serif; text-shadow: 0 4px 0 rgba(0, 0, 0, 0.45); opacity: 0; transition: opacity 0.25s; padding: 0 16px; }
+#announce.show { opacity: 1; }
+#carry { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); background: var(--gold); color: var(--ink); font: 400 20px 'Lilita One', sans-serif; padding: 6px 16px; border-radius: 10px; animation: pulse 0.8s infinite alternate; white-space: nowrap; }
+#bottom { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 12px; align-items: flex-end; }
+#health { position: relative; width: 240px; height: 30px; border-radius: 10px; background: rgba(0, 0, 0, 0.5); border: 3px solid #fff; overflow: hidden; }
+#hp-fill { position: absolute; inset: 0; width: 100%; background: linear-gradient(#7dff6b, #2fc22a); transition: width 0.15s; }
+#hp-fill.low { background: linear-gradient(#ff8a6b, #e0352a); }
+#hp-text { position: absolute; inset: 0; display: grid; place-items: center; font: 400 20px 'Lilita One', sans-serif; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.5); }
+#weapon { display: flex; align-items: center; gap: 10px; background: var(--panel); padding: 8px 14px 8px 8px; border-radius: 14px; border: 3px solid rgba(255, 255, 255, 0.6); }
+#weapon.has { border-color: var(--gold); }
+#w-icon { width: 52px; height: 52px; border-radius: 10px; background: rgba(255, 255, 255, 0.15); display: grid; place-items: center; font-size: 32px; }
+#w-slot { position: relative; }
+#w-count { position: absolute; right: -6px; bottom: -6px; min-width: 22px; padding: 0 5px; border-radius: 11px; background: var(--gold); color: var(--ink); font: 400 15px/22px 'Lilita One', sans-serif; text-align: center; }
+#w-count:empty { display: none; }
+#weapon.busy #w-icon { animation: busy 0.5s infinite alternate; }
+@keyframes busy { to { background: rgba(255, 210, 63, 0.45); } }
+#w-text { display: flex; flex-direction: column; }
+#w-name { font: 400 20px 'Lilita One', sans-serif; }
+#w-ammo { font-size: 13px; font-weight: 800; opacity: 0.85; }
+#respawn { position: absolute; top: 40%; left: 0; right: 0; text-align: center; font: 400 64px 'Lilita One', sans-serif; color: var(--gold); text-shadow: 0 5px 0 var(--ink); }
+#respawn span { display: block; font-size: 26px; color: #fff; }
+#dmg { position: absolute; inset: 0; box-shadow: inset 0 0 120px 30px rgba(255, 0, 0, 0.7); opacity: 0; transition: opacity 0.3s; }
+#scoreboard { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(720px, calc(100% - 32px)); background: rgba(12, 22, 40, 0.88); border-radius: 18px; padding: 18px 20px; border: 3px solid rgba(255, 255, 255, 0.4); }
+#scoreboard h2 { margin: 0 0 12px; text-align: center; font: 400 34px 'Lilita One', sans-serif; }
+#scoreboard .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+#scoreboard table { width: 100%; border-collapse: collapse; font-weight: 800; }
+#scoreboard th { text-align: right; padding: 6px 8px; font: 400 18px 'Lilita One', sans-serif; }
+#scoreboard th:first-child, #scoreboard td:first-child { text-align: left; }
+#scoreboard .red th { background: var(--red); } #scoreboard .blue th { background: var(--blue); }
+#scoreboard td { padding: 5px 8px; text-align: right; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+#scoreboard tr.me td { background: rgba(255, 210, 63, 0.22); }
+#scoreboard .bot { font-size: 10px; background: rgba(255, 255, 255, 0.2); padding: 1px 5px; border-radius: 4px; margin-left: 4px; vertical-align: middle; }
+#sb-foot { text-align: center; margin: 12px 0 0; font-weight: 800; opacity: 0.85; }
+@keyframes fadein { from { opacity: 0; transform: translateX(20px); } }
+@keyframes pulse { to { transform: translateX(-50%) scale(1.06); } }
+@media (max-width: 700px) {
+  #minimap { width: 144px; height: 88px; }
+  #feed { top: 108px; }
+  #health { width: 150px; }
+  #announce { font-size: 28px; }
+  #scorebar .team { font-size: 28px; padding: 2px 10px; }
+}

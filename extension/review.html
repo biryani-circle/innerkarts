@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kart Scope · Run review</title>
+  <link rel="stylesheet" href="review.css">
+  <script type="module" src="review.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="icon128.png" alt="" width="36" height="36">Kart Scope</div>
+    <span id="date">Smash Karts</span>
+    <nav id="exports" hidden>
+      <button id="frame">Save frame</button>
+      <a id="csv">Export CSV</a>
+      <a class="primary" id="download">Save video ↓</a>
+    </nav>
+  </header>
+  <p role="alert" id="warning" hidden></p>
+  <section id="welcome" hidden>
+    <h1>Record a drive</h1>
+    <p>Open <a href="https://smashkarts.io/">Smash Karts</a> and click the Kart Scope icon. Wait for REC, then hold W from a standstill on a straight stretch.</p>
+    <p>Click again to stop and open your replay. Each recording ends after three minutes. Only the latest run is kept in this Chrome profile.</p>
+  </section>
+  <main hidden>
+    <section class="player">
+      <div class="stage">
+        <video controls playsinline muted></video>
+        <div class="keys" aria-label="Driving inputs">
+          <kbd data-code="KeyW">W</kbd><kbd data-code="KeyA">A</kbd><kbd data-code="KeyS">S</kbd><kbd data-code="KeyD">D</kbd>
+          <kbd data-code="ShiftLeft ShiftRight">Shift</kbd><kbd data-code="Space">Space</kbd>
+          <kbd data-code="ArrowLeft">←</kbd><kbd data-code="ArrowUp">↑</kbd><kbd data-code="ArrowDown">↓</kbd><kbd data-code="ArrowRight">→</kbd>
+        </div>
+      </div>
+      <div class="row transport">
+        <time id="clock"></time>
+        <output id="held"></output>
+        <button id="back">−0.05s</button>
+        <button id="forward">+0.05s</button>
+        <select id="rate" aria-label="Playback speed">
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+        </select>
+      </div>
+    </section>
+    <aside>
+      <div class="numbers">
+        <div><label>Screen motion</label><strong id="speed"></strong> px/s</div>
+        <div><label>Acceleration</label><strong id="accel"></strong> px/s²</div>
+      </div>
+      <div class="row"><h2>W presses <span id="count"></span></h2><button id="all">Full run</button></div>
+      <p class="hint">Select a press to inspect its first 3 seconds.</p>
+      <div id="holds"></div>
+    </aside>
+    <section class="timeline">
+      <div class="row"><h2>Motion over time</h2><div class="legend"><span>Motion</span><span>Acceleration</span><span>W held</span></div></div>
+      <div id="plot"><canvas></canvas><div id="cursor"></div></div>
+    </section>
+    <footer>
+      <div>
+        <p>Estimates follow scenery in the video. Turns, zoom, impacts and other karts affect the readings. Gaps mean too few features matched.</p>
+        <p>Only the latest recording is stored in Chrome. Save the video and CSV before recording again.</p>
+      </div>
+      <button id="clear">Delete run</button>
+    </footer>
+  </main>
+</body>
+</html>

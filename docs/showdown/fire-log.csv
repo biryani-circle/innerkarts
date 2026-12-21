@@ -1,0 +1,36 @@
+space_down_ms,space_up_ms,held_ms,association,icon_start_s_approx,icon_end_s_approx,reading
+39224,39432,208,Pre-drive,,,No weapon visible
+40431,40644,213,Pre-drive,,,No weapon visible
+40934,41127,193,Pre-drive,,,No weapon visible
+41589,41738,149,Pre-drive,,,No weapon visible
+41997,42157,160,Pre-drive,,,No weapon visible
+47484,47667,183,Nuke,45.47,47.53,One smoke trail
+50783,50946,163,Snowball Blaster,47.7,50.83,Ice effect close to wall
+52687,52822,135,Spiky-Go-Round,50.93,58.87,Slot stays active through countdown
+60864,61013,149,Mines,58.87,61.3,Three rear drops
+62845,63010,165,Bullets,62.3,64.53,Nine groups
+67030,67553,523,Lob Sentry,66.27,67.6,Aim markers then launch
+71845,71951,106,Nuke,70.37,71.87,Single shot
+74860,75013,153,Rockets,73.67,74.9,Triple salvo
+78985,79163,178,Nuke,76.8,79.03,Explosion at ramp
+84174,84327,153,Nuke,83.37,84.2,From center platform
+87745,87895,150,Rockets,86.83,87.77,Triple salvo
+91301,91435,134,Bullets,89.97,92.97,Fired while S held
+97031,98516,1485,Lob-Grenuke,94.5,97.83,Leaves before key release
+103018,103631,613,Lob-Grenuke,102.2,103.67,Sticks to striped barrier
+103646,103781,135,Repeat input,,,Second tap 15 ms after prior release. No second launch confirmed
+108330,108611,281,Nuke,106.77,108.37,Between center walls
+112182,113129,947,Cannonballs,110.9,113.5,Arc near wall
+117417,117597,180,Rockets,117.1,117.47,Volley at blue side
+119818,120761,943,Lob Sentry,118.53,120.8,Flying unit visible at 126.8
+124001,124137,136,Rockets,123.6,124.03,Volley down striped lane
+125788,125922,134,Lob-Grenuke,125.37,125.97,Short lob
+126012,126462,450,Repeat input,,,Slot already clear
+128072,128310,238,Snowball Blaster,127.6,128.1,Three ice trails
+130648,131862,1214,Cannonballs,130.17,132.2,Arcing volley down to orange floor
+134128,134337,209,Bullets,133.53,135.8,Nine groups
+136813,136947,134,Nuke,135.9,136.83,At red medallion
+140623,140802,179,Rockets,140.13,140.67,From red lane
+142097,142423,326,Mines,141.17,142.57,Staggered rear drops
+146998,147238,240,Snowball Blaster,146.5,147.03,Ice trails
+149684,149910,226,Machine Gun,149.0,153.37,175 counter runs after key release

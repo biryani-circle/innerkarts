@@ -1,0 +1,20 @@
+{
+  "name": "innerkarts",
+  "version": "1.0.0",
+  "description": "Multiplayer kart-battle Capture the Flag on Showdown and Stormspire Isles, with bots.",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "simtest": "node server/simtest.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "three": "0.160.0",
+    "ws": "8.18.0"
+  }
+}

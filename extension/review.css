@@ -1,0 +1,77 @@
+:root {
+  color-scheme: dark;
+  --lime: #c1fa62;
+  --ice: #69dafa;
+  --line: #2c333b;
+  --muted: #a6afbb;
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #0d1014;
+  color: #f3f6fa;
+}
+* {box-sizing:border-box}
+[hidden] {display:none !important}
+body {width:min(1280px,94%);margin:0 auto}
+header,.row,footer,.brand,nav,.keys,.legend {display:flex;align-items:center;gap:10px}
+header {min-height:86px;gap:20px;flex-wrap:wrap;padding:14px 0}
+.brand {font-size:21px;font-weight:800;letter-spacing:-.8px}
+#date,footer,#welcome p {color:var(--muted)}
+nav {margin-left:auto}
+button,select,nav a {
+  cursor:pointer;border:1px solid #3a424d;border-radius:8px;
+  padding:8px 14px;background:#20262e;color:inherit;
+  font-family:inherit;font-weight:600;
+  text-decoration:none;font-size:13px;line-height:18px
+}
+button:hover,nav a:hover,select:hover {border-color:var(--lime)}
+.primary {color:#122000;background:var(--lime);border-color:var(--lime)}
+.primary:hover {background:#d8ff96}
+#warning {background:#403119;color:#ffd680;border-radius:10px;padding:14px}
+#welcome {max-width:540px;margin:14vh auto;font-size:17px;line-height:1.65}
+#welcome a {color:var(--lime)}
+main {display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px}
+.player,aside,.timeline {border-radius:16px;background:#161b21;border:1px solid var(--line);overflow:hidden}
+.stage {position:relative;background:#040506}
+video {width:100%;height:clamp(315px,44vh,620px);display:block}
+.keys {position:absolute;left:50%;top:12px;transform:translateX(-50%);gap:4px;pointer-events:none}
+kbd {border:1px solid #ffffff42;background:#12171edb;min-width:28px;padding:4px 6px;text-align:center;border-radius:6px;font:bold 13px/18px monospace}
+kbd.on {background:var(--lime);color:#101510;border-color:var(--lime)}
+.row,footer {justify-content:space-between}
+.transport {padding:11px 16px;gap:6px;flex-wrap:wrap}
+.transport button,select,#all {padding:5px 9px}
+time,.numbers strong,#holds button {font-variant-numeric:tabular-nums}
+time {font-size:14px}
+#held {margin-right:auto;color:var(--lime);font-variant-numeric:tabular-nums}
+.hint {margin:8px 0 0;color:var(--muted);font-size:12px}
+aside {padding:20px;display:flex;flex-direction:column}
+.numbers {display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:20px;color:var(--muted);font-size:12px}
+label {display:block;font-weight:500;font-size:14px}
+.numbers strong {font-size:30px;letter-spacing:-1px;color:var(--lime);font-weight:650}
+#accel {color:var(--ice)}
+h2 {font-size:16px;letter-spacing:-.3px;margin:0}
+#count {font-size:14px;color:var(--muted);margin-left:5px}
+#holds {overflow:auto;flex:1 1 0;margin-top:10px;color:var(--muted);scrollbar-width:thin}
+#holds button {display:grid;grid-template-columns:34px 1fr auto;width:100%;margin:4px 0;text-align:left;background:transparent;color:var(--muted);border-color:transparent;padding:10px}
+#holds b {color:white}
+#holds button:hover {background:#212832}
+#holds button.selected {background:#263521;border-color:#628242;color:var(--lime)}
+.timeline,footer {grid-column:1/-1}
+.timeline {padding:16px 20px 10px}
+.legend {gap:15px;color:#c4ccd6;font-size:12px}
+.legend span:before {content:'';display:inline-block;width:10px;height:3px;background:var(--lime);vertical-align:middle;margin-right:6px}
+.legend span:nth-child(2):before {background:var(--ice)}
+.legend span:last-child:before {height:10px;background:#445638;border-radius:2px}
+#plot {position:relative;margin-top:8px}
+canvas {display:block;width:100%;height:190px;cursor:crosshair;touch-action:none}
+#cursor {position:absolute;top:8px;bottom:24px;width:1px;background:#fff;pointer-events:none}
+#cursor:before {content:'';position:absolute;top:-3px;left:-3px;width:7px;height:7px;border-radius:100%;background:white}
+footer {padding:0 2px 20px;font-size:13px}
+footer p {margin:3px 0}
+#clear {flex-shrink:0;background:transparent;color:#ffaaaa}
+@media(max-width:940px) {
+  main {grid-template-columns:1fr}
+  aside {height:300px}
+  .numbers {padding-bottom:8px;margin-bottom:10px}
+  header {gap:10px}
+  .timeline .row {flex-wrap:wrap}
+  nav {flex-wrap:wrap}
+}

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en" data-arena="showdown">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Inner Karts</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+  <script type="importmap">{ "imports": { "three": "/vendor/three.module.js" } }</script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="join" class="screen">
+    <div class="card">
+      <h1>INNER <span>KARTS</span></h1>
+      <p class="sub">Showdown · Capture the Flag</p>
+      <label>Your name<input id="name" maxlength="16" placeholder="Racer" autocomplete="off" /></label>
+      <div class="teams">
+        <label class="t-auto"><input type="radio" name="team" value="auto" checked /><span>Auto</span></label>
+        <label class="t-red"><input type="radio" name="team" value="red" /><span>Red</span></label>
+        <label class="t-blue"><input type="radio" name="team" value="blue" /><span>Blue</span></label>
+      </div>
+      <button id="play">PLAY</button>
+      <div class="controls">
+        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows drive</div>
+        <div><kbd>Space</kbd> / click use · hold to aim lobs</div>
+        <div><kbd>Shift</kbd> drift · <kbd>Tab</kbd> scores</div>
+        <div><kbd>R</kbd> respawn · <kbd>M</kbd> mute · <kbd>C</kbd> cameras</div>
+      </div>
+      <p class="hint">Grab the enemy flag and bring it to your base while your own flag is home. Bots fill empty slots.</p>
+    </div>
+  </div>
+
+  <div id="hud" class="hidden">
+    <div id="scorebar">
+      <div class="team red"><span class="flagstate" id="fs-red"></span><b id="sc-red">0</b></div>
+      <div id="timer">8:00</div>
+      <div class="team blue"><b id="sc-blue">0</b><span class="flagstate" id="fs-blue"></span></div>
+    </div>
+    <canvas id="minimap" width="216" height="132"></canvas>
+    <div id="feed"></div>
+    <div id="announce"></div>
+    <div id="carry" class="hidden">YOU HAVE THE FLAG: GET IT HOME!</div>
+    <div id="bottom">
+      <div id="health"><div id="hp-fill"></div><span id="hp-text">100</span></div>
+      <div id="weapon"><div id="w-slot"><div id="w-icon"></div><span id="w-count"></span></div><div id="w-text"><b id="w-name">No item</b><span id="w-ammo">Drive through a ? box</span></div></div>
+    </div>
+    <div id="respawn" class="hidden"><div>WRECKED</div><span id="respawn-t"></span></div>
+    <div id="dmg"></div>
+    <div id="scoreboard" class="hidden">
+      <h2 id="sb-title">Scoreboard</h2>
+      <div class="cols">
+        <table class="red"><thead><tr><th>Red</th><th>Caps</th><th>K</th><th>D</th></tr></thead><tbody id="sb-red"></tbody></table>
+        <table class="blue"><thead><tr><th>Blue</th><th>Caps</th><th>K</th><th>D</th></tr></thead><tbody id="sb-blue"></tbody></table>
+      </div>
+      <p id="sb-foot"></p>
+    </div>
+  </div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

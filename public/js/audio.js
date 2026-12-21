@@ -1,0 +1,104 @@
+// Tiny synthesized sound effects (no audio files needed).
+export class Sfx {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+  }
+
+  init() {
+    if (this.ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = (this.ctx = new AC());
+    this.master = ctx.createGain();
+    this.master.gain.value = 0.5;
+    this.master.connect(ctx.destination);
+
+    this.eng = ctx.createOscillator();
+    this.eng.type = 'sawtooth';
+    this.engF = ctx.createBiquadFilter();
+    this.engF.type = 'lowpass';
+    this.engF.frequency.value = 420;
+    this.engG = ctx.createGain();
+    this.engG.gain.value = 0;
+    this.eng.connect(this.engF).connect(this.engG).connect(this.master);
+    this.eng.start();
+
+    const len = ctx.sampleRate;
+    this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = this.noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.master) this.master.gain.value = this.muted ? 0 : 0.5;
+    return this.muted;
+  }
+
+  engine(speed, on) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.eng.frequency.setTargetAtTime(42 + Math.abs(speed) * 3.3, t, 0.06);
+    this.engG.gain.setTargetAtTime(on ? 0.045 : 0, t, 0.12);
+  }
+
+  tone(freq, dur, type = 'square', vol = 0.15, slideTo = 0, delay = 0) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + delay;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  noise(dur, freq, vol = 0.3, delay = 0) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + delay;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.noiseBuf;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(freq, t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(60, freq * 0.15), t + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f).connect(g).connect(this.master);
+    s.start(t, Math.random() * 0.5);
+    s.stop(t + dur + 0.02);
+  }
+
+  play(name, vol = 1) {
+    if (!this.ctx || vol <= 0.02) return;
+    switch (name) {
+      case 'explode': this.noise(0.8, 900, 0.7 * vol); this.tone(90, 0.45, 'sine', 0.5 * vol, 30); break;
+      case 'rocket': this.noise(0.4, 2400, 0.35 * vol); this.tone(500, 0.3, 'sawtooth', 0.05 * vol, 150); break;
+      case 'gun': this.tone(180 + Math.random() * 40, 0.05, 'square', 0.07 * vol); this.noise(0.05, 4000, 0.12 * vol); break;
+      case 'pickup': this.tone(660, 0.08, 'square', 0.1 * vol); this.tone(990, 0.14, 'square', 0.1 * vol, 0, 0.07); break;
+      case 'boost': this.noise(0.6, 1200, 0.3 * vol); this.tone(180, 0.5, 'sawtooth', 0.08 * vol, 700); break;
+      case 'shield': this.tone(400, 0.4, 'sine', 0.2 * vol, 1200); break;
+      case 'mine': this.tone(140, 0.12, 'square', 0.15 * vol); break;
+      case 'jump': this.tone(260, 0.35, 'sine', 0.22 * vol, 820); break;
+      case 'hit': this.tone(160, 0.1, 'square', 0.18 * vol, 90); break;
+      case 'kill': this.tone(880, 0.1, 'square', 0.12 * vol); this.tone(1320, 0.18, 'square', 0.12 * vol, 0, 0.09); break;
+      case 'flag': [523, 659, 784].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.18 * vol, 0, i * 0.08)); break;
+      case 'alarm': [700, 500, 700, 500].forEach((f, i) => this.tone(f, 0.12, 'square', 0.1 * vol, 0, i * 0.13)); break;
+      case 'capture': [523, 659, 784, 1046, 784, 1046].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.2 * vol, 0, i * 0.1)); break;
+      case 'land': this.noise(0.12, 500, 0.15 * vol); break;
+      case 'heavy': this.noise(0.7, 1400, 0.45 * vol); this.tone(120, 0.6, 'sawtooth', 0.12 * vol, 50); break;
+      case 'frost': this.tone(1800, 0.25, 'sine', 0.12 * vol, 900); this.noise(0.2, 6000, 0.08 * vol); break;
+      case 'shatter': this.noise(0.35, 7000, 0.3 * vol); [2200, 1700, 2600].forEach((f, i) => this.tone(f, 0.12, 'triangle', 0.08 * vol, 0, i * 0.04)); break;
+      case 'saw': this.tone(90, 0.5, 'sawtooth', 0.1 * vol, 220); break;
+      case 'lob': this.tone(220, 0.18, 'sine', 0.2 * vol, 110); this.noise(0.12, 900, 0.15 * vol); break;
+      case 'charge': this.tone(300, 1.2, 'triangle', 0.06 * vol, 900); break;
+      case 'deploy': this.tone(500, 0.1, 'square', 0.1 * vol); this.tone(750, 0.15, 'square', 0.1 * vol, 0, 0.1); break;
+    }
+  }
+}

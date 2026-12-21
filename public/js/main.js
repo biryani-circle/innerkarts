@@ -1,0 +1,503 @@
+import { Prediction } from './prediction.js';
+import { World } from './world.js';
+import { Sfx } from './audio.js';
+import { newKart, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
+import { ARENA, KILL_Y, platforms, walls, flagBases, BOUNDS } from '/shared/map.js';
+import { WEAPONS, WEAPON_LIST, CHARGE_MAX, chargePower, lobPath } from '/shared/weapons.js';
+
+const WEAPON_NAMES = [null, ...WEAPON_LIST];
+const HOW_ICON = { fell: '☁️', reset: '♻️', ram: '🧊' };
+for (const w of WEAPON_LIST) HOW_ICON[w] = WEAPONS[w].icon;
+
+const $ = (id) => document.getElementById(id);
+const sfx = new Sfx();
+let world = null, ws = null;
+let myId = 0, myTeam = 'red';
+const roster = new Map();
+const remote = new Map();     // id -> { buf, fl, hp, w, am, rs, pose }
+let kart = null, meAlive = false, prediction = null;
+let me = { hp: 100, weapon: null, ammo: 0, respawnIn: 0, fl: 0, pid: 0 };
+let offset = null, phase = 'p', winner = null, timeLeft = 0, score = [0, 0], flags = null;
+let lastCarryTeam = {};
+const keys = new Set();
+let showBoard = false;
+// Fire is sent as press / release edges tagged with a sequence number and the pickup id
+const fireSources = new Set();
+let fireSeq = 0, firePid = -1, chargeT0 = 0, frozenUntil = 0;
+
+// ---------- join ----------
+
+try { $('name').value = localStorage.getItem('innerkarts-name') || localStorage.getItem('sbk-name') || ''; } catch {}
+$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });
+$('play').addEventListener('click', start);
+
+function start() {
+  const name = $('name').value.trim() || 'Racer';
+  try { localStorage.setItem('innerkarts-name', name); } catch {}
+  const team = document.querySelector('input[name=team]:checked').value;
+  sfx.init();
+  $('join').classList.add('hidden');
+  $('hud').classList.remove('hidden');
+  world = new World($('game'));
+  buildMinimapBase();
+  connect(name, team);
+  requestAnimationFrame(loop);
+}
+
+function connect(name, team) {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}`);
+  ws.onopen = () => send({ t: 'join', name, team });
+  ws.onmessage = (e) => onMsg(JSON.parse(e.data));
+  ws.onclose = () => announce('Disconnected: refresh to rejoin', '#fff', 1e9);
+}
+
+function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+
+// ---------- input ----------
+
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement === $('name')) return;
+  if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  keys.add(e.code);
+  if (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyJ') firePress(e.code);
+  if (e.code === 'Tab') showBoard = true;
+  if (e.code === 'KeyM') announce(sfx.toggleMute() ? 'Sound off' : 'Sound on', '#fff', 900);
+  if (e.code === 'KeyC' && world) {
+    world.view = (world.view + 1) % 4;
+    announce(['Chase camera','Red base','Blue base','Arena overview'][world.view], '#fff', 1100);
+  }
+  if (e.code === 'KeyR' && meAlive) send({ t: 'reset' });
+});
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+  if (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyJ') fireRelease(e.code);
+  if (e.code === 'Tab') showBoard = false;
+});
+window.addEventListener('mousedown', (e) => { if (world && e.button === 0) firePress('Mouse'); });
+window.addEventListener('mouseup', (e) => { if (e.button === 0) fireRelease('Mouse'); });
+window.addEventListener('blur', () => { keys.clear(); if (fireSources.size) { fireSources.clear(); endFire(true); } });
+
+function firePress(src) {
+  const first = fireSources.size === 0;
+  fireSources.add(src);
+  if (!first || !meAlive || !me.weapon || phase !== 'p') return;
+  firePid = me.pid;
+  chargeT0 = WEAPONS[me.weapon].family === 'lob' ? performance.now() : 0;
+  send({ t: 'fire', d: 1, s: ++fireSeq, w: firePid });
+}
+
+function fireRelease(src) {
+  if (!fireSources.delete(src) || fireSources.size) return;
+  endFire(false);
+}
+
+// Release goes to the pickup that was pressed; the server drops it if that item is already spent
+function endFire(cancel) {
+  if (firePid >= 0) send({ t: 'fire', d: 0, s: ++fireSeq, w: firePid, ...(cancel ? { c: 1 } : {}) });
+  firePid = -1;
+  chargeT0 = 0;
+}
+
+function readInput() {
+  if (!meAlive || phase !== 'p' || performance.now() < frozenUntil) return { throttle: 0, steer: 0, drift: false };
+  const k = (c) => keys.has(c);
+  const throttle = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0);
+  const steer = (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0);
+  return { throttle, steer, drift: k('ShiftLeft') || k('ShiftRight') };
+}
+
+// ---------- network messages ----------
+
+function onMsg(m) {
+  switch (m.t) {
+    case 'welcome':
+      if (m.arena !== ARENA) { ws.close(); return; }
+      myId = m.id; myTeam = m.team; break;
+    case 'roster': updateRoster(m.list); break;
+    case 'respawn':
+      kart = newKart(m.x, m.y, m.z, m.yaw);
+      frozenUntil = 0;
+      prediction = new Prediction(m.seq, send);
+      acc = 0;
+      meAlive = true;
+      world.snapCamera(kart);
+      break;
+    case 'kb':
+      if (kart && meAlive) {
+        kart.vx += m.vx; kart.vz += m.vz; kart.vy = m.vy;
+        kart.grounded = false; kart.speed *= 0.3;
+        world.addShake(0.7);
+      }
+      break;
+    case 'boost': if (kart) kart.boostT = m.d; sfx.play('boost'); break;
+    case 'freeze':
+      frozenUntil = performance.now() + m.d;
+      if (m.d && kart) { kart.boostT = kart.speed = 0; kart.vx *= 0.2; kart.vz *= 0.2; }
+      break;
+    case 's': onSnap(m); break;
+  }
+}
+
+function updateRoster(list) {
+  const ids = new Set();
+  for (const p of list) {
+    ids.add(p.id);
+    roster.set(p.id, p);
+    world.ensureKart(p.id, p.team, p.name, p.id === myId);
+    if (p.id === myId) myTeam = p.team;
+  }
+  for (const id of [...roster.keys()]) if (!ids.has(id)) { roster.delete(id); remote.delete(id); world.removeKart(id); }
+  renderScoreboard();
+}
+
+function onSnap(m) {
+  const now = performance.now();
+  const off = m.st - now;
+  offset = offset === null ? off : offset + (off - offset) * 0.05;
+  phase = m.ph; winner = m.w; timeLeft = m.tl; score = m.sc; flags = m.f;
+
+  const seen = new Set();
+  for (const a of m.p) {
+    const [id, x, y, z, yaw, hp, fl, w, am, rs, pid, ox] = a;
+    seen.add(id);
+    let r = remote.get(id);
+    if (!r) { r = { buf: [] }; remote.set(id, r); }
+    Object.assign(r, { fl, hp, w, am, rs, ox, oxT: now });
+    if (id === myId) {
+      me = { hp, weapon: WEAPON_NAMES[w], ammo: am, respawnIn: rs, fl, pid };
+      if (chargeT0 && (pid !== firePid || !w)) chargeT0 = 0;
+      if (!(fl & 1) && meAlive) meAlive = false;
+    } else {
+      r.buf.push({ t: m.st, x, y, z, yaw });
+      if (r.buf.length > 30) r.buf.shift();
+    }
+  }
+  for (const id of [...remote.keys()]) if (!seen.has(id)) remote.delete(id);
+
+  if (meAlive && m.self && prediction) {
+    const others = m.p.filter(a => a[0] !== myId && (a[6] & 1)).map(([,x,y,z]) => ({ x,y,z }));
+    frozenUntil = now + m.self.frozen;
+    prediction.reconcile(kart, m.self, others, phase === 'p');
+  }
+  // Which flag each carrier holds
+  lastCarryTeam = {};
+  ['red', 'blue'].forEach((t, i) => { if (m.f[i][0] === 1) lastCarryTeam[m.f[i][4]] = t; });
+
+  world.setFlags(m.f);
+  world.setBoxes(m.b);
+  world.syncProjectiles(m.r, now);
+  world.syncMines(m.m);
+  world.syncSentries(m.y);
+  for (const e of m.e) handleEvent(e);
+}
+
+const nameOf = (id) => roster.get(id)?.name || '???';
+const teamOf = (id) => roster.get(id)?.team || 'red';
+const teamName = (t) => (t === 'red' ? 'Red' : 'Blue');
+const myPos = () => (kart && meAlive ? kart : world?.focus);
+function volAt(x, z) {
+  const p = myPos();
+  if (!p) return 0.5;
+  return Math.max(0, 1 - Math.hypot(x - p.x, z - p.z) / 90);
+}
+
+function handleEvent(e) {
+  switch (e.k) {
+    case 'kill': {
+      world.explosion(e.x, e.y + 0.5, e.z, 4);
+      sfx.play('explode', volAt(e.x, e.z));
+      feed(e.a ? `<span class="${teamOf(e.a)[0]}">${esc(nameOf(e.a))}</span> ${HOW_ICON[e.how] || '💥'} <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span>`
+        : `${HOW_ICON[e.how] || '💥'} <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span> ${e.how === 'fell' ? 'fell off' : 'wrecked'}`);
+      if (e.v === myId) { meAlive = false; announce(e.a ? `Wrecked by ${nameOf(e.a)}` : e.how === 'fell' ? 'Into the clouds!' : 'Wrecked!', '#ffd23f', 1800); }
+      else if (e.a === myId) { sfx.play('kill'); announce(`You wrecked ${nameOf(e.v)}!`, '#fff', 1400); }
+      break;
+    }
+    case 'explode':
+      world.explosion(e.x, e.y, e.z, e.r);
+      sfx.play('explode', volAt(e.x, e.z) * (e.r > 2 ? 1 : 0.4));
+      break;
+    case 'tracer':
+      world.tracer(e.a, e.b);
+      sfx.play('gun', volAt(e.a[0], e.a[2]));
+      break;
+    case 'shoot': {
+      const v = e.p === myId ? 1 : volAt(e.x, e.z);
+      if (e.p === myId && WEAPONS[e.w]?.family === 'lob') chargeT0 = 0;
+      const snd = { rocket: 'rocket', heavy: 'heavy', mine: 'mine', shield: 'shield', frost: 'frost', burst: 'gun', orbit: 'saw', sticky: 'lob', cannon: 'lob', sentry: 'lob' }[e.w];
+      if (snd) sfx.play(snd, v);
+      else if (e.w === 'boost' && e.p !== myId) sfx.play('boost', v * 0.6);
+      break;
+    }
+    case 'charge': if (e.p === myId) sfx.play('charge'); break;
+    case 'spark': world.spark(e.x, e.y, e.z, e.c); break;
+    case 'freeze':
+      sfx.play('frost', e.v === myId ? 1 : 0.5);
+      if (e.v === myId) announce('Frozen! Watch out for rams', '#bfefff', 1500);
+      break;
+    case 'shatter': world.shatter(e.x, e.y, e.z); sfx.play('shatter', volAt(e.x, e.z)); break;
+    case 'stick': sfx.play('mine', volAt(e.x, e.z) * 0.6); break;
+    case 'deploy': sfx.play('deploy', volAt(e.x, e.z)); break;
+    case 'hit':
+      world.flashKart(e.v);
+      if (e.v === myId) { flashDamage(); sfx.play('hit'); world.addShake(0.4); }
+      break;
+    case 'box':
+      if (e.p === myId) sfx.play('pickup');
+      break;
+    case 'flag': flagEvent(e); break;
+    case 'join': feed(`<span class="${e.tm[0]}">${esc(e.n)}</span> joined`); break;
+    case 'leave': feed(`<span class="${e.tm[0]}">${esc(e.n)}</span> left`); break;
+    case 'start': announce('Capture the Flag!', '#ffd23f', 2000); break;
+    case 'end':
+      sfx.play('capture');
+      announce(e.w === 'draw' ? 'Draw!' : e.w === myTeam ? 'VICTORY!' : `${teamName(e.w)} team wins`, e.w === 'draw' ? '#fff' : e.w === myTeam ? '#ffd23f' : '#ff8a83', 5000);
+      break;
+  }
+}
+
+function flagEvent(e) {
+  const mine = e.tm === myTeam; // it's my team's flag
+  const who = e.p ? nameOf(e.p) : '';
+  const col = mine ? '#ff8a83' : '#9dffa0';
+  if (e.a === 'taken') {
+    if (e.p === myId) { announce('You have the flag!', '#ffd23f', 1800); sfx.play('flag'); }
+    else if (mine) { announce('Your flag was taken!', col, 2000); sfx.play('alarm'); }
+    else { announce(`${who} has the enemy flag!`, col, 1800); sfx.play('flag', 0.7); }
+    feed(`🚩 <span class="${teamOf(e.p)[0]}">${esc(who)}</span> took the ${teamName(e.tm)} flag`);
+  } else if (e.a === 'dropped') {
+    announce(mine ? 'Your flag is down: return it!' : 'Enemy flag dropped!', col, 1600);
+    feed(`🚩 ${teamName(e.tm)} flag dropped`);
+  } else if (e.a === 'returned') {
+    announce(mine ? 'Your flag is back home' : 'Enemy flag returned', '#fff', 1500);
+    feed(`🏠 ${teamName(e.tm)} flag returned${who ? ' by ' + esc(who) : ''}`);
+  } else if (e.a === 'captured') {
+    const capTeam = teamOf(e.p);
+    sfx.play('capture');
+    announce(capTeam === myTeam ? `${who} captured the flag!` : `${teamName(capTeam)} scored!`, capTeam === myTeam ? '#ffd23f' : '#ff8a83', 2500);
+    feed(`🏆 <span class="${capTeam[0]}">${esc(who)}</span> captured!`);
+  }
+}
+
+// ---------- HUD ----------
+
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+let announceT = 0;
+function announce(text, color, ms) {
+  const el = $('announce');
+  el.textContent = text;
+  el.style.color = color;
+  el.classList.add('show');
+  clearTimeout(announceT);
+  announceT = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+function feed(html) {
+  const el = document.createElement('div');
+  el.className = 'feed-item';
+  el.innerHTML = html;
+  const f = $('feed');
+  f.prepend(el);
+  while (f.children.length > 6) f.lastChild.remove();
+  setTimeout(() => el.remove(), 6000);
+}
+
+let dmgT = 0;
+function flashDamage() {
+  $('dmg').style.opacity = 1;
+  clearTimeout(dmgT);
+  dmgT = setTimeout(() => { $('dmg').style.opacity = 0; }, 150);
+}
+
+const FLAG_ICONS = ['🏠', '🏃', '⚠️'];
+function updateHud() {
+  $('sc-red').textContent = score[0];
+  $('sc-blue').textContent = score[1];
+  const t = Math.max(0, timeLeft);
+  $('timer').textContent = phase === 'p' ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : `Next ${t}`;
+  if (flags) {
+    $('fs-red').textContent = FLAG_ICONS[flags[0][0]];
+    $('fs-blue').textContent = FLAG_ICONS[flags[1][0]];
+  }
+  const hp = Math.max(0, me.hp);
+  $('hp-fill').style.width = hp + '%';
+  $('hp-fill').classList.toggle('low', hp <= 35);
+  $('hp-text').textContent = hp;
+  const w = me.weapon;
+  $('weapon').classList.toggle('has', !!w);
+  const def = w && WEAPONS[w];
+  $('weapon').classList.toggle('busy', !!(me.fl & 128));
+  $('w-icon').textContent = def ? def.icon : '❔';
+  $('w-name').textContent = def ? def.label : 'No item';
+  let txt = 'Drive through a ? box';
+  if (def && chargeT0) txt = `Power ${Math.round(chargePower((performance.now() - chargeT0) / 1000) * 100)}% · release to throw`;
+  else if (def) txt = def.count > 1 ? `${me.ammo} ${def.unit}` : def.unit;
+  $('w-ammo').textContent = txt;
+  $('w-count').textContent = def && def.count > 1 ? me.ammo : '';
+  $('carry').classList.toggle('hidden', !(me.fl & 8) || !meAlive);
+  const dead = !meAlive && phase === 'p' && myId;
+  $('respawn').classList.toggle('hidden', !dead);
+  if (dead) $('respawn-t').textContent = me.respawnIn > 0 ? `Respawning in ${me.respawnIn}` : 'Respawning…';
+  const board = showBoard || phase === 'e';
+  $('scoreboard').classList.toggle('hidden', !board);
+  if (board) {
+    $('sb-title').textContent = phase === 'e' ? (winner === 'draw' ? 'Draw!' : `${teamName(winner)} Team Wins!`) : 'Scoreboard';
+    $('sb-title').style.color = phase === 'e' && winner !== 'draw' ? (winner === 'red' ? '#ff8a83' : '#8fbaff') : '#fff';
+    $('sb-foot').textContent = phase === 'e' ? `Next match in ${t}s` : `Red ${score[0]} : ${score[1]} Blue`;
+  }
+}
+
+let boardRendered = 0;
+function renderScoreboard() {
+  boardRendered = performance.now();
+  for (const team of ['red', 'blue']) {
+    const rows = [...roster.values()].filter((p) => p.team === team).sort((a, b) => b.c - a.c || b.k - a.k);
+    $('sb-' + team).innerHTML = rows.map((p) => `<tr class="${p.id === myId ? 'me' : ''}"><td>${esc(p.name)}${p.bot ? '<span class="bot">BOT</span>' : ''}</td><td>${p.c}</td><td>${p.k}</td><td>${p.d}</td></tr>`).join('');
+  }
+}
+
+// ---------- minimap ----------
+
+const mm = { base: null, sx: 1, ox: 0, oz: 0 };
+function buildMinimapBase() {
+  const c = $('minimap');
+  const w = c.width, h = c.height;
+  mm.sx = Math.min(w / (BOUNDS.x1 - BOUNDS.x0), h / (BOUNDS.z1 - BOUNDS.z0));
+  mm.ox = w / 2; mm.oz = h / 2;
+  const off = document.createElement('canvas');
+  off.width = w; off.height = h;
+  const g = off.getContext('2d');
+  const col = { grass: '#6fcf59', wood: '#c18a52', stone: '#b9bec6', court: '#ffb058' };
+  for (const p of [...platforms, ...walls]) {
+    const team = ['deck','wing','apron','bank','fin'].includes(p.kind);
+    g.fillStyle = team ? (p.x0 > 0 ? '#43dcff' : '#ff675d') :
+      col[p.kind] || (walls.includes(p) ? '#54208d' : '#af6bed');
+    if (p.points) {
+      g.beginPath();
+      for (const [x,z] of p.points) g.lineTo(mm.ox + x * mm.sx, mm.oz + z * mm.sx);
+      g.closePath();
+      g.fill();
+    } else g.fillRect(mm.ox + p.x0 * mm.sx, mm.oz + p.z0 * mm.sx,
+      Math.max(1, (p.x1-p.x0)*mm.sx), Math.max(1, (p.z1-p.z0)*mm.sx));
+  }
+  for (const t of ['red', 'blue']) {
+    g.strokeStyle = t === 'red' ? '#ff4d43' : '#3d8bff';
+    g.lineWidth = 2;
+    g.beginPath(); g.arc(mm.ox + flagBases[t].x * mm.sx, mm.oz + flagBases[t].z * mm.sx, 4, 0, 7); g.stroke();
+  }
+  mm.base = off;
+}
+
+function drawMinimap(poses) {
+  const c = $('minimap'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  g.drawImage(mm.base, 0, 0);
+  const P = (x, z) => [mm.ox + x * mm.sx, mm.oz + z * mm.sx];
+  if (flags) {
+    ['red', 'blue'].forEach((t, i) => {
+      const [x, y] = P(flags[i][1], flags[i][3]);
+      g.fillStyle = '#fff'; g.fillRect(x - 1, y - 7, 2, 8);
+      g.fillStyle = t === 'red' ? '#ff4d43' : '#3d8bff'; g.fillRect(x + 1, y - 7, 6, 4);
+    });
+  }
+  for (const [id, p] of poses) {
+    const r = remote.get(id);
+    if (!r || !(r.fl & 1) || !p) continue;
+    const team = teamOf(id);
+    if (team !== myTeam && !(r.fl & 8)) continue;
+    const [x, y] = P(p.x, p.z);
+    if (id === myId) {
+      g.save(); g.translate(x, y); g.rotate(-p.yaw + Math.PI);
+      g.fillStyle = '#ffd23f'; g.strokeStyle = '#000'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(0, -5); g.lineTo(4, 4); g.lineTo(-4, 4); g.closePath(); g.fill(); g.stroke();
+      g.restore();
+    } else {
+      g.fillStyle = team === 'red' ? '#ff4d43' : '#3d8bff';
+      g.strokeStyle = '#fff'; g.lineWidth = 1.2;
+      g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); g.stroke();
+    }
+  }
+}
+
+// ---------- interpolation ----------
+
+function sample(buf, rt) {
+  if (!buf.length) return null;
+  if (rt <= buf[0].t) return buf[0];
+  for (let i = buf.length - 2; i >= 0; i--) {
+    const a = buf[i], b = buf[i + 1];
+    if (rt >= a.t) {
+      if (rt >= b.t) return b;
+      if (Math.hypot(b.x - a.x, b.z - a.z) > 15) return b; // teleport (respawn)
+      const f = (rt - a.t) / (b.t - a.t);
+      let dy = b.yaw - a.yaw;
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, yaw: a.yaw + dy * f };
+    }
+  }
+  return buf[buf.length - 1];
+}
+
+// ---------- main loop ----------
+
+let last = performance.now(), acc = 0, deathPos = null;
+function loop(t) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.1, (t - last) / 1000);
+  last = t;
+  const inp = readInput();
+  const rt = t + (offset || 0) - 110;
+
+  // Remote karts
+  const poses = new Map();
+  for (const [id, r] of remote) {
+    if (id === myId) continue;
+    const p = sample(r.buf, rt);
+    poses.set(id, p);
+    world.setKartPose(id, p, r.fl, lastCarryTeam[id], dt, 0, r.ox + (t - r.oxT));
+  }
+
+  // Own kart: local prediction
+  if (kart && meAlive) {
+    acc += dt;
+    const others = [];
+    for (const [id, p] of poses) { const r = remote.get(id); if (p && r && r.fl & 1) others.push(p); }
+    while (acc >= 1 / 60) {
+      const ev = prediction.advance(kart, inp, others);
+      if (ev === 'jump') sfx.play('jump');
+      else if (ev === 'boostpad') sfx.play('boost', 0.5);
+      else if (ev === 'land') sfx.play('land', 0.6);
+      acc -= 1 / 60;
+    }
+    if (kart.y < KILL_Y - 15) kart.vy = 0;
+    // Camera stops above the cloud sea while you plummet
+    deathPos = { x: kart.x, y: Math.max(kart.y, -6), z: kart.z, yaw: kart.yaw };
+  } else acc = 0;
+
+  // Lob preview uses the same launch and gravity as the server
+  if (chargeT0 && kart && meAlive) {
+    const held = Math.min(CHARGE_MAX, (performance.now() - chargeT0) / 1000);
+    world.setAimArc(lobPath(kart, chargePower(held)));
+  } else world.setAimArc(null);
+
+  const myFl = (me.fl & ~1) | (meAlive ? 1 : 0) | (kart && kart.boostT > 0 ? 4 : 0);
+  if (kart && meAlive) {
+    poses.set(myId, prediction.pose(kart, dt));
+    const mr = remote.get(myId);
+    world.setKartPose(myId, poses.get(myId), myFl, lastCarryTeam[myId], dt, inp.steer, mr ? mr.ox + (t - mr.oxT) : 0);
+  } else if (myId) {
+    world.setKartPose(myId, null, 0, null, dt);
+  }
+
+  const focus = poses.get(myId) || deathPos;
+  const speedFrac = kart && meAlive ? Math.max(0, (Math.hypot(kart.vx, kart.vz) - MAX_SPEED * 0.6) / (BOOST_SPEED - MAX_SPEED * 0.6)) : 0;
+  world.update(dt, focus, speedFrac);
+  sfx.engine(kart ? Math.hypot(kart.vx, kart.vz) : 0, kart && meAlive);
+
+  updateHud();
+  drawMinimap(poses);
+  if (showBoard && performance.now() - boardRendered > 500) renderScoreboard();
+}
+

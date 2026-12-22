@@ -26,8 +26,10 @@ const baked = {
   arenaBake: { value: 0 },
 };
 
+// Flat, bright surfaces in the exact palette colors. Sun and shadow only shift the
+// tone a little, so nothing on the arena turns dark or glossy.
 export function arenaMaterial(options = {}) {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0, envMapIntensity: 0.4, ...options });
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, toneMapped: false, ...options });
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, baked);
     shader.vertexShader = shader.vertexShader
@@ -44,44 +46,28 @@ export function arenaMaterial(options = {}) {
         `#include <common>
         varying vec3 vArenaPos; varying vec3 vArenaNormal;
         uniform sampler2D arenaMap; uniform vec4 arenaRect; uniform float arenaBake;
-        float arenaHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
-        float arenaNoise( vec2 p ) {
-          vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
-          return mix( mix( arenaHash( i ), arenaHash( i + vec2( 1, 0 ) ), f.x ),
-            mix( arenaHash( i + vec2( 0, 1 ) ), arenaHash( i + vec2( 1, 1 ) ), f.x ), f.y );
-        }
         vec2 arenaSample( vec2 p ) { return texture2D( arenaMap, ( p - arenaRect.xy ) / arenaRect.zw ).rg; }`,
       )
       .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        {
-          // Floor grain and tile joints, filtered out with distance
-          float floorness = smoothstep( 0.8, 0.95, normalize( vArenaNormal ).y );
-          vec2 q = vArenaPos.xz;
-          vec2 w = max( fwidth( q ), vec2( 1e-4 ) );
-          float detail = 1.0 - smoothstep( 0.15, 0.6, max( w.x, w.y ) );
-          float grain = ( arenaNoise( q * 2.6 ) - 0.5 ) * 0.09 * detail + ( arenaNoise( q * 0.11 ) - 0.5 ) * 0.1;
-          vec2 g = abs( fract( q / 10.88 ) - 0.5 ) * 10.88;
-          vec2 l = 1.0 - smoothstep( vec2( 0.035 ), vec2( 0.035 ) + w * 1.2, 5.44 - g );
-          float joint = max( l.x, l.y ) * ( 1.0 - smoothstep( 0.1, 0.5, max( w.x, w.y ) ) );
-          diffuseColor.rgb *= 1.0 + floorness * ( grain - joint * 0.16 );
-        }`,
-      )
-      .replace(
-        '#include <aomap_fragment>',
-        `#include <aomap_fragment>
-        {
+        '#include <opaque_fragment>',
+        `{
           vec3 n = normalize( vArenaNormal );
-          float floorAO = arenaSample( vArenaPos.xz ).g;
-          float base = arenaSample( vArenaPos.xz + n.xz * 0.9 ).r;
-          float wallAO = base < -100.0 ? 1.0 : mix( 0.45, 1.0, smoothstep( 0.0, 5.0, vArenaPos.y - base ) );
-          float ao = mix( 1.0, mix( wallAO, floorAO, smoothstep( 0.3, 0.8, n.y ) ), arenaBake );
-          if ( n.y < -0.5 ) ao = 0.75;
-          reflectedLight.indirectDiffuse *= ao;
-          reflectedLight.indirectSpecular *= ao;
-          reflectedLight.directDiffuse *= mix( 1.0, ao, 0.3 );
-        }`,
+          vec3 sum = max( diffuseColor.rgb, vec3( 0.001 ) );
+          float lit = dot( reflectedLight.directDiffuse, vec3( 1.0 ) ) / dot( sum, vec3( 1.0 ) ) * PI / 2.0;
+          // The bake only knows the highest surface, so it says nothing below a roof.
+          // Walls look one step outward, clear of their own top edge.
+          vec2 above = arenaSample( vArenaPos.xz + n.xz * 1.2 );
+          float open = 1.0 - smoothstep( 0.4, 1.2, above.r - vArenaPos.y );
+          // The tunnel stays bright. Shadows elsewhere are a light tint.
+          vec3 shadow = mix( vec3( 0.92, 0.9, 0.94 ), vec3( 0.8, 0.76, 0.84 ), open );
+          // Walls shade by the way they face. Long shadows down their sides would streak.
+          float facing = smoothstep( 0.0, 0.6, dot( normal, directionalLights[ 0 ].direction ) );
+          vec3 tone = mix( shadow, vec3( 1.0 ), mix( facing, smoothstep( 0.0, 0.45, lit ), smoothstep( 0.3, 0.7, n.y ) ) );
+          tone += max( 0.0, lit - 1.1 ) * 0.4; // explosions still light the ground
+          float contact = mix( 1.0, above.g, open * smoothstep( 0.3, 0.8, n.y ) * arenaBake );
+          outgoingLight = diffuseColor.rgb * tone * mix( 0.8, 1.0, contact );
+        }
+        #include <opaque_fragment>`,
       );
   };
   mat.customProgramCacheKey = () => 'arena';

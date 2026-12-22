@@ -100,7 +100,7 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 #marker-blue b { background:#057dde; }
 .marker span { display:block; max-width:146px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font:900 13px system-ui;
   padding:3px 8px; margin-top:2px; border-radius:10px; background:var(--panel); }
-#respawn { position: absolute; top: 40%; left: 0; right: 0; text-align: center; font: 400 64px 'Lilita One', sans-serif; color: var(--gold); text-shadow: 0 5px 0 var(--ink); }
+#respawn { position: absolute; top: 66%; left: 0; right: 0; text-align: center; font: 400 64px 'Lilita One', sans-serif; color: var(--gold); text-shadow: 0 5px 0 var(--ink); }
 #respawn span { display: block; font-size: 26px; color: #fff; }
 #dmg { position: absolute; inset: 0; box-shadow: inset 0 0 120px 30px rgba(255, 0, 0, 0.7); opacity: 0; transition: opacity 0.3s; }
 #scoreboard { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(720px, calc(100% - 32px)); background: rgba(12, 22, 40, 0.88); border-radius: 18px; padding: 18px 20px; border: 3px solid rgba(255, 255, 255, 0.4); }

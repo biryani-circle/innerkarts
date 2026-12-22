@@ -6,6 +6,8 @@ export const FLAG_HEIGHT = PODIUM_HEIGHT;
 export const DECK_HEIGHT = FLAG_HEIGHT + 0.45;
 // The two halves rotate 180 degrees. Each has one bank and one outer bridge.
 export const hasApproach = (teamSide, side) => teamSide === -side;
+// Room between the court and the roof of the tunnel
+export const TUNNEL_HEIGHT = 2.35;
 const signs = [-1, 1];
 const rect = (x, X, z, Z) => [
   [x, z],
@@ -63,7 +65,7 @@ export function showdown() {
       top: top * W,
       ramp,
     };
-    (['post', 'rail', 'pillar', 'baffle', 'block', 'tower'].includes(kind) ? walls : platforms).push(p);
+    (['post', 'rail', 'pillar', 'baffle', 'block', 'tower', 'under', 'bollard'].includes(kind) ? walls : platforms).push(p);
   }
   function rail(x, z, X, Z, y = 0, h = 1.25) {
     const f = 0.43 / Math.hypot(X - x, Z - z),
@@ -93,10 +95,18 @@ export function showdown() {
     ];
   }
 
-  // The lateral courts continue beneath the two ends of the raised crossing.
-  add('hub', rect(-14, 14, -14, 14), -2, PODIUM_HEIGHT);
+  // The crossing is a roof. The courts continue beneath it: a passage under each
+  // end, joined by a corridor that runs straight under the middle.
+  add('hub', rect(-14, 14, -24, 24), TUNNEL_HEIGHT, PODIUM_HEIGHT);
+  for (const s of signs)
+    add('under', [[14, 14], [8, 12.8], [4.6, 10.5], [4.6, -10.5], [8, -12.8], [14, -14]].map(([x, z]) => [s * x, z]), -0.5, TUNNEL_HEIGHT);
   for (const d of signs) {
-    add('hub', rect(-14, 14, 14 * d, 24 * d), 2.35, PODIUM_HEIGHT);
+    // The outer wall bulges in, so the passage bends past the corridor.
+    add('under', [[-9, 23.2], [-4.5, 19.6], [4.5, 19.6], [9, 23.2]].map(([x, z]) => [x, d * z]), -0.5, TUNNEL_HEIGHT);
+    for (const s of signs) add('bollard', Array.from({ length: 10 }, (_, i) => {
+      const a = (i * Math.PI) / 5;
+      return [5.6 * s + 1.7 * Math.cos(a), 10.6 * d + 1.7 * Math.sin(a)];
+    }), -0.3, 1.1);
     rail(-14, 23 * d, 14, 23 * d);
     add('baffle', rect(-1.2, 1.2, 3.8 * d, 12 * d), 3, 10, 0.65);
     add('neck', rect(-4, 4, 24 * d, 51 * d), 1.7, 3);
@@ -212,25 +222,32 @@ export function showdown() {
     }
   }
   const { groundAt } = surfaceQueries(platforms, walls);
-  const spot = (x, z) => ({ x: x * W, z: z * W, y: groundAt(x * W, z * W, 100) });
+  // The highest ground at a point, or the court under the roof when from is 0
+  const spot = (x, z, from = 100) => ({ x: x * W, z: z * W, y: groundAt(x * W, z * W, from) });
   const spawns = {},
     flagBases = {},
     boxSpots = [],
     waypoints = [],
     wpEdges = [];
-  const node = (name, x, z) => waypoints.push({ name, ...spot(x, z) }) - 1;
+  const node = (name, x, z, from) => waypoints.push({ name, ...spot(x, z, from) }) - 1;
   function route(lane, ...nodes) {
     for (let i = 1; i < nodes.length; i++) wpEdges.push([nodes[i - 1], nodes[i], lane]);
   }
   const mid = node('center', 0, 0);
+  // Under the crossing: each passage has a hall that opens onto the corridor.
+  const core = node('tunnel', 0, 0, 0),
+    halls = signs.map((d) => node((d < 0 ? 'N' : 'S') + ' tunnel hall', 0, d * 15.6, 0));
+  for (const hall of halls) route('T', hall, core);
+  for (const x of [-1.6, 1.6]) boxSpots.push(spot(x, 0, 0));
   for (const s of signs) {
     const team = s > 0 ? 'blue' : 'red';
     flagBases[team] = spot(s * 55, 0);
-    // Far enough from the end wall for the chase camera to start inside the arena
-    spawns[team] = [0, -10, 10, -2, 2, -8, 8, -12, 12].map((z, i) => ({
-      ...spot(s * (i < 3 ? 73 : 77), z),
-      yaw: (-s * Math.PI) / 2,
-    }));
+    // Line up at the closed end of the deck, facing the bank, as in the recording.
+    // The first spot is the middle of the back row. The chase camera fits behind it.
+    spawns[team] = [9, 5, 1].flatMap((z) => [75, 72, 78].map((x) => ({
+      ...spot(s * x, s * z),
+      yaw: s > 0 ? Math.PI : 0,
+    })));
     const flag = node(team, s * 55, 0),
       deck = node(team + ' gate', s * 74, 0),
       gap = node(team + ' gap', s * 3, 0);
@@ -238,12 +255,13 @@ export function showdown() {
     route('M', gap, mid);
     for (const d of signs) {
       const lane = d < 0 ? 'N' : 'S';
-      const n = (label, x, z) => node(team + lane + label, s * x, d * z);
+      const n = (label, x, z, from) => node(team + lane + label, s * x, d * z, from);
       const disc = n(' disc', 56, 29),
         bend = n(' corner', 35, 25.5),
         foot = n(' approach', 31, 8),
         cross = n(' crossing', 4, 7),
         tip = n(' tip', 45, 2.5);
+      route('T', bend, n(' tunnel mouth', 20, 18.4, 0), n(' tunnel bend', 9, 16.8, 0), halls[signs.indexOf(d)]);
       route('M', disc, bend, foot, n(' ramp', 14, 7), cross, gap);
       route('', disc, n(' cut', 63, 20.5), tip, n(' fin', 37, 4), foot);
       // Carriers can drive off the nose to the court. Returning needs the bank.
@@ -265,7 +283,7 @@ export function showdown() {
       route('', cross, node(team + lane + ' turn', team === 'blue' ? 5 : -5, d * 15), gate);
     }
     route('', gate, junction);
-    boxSpots.push(spot(0, d * 15), spot(0, d * 36));
+    boxSpots.push(spot(0, d * 15), spot(0, d * 36), spot(0, d * 15.6, 0));
   }
   return {
     platforms,

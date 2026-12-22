@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-arena="showdown">
+<html lang="en" data-arena="showdown" data-build="">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -25,17 +25,22 @@
           <button id="turn-right" aria-label="Rotate kart right">›</button>
         </div>
         <div id="customize">
-          <div class="garage-row"><b>Paint</b><span id="paint-name">Team</span></div>
-          <div id="paints" role="group" aria-label="Paint color"></div>
-          <div id="designs" role="group" aria-label="Kart design"></div>
-          <div id="art">
+          <div id="tabs" role="tablist" aria-label="Garage sections"></div>
+          <div id="slots" role="tablist" aria-label="Kart parts" hidden></div>
+          <div id="options" role="tabpanel"></div>
+          <form id="save-kart">
+            <input id="kart-name" maxlength="16" placeholder="Name this kart" aria-label="Name this kart" autocomplete="off" />
+            <button id="save">Save</button>
+            <button id="surprise" type="button">🎲 Surprise me</button>
+          </form>
+          <div id="art" hidden>
             <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
             <button id="upload">+ Add image</button>
             <button id="sticker" aria-pressed="true">Sticker</button>
             <button id="wrap" aria-pressed="false">Wrap</button>
             <button id="remove-image" aria-label="Remove image" hidden>×</button>
           </div>
-          <div id="art-status" role="status">PNG, JPG or WebP · Visible to everyone in the match</div>
+          <div id="art-status" role="status"></div>
         </div>
       </section>
       <div class="card">
@@ -73,7 +78,7 @@
         <button id="play">PLAY</button>
         <button id="watch" type="button">Spectate</button>
         <div class="controls">
-          <div><kbd>Q</kbd> emotes · <kbd>1</kbd>–<kbd>6</kbd> quick send</div>
+          <div><kbd>Q</kbd> emotes · <kbd>1</kbd>–<kbd>=</kbd> quick send</div>
           <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows drive</div>
           <div><kbd>Space</kbd> / click use · hold to aim lobs</div>
           <div><kbd>Tab</kbd> scores</div>

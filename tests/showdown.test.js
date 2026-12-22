@@ -242,6 +242,32 @@ arena('lower side passages have clearance below the podium and solid ramp flanks
   }
 });
 
+arena('a tunnel under the crossing joins both courts and both sides', () => {
+  const at = (name) => waypoints.find((w) => w.name === name);
+  for (const name of ['tunnel', 'N tunnel hall', 'S tunnel hall']) assert.equal(at(name).y, 0);
+  assert.equal(groundAt(0, 0, 100), 3 * W);
+  assert.ok(boxSpots.filter((b) => b.y === 0 && Math.abs(b.x) < 14 * W && Math.abs(b.z) < 20 * W).length >= 4);
+  // Drive every leg both ways at full throttle. The kart must stay on the court.
+  const legs = wpEdges.filter((e) => e[2] === 'T');
+  assert.equal(legs.length, 14);
+  for (const [from, to] of legs.flatMap(([a, b]) => [[a, b], [b, a]])) {
+    const a = waypoints[from], b = waypoints[to];
+    const k = newKart(a.x, a.y, a.z, Math.atan2(b.x - a.x, b.z - a.z));
+    let near = Infinity;
+    for (let i = 0; i < 400 && near > 2; i++) {
+      stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+      near = Math.hypot(k.x - b.x, k.z - b.z);
+      assert.equal(k.y, 0);
+    }
+    assert.ok(near <= 2, a.name + ' to ' + b.name);
+  }
+  // A blast below cannot throw a kart up through the roof.
+  const k = newKart(0, 0, 0, 0);
+  Object.assign(k, { vy: 12, grounded: false });
+  for (let i = 0; i < 120; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60);
+  assert.equal(k.y, 0);
+});
+
 arena('from the lower court, only the small side triangles can be climbed in reverse', () => {
   for (const s of [-1, 1])
     for (const d of [-1, 1]) {
@@ -270,4 +296,22 @@ arena('from the lower court, only the small side triangles can be climbed in rev
         }
       }
     }
+});
+
+arena('the nose stops at the flag platform and rolling off its edge never jerks the kart', () => {
+  const nose = (k) => [k.x + Math.sin(k.yaw) * 2.1, k.z + Math.cos(k.yaw) * 2.1];
+  for (const [x, z, yaw] of [[41, 0, Math.PI / 2], [53, 14, Math.PI * 0.75], [62, 3, Math.PI / 2]]) {
+    const k = newKart(x * W, x === 62 ? FLAG_HEIGHT * W : 0, z * W, yaw);
+    for (let i = 0; i < 120; i++) stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+    const [nx, nz] = nose(k);
+    assert.equal(solidAt(nx, k.y + 1.1, nz), false, `${x},${z}`);
+  }
+  for (let coast = 8; coast < 60; coast += 2) for (let a = 0; a < 6.28; a += 0.3) {
+    const k = newKart(55 * W, FLAG_HEIGHT * W, 0, a);
+    for (let i = 0; i < 150; i++) {
+      const { x, z, vx, vz } = k;
+      stepKart(k, { throttle: i < coast ? 1 : 0, steer: 0 }, 1 / 60);
+      assert.ok(Math.hypot(k.x - x, k.z - z) < Math.max(Math.hypot(vx, vz), Math.hypot(k.vx, k.vz)) / 60 + 0.45);
+    }
+  }
 });

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Game } from './game.js';
 import { Rooms } from './rooms.js';
+import { readBuild } from './build.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 3000;
@@ -81,7 +82,8 @@ const server = http.createServer((req, res) => {
       if (err) { res.writeHead(404); res.end('Not found'); return; }
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
       if (urlPath === '/index.html') {
-        let html = data.toString();
+        // The files on disk right now, which can be newer than this process
+        let html = data.toString().replace('data-build=""', `data-build="${readBuild()}"`);
         if (ARENA === 'stormspire') {
           html = html.replace('data-arena="showdown"', 'data-arena="stormspire"')
             .replace('Showdown ·', 'Stormspire Isles ·');
@@ -124,7 +126,14 @@ wss.on('connection', (ws, req) => {
 
 setInterval(() => { game.tick(); rooms.tick(); }, 1000 / 30);
 
-server.listen(PORT, '0.0.0.0', () => {
+// After a restart the previous copy can hold the port for a moment, so try again for a while.
+let tries = 0;
+wss.on('error', (err) => {
+  if (err.code === 'EADDRINUSE' && ++tries <= 20) return setTimeout(() => server.listen(PORT, '0.0.0.0'), 250);
+  console.error(err.code === 'EADDRINUSE' ? `Port ${PORT} is in use. Stop the other server or set PORT.` : err);
+  process.exit(1);
+});
+server.on('listening', () => {
   console.log(`\n  Inner Karts: ${ARENA} CTF`);
   console.log(`  Local:   http://localhost:${PORT}`);
   for (const nets of Object.values(os.networkInterfaces())) {
@@ -134,3 +143,4 @@ server.listen(PORT, '0.0.0.0', () => {
   }
   console.log(`  Teams of ${game.teamSize}, bots ${game.botsEnabled ? 'on' : 'off'}, first to ${game.capLimit} captures\n`);
 });
+server.listen(PORT, '0.0.0.0');

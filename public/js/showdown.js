@@ -3,14 +3,16 @@ import { W, FLAG_HEIGHT, DECK_HEIGHT, hasApproach } from '../../shared/showdown.
 import { topAt } from '../../shared/surfaces.js';
 import { arenaMaterial } from './arena-lighting.js';
 
-const gold = 0xffe75e,
-  violet = 0x7a27c2,
-  plum = 0x4d1a80,
-  purple = 0xa04be2,
-  lilac = 0xd9a8ff;
+// Sampled from the recording
+const gold = 0xffee4a,
+  violet = 0x7a2bc0,
+  plum = 0x6a22a4,
+  purple = 0x9636ea,
+  bright = 0xb05cfb,
+  lilac = 0xe6c8f8;
 const teams = [
-  { main: 0xf0483c, light: 0xffa587, dark: 0xb9242f, trim: 0xfff0d8, deck: 0xf76a52 },
-  { main: 0x0aa5f0, light: 0x80dfff, dark: 0x0a6cc4, trim: 0xe2fdff, deck: 0x34c6fa },
+  { main: 0xf0523a, light: 0xffa98c, dark: 0xe8432c, trim: 0xfff0d8, deck: 0xff845c, shaft: 0xff7a48, patch: 0xffa27e },
+  { main: 0x12aeef, light: 0x74e0ff, dark: 0x0a7ff2, trim: 0xd4fcff, deck: 0x08c4ff, shaft: 0x2fb6fa, patch: 0x66deff },
 ];
 const signs = [-1, 1];
 const UP = [0, 1, 0],
@@ -93,55 +95,40 @@ function drawSolid(solid, paint, p) {
   const top = trim
     ? team.light
     : ({
-        court: 0xffb653,
+        court: 0xfbb556,
         deck: team.deck,
-        bank: team.main,
-        pillar: team.dark,
-        post: lilac,
-        tower: 0xb96cf2,
-        block: 0xb873f7,
-        baffle: 0xb873f7,
-        hub: 0xb76af3,
-      }[kind] ?? 0x9f4de0);
+        bank: team.deck,
+        pillar: team.shaft,
+        post: purple,
+        bollard: purple,
+      }[kind] ?? (['tower', 'block', 'baffle'].includes(kind) ? bright : purple));
   const side = trim
     ? team.main
-    : ({ court: 0xee6a2c, deck: team.main, bank: team.dark, tower: purple, block: violet, baffle: violet }[kind] ??
-      violet);
+    : ({ court: 0xee7a35, deck: team.main, bank: team.main, tower: purple }[kind] ?? violet);
   const bands = {
     pillar: [
-      [0.04, plum],
-      [0.2, team.dark],
-      [0.5, team.main],
-      [0.8, team.deck],
-      [0.815, team.trim],
-      [0.865, violet],
-      [0.88, team.trim],
-      [1, team.dark],
+      [0.26, team.dark],
+      [0.62, team.shaft],
+      [1, team.deck],
     ],
     tower: [
-      [0.07, plum],
-      [0.35, purple],
-      [0.39, lilac],
-      [0.67, violet],
-      [0.71, lilac],
+      [0.3, violet],
+      [0.65, 0x8730d4],
       [1, purple],
     ],
     post: [
-      [0.7, plum],
+      [0.7, violet],
       [0.8, 0xfff2d6],
-      [1, violet],
+      [1, purple],
     ],
     court: [
-      [0.12, 0x8f2f33],
-      [0.62, 0xd9542b],
+      [0.12, 0xd2532c],
+      [0.62, 0xe2662f],
       [1, side],
     ],
-  }[kind] ?? [
-    [0.1, trim ? team.dark : plum],
-    [1, side],
-  ];
+  }[kind] ?? [[1, side]];
   // Layers climb the side, round over the lip, then step in across the top.
-  const bevel = { pillar: 0.5, tower: 0.55, baffle: 0.45, block: 0.4, post: 0.3, wing: 0.26, fin: 0.26, apron: 0.26 }[
+  const bevel = { pillar: 0.5, tower: 0.55, baffle: 0.45, block: 0.4, post: 0.3, bollard: 0.35, wing: 0.26, fin: 0.26, apron: 0.26 }[
     kind
   ];
   const h = p.top - p.bottom,
@@ -151,7 +138,7 @@ function drawSolid(solid, paint, p) {
   if (bevel) {
     layers.at(-1).f = 1;
     layers.at(-1).d = bevel;
-    const lip = trim ? team.light : kind === 'pillar' ? team.main : lilac;
+    const lip = trim ? team.light : kind === 'pillar' ? team.deck : bright;
     for (let i = 1; i <= 4; i++) {
       const a = (i * Math.PI) / 8;
       layers.push({ r: bevel * (1 - Math.cos(a)), f: 1, d: bevel * (1 - Math.sin(a)), up: a, c: lip });
@@ -188,10 +175,13 @@ function drawSolid(solid, paint, p) {
   solid.face(rings.at(-1), top, slope);
   solid.face(
     rings[0],
-    kind === 'court' ? 0x7d2a3a : plum,
+    kind === 'court' ? 0xb8472c : plum,
     DOWN,
   );
   if (trim) band(paint, p, -1.02, -0.5, gold, p.bottom + 0.03);
+  // Bollards stand on the edge line of the wall behind them, so theirs sits a little higher.
+  if (kind === 'under') band(paint, p, -0.95, -0.35, gold, 0.03);
+  if (kind === 'bollard') band(paint, p, -0.95, -0.35, gold, 0.055);
   if (kind === 'pillar') {
     // Protective collar at kart height
     const ring = [
@@ -205,7 +195,7 @@ function drawSolid(solid, paint, p) {
         [A, B] = normals[i];
       [0, 0.75, 1.5].forEach((a, k) => {
         const n = ([x, , z]) => [x * Math.cos(a), Math.sin(a), z * Math.cos(a)];
-        solid.face([ring[k][i], ring[k][j], ring[k + 1][j], ring[k + 1][i]], k ? lilac : violet, [
+        solid.face([ring[k][i], ring[k][j], ring[k + 1][j], ring[k + 1][i]], k ? purple : violet, [
           n(A),
           n(B),
           n(B),
@@ -267,6 +257,20 @@ function wallPaint(paint, p, i, team, bevel) {
           y = lo + j * size;
         paint.face([point(x, y), point(x + w, y), point(x + w, y + size), point(x, y + size)], team.light, normal);
       }
+  }
+  if (p.kind === 'bollard' && i % 2) paint.face([point(0, 0), point(length, 0), point(length, h - bevel), point(0, h - bevel)], 0xf6e8fd, normal);
+  // White arrows point to the nearest way out of the tunnel.
+  if (p.kind === 'under' && length > 8) {
+    const lo = h * 0.32, hi = h * 0.9, mid = (lo + hi) / 2, lean = (hi - lo) * 0.42, wide = 1.25;
+    const n = Math.floor((length - 2) / 2.9), start = (length - (n - 1) * 2.9) / 2;
+    const along = Math.abs(edge.nx) > 0.7 ? 1 : 0;
+    for (let k = 0; k < n; k++) {
+      const u = start + k * 2.9, at = lerp(a, b, u / length)[along];
+      if (Math.abs(at) < 2) continue;
+      const s = Math.sign(at) * Math.sign(b[along] - a[along]), v = u - (s * (wide + lean)) / 2;
+      for (const y of [lo, hi])
+        paint.face([point(v, y), point(v + s * wide, y), point(v + s * (wide + lean), mid), point(v + s * lean, mid)], 0xf6e8fd, normal);
+    }
   }
   if ((p.kind === 'baffle' || p.kind === 'block') && length > 5) {
     const l = 0.7,
@@ -337,9 +341,6 @@ function drawRail(solid, chain) {
   // Half profile from the footing to the crown: offset, height, angle, color
   const half = [
     [w, -depth, 0],
-    [w, -depth * 0.72, 0, plum],
-    [w, -1.62, 0, violet],
-    [w, -1.3, 0, lilac],
     [w, -r, 0, violet],
   ];
   for (let i = 1; i <= 4; i++) {
@@ -367,7 +368,7 @@ function drawRail(solid, chain) {
         ]);
       }
     const crown = w - r;
-    solid.face([at(i, crown, 0), at(i + 1, crown, 0), at(i + 1, -crown, 0), at(i, -crown, 0)], 0xb874f2, UP);
+    solid.face([at(i, crown, 0), at(i + 1, crown, 0), at(i + 1, -crown, 0), at(i, -crown, 0)], purple, UP);
     solid.face([at(i, w, -depth), at(i + 1, w, -depth), at(i + 1, -w, -depth), at(i, -w, -depth)], plum, DOWN);
   });
   for (const [i, s] of [
@@ -446,11 +447,9 @@ function drawGroundPaint(paint, platforms) {
     const alongX = p.kind === 'ramp' || p.kind === 'bridge',
       bridge = p.kind === 'bridge';
     let [x, X, z, Z] = alongX ? [p.x0, p.x1, p.z0, p.z1] : [p.z0, p.z1, p.x0, p.x1];
-    const margin = (bridge ? 1.35 : p.kind === 'access' ? 0.9 : 0.7) * W;
+    const margin = bridge || p.kind === 'access' ? 0.43 * W : 0;
     z += margin;
     Z -= margin;
-    x += 0.5 * W;
-    X -= 0.5 * W;
     const count = bridge ? 18 : 5,
       pitch = (X - x) / count,
       mid = (z + Z) / 2;
@@ -471,14 +470,16 @@ function drawGroundPaint(paint, platforms) {
             pt(clampU(u + pitch + lean), mid),
             pt(clampU(u + lean), mid),
           ],
-          p.kind === 'bank' ? teams[Number(p.x0 > 0)].deck : 0xc57af7,
+          p.kind === 'bank' ? teams[Number(p.x0 > 0)].patch : bright,
           topNormal(p),
         );
       }
   }
 
-  ring(0, 0, bridgeY, 2.35 * W, 2.6 * W, 64, () => lilac);
-  ring(0, 0, bridgeY, 1.5 * W, 2.1 * W, 24, (i) => (i % 2 ? lilac : null));
+  // Broad lanes run the length of the crossing.
+  for (const d of signs)
+    for (const [z, Z] of [[0, 3.8], [8, 12.5], [17, 24]])
+      paint.face([[-14, z], [14, z], [14, Z], [-14, Z]].map(([x, v]) => [x * W, bridgeY, v * d * W]), bright, UP);
   for (const s of signs) {
     const team = teams[Number(s > 0)],
       fx = s * 55 * W;
@@ -516,7 +517,7 @@ function drawGroundPaint(paint, platforms) {
         );
       track(
         [
-          [14.2, 22.1],
+          [10.6, 22.1],
           [24.8, 22.1],
           [47.8, 33.05],
           [49.2, 33.05],
@@ -531,8 +532,6 @@ function drawGroundPaint(paint, platforms) {
         ],
         0.28,
       );
-      if (hasApproach(s, d)) for (let x = 5; x < 48; x += 3) track([[x, 44.85], [x + 1.7, 44.85]], 0.24, 0xffeafa, bridgeY);
-      if (hasApproach(s, d)) for (let x = 5; x < 60; x += 3) track([[x, 50.15], [x + 1.7, 50.15]], 0.24, 0xffeafa, bridgeY);
       // Neck arrows lead out to the bridge
       for (const z of [27, 29.4, 31.8])
         poly(
@@ -543,7 +542,7 @@ function drawGroundPaint(paint, platforms) {
             [0, z + 2.5],
           ],
           bridgeY,
-          0xc689f6,
+          bright,
         );
       // Checker strip along the full top of each home bank.
       if (hasApproach(s, d)) for (let i = 0; i < 15; i++) for (let j = 0; j < 2; j++) {
@@ -553,7 +552,7 @@ function drawGroundPaint(paint, platforms) {
       track([[14.5, 14.65], [25, 14.65]], 0.3);
       // Pale stripe across the raised lip, with a painted X behind the pillars.
       poly([[65,0],[65.65,0],[65.65,15.9],[65,15.9]], deckY, team.trim);
-      for (const side of signs) track([[74,0],[74+side*3.8,4]], 1.9, team.light, deckY);
+      for (const side of signs) track([[74,0],[74+side*4.6,4.8]], 3.2, team.patch, deckY);
       // Ladder cut between the triangular barriers
       const o = 1.15;
       for (const q of [-o, o])

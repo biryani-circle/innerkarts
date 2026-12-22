@@ -1,6 +1,12 @@
 export const KART_RADIUS = 1.3;
+// Nose and tail reach this much further than the sides.
+export const KART_REACH = 0.85;
 export const KART_HEIGHT = 1.5;
 export const STEP = 0.7;
+// The nose is ahead of the wheels, so near the top of a ramp it sees a taller step.
+const NOSE_STEP = 1;
+// A kart held against a wall keeps enough wheel speed to steer at the full rate.
+const WALL_SPEED = 7;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -9,6 +15,41 @@ export function topAt(p, x, z) {
   const r = p.ramp;
   const t = r.axis === 'x' ? (x - p.x0) / (p.x1 - p.x0) : (z - p.z0) / (p.z1 - p.z0);
   return r.y0 + (r.y1 - r.y0) * clamp(t, 0, 1);
+}
+
+const box = (p) => [
+  { nx: 1, nz: 0, c: p.x0 }, { nx: -1, nz: 0, c: -p.x1 },
+  { nx: 0, nz: 1, c: p.z0 }, { nx: 0, nz: -1, c: -p.z1 },
+];
+
+// Room a kart at this heading needs in front of a face: a capsule along its length.
+const reach = (e, yaw) => KART_RADIUS + KART_REACH * Math.abs(Math.sin(yaw) * e.nx + Math.cos(yaw) * e.nz);
+// Squared distance on the ground from a point to the middle line of a kart's body
+export function bodyDist2(k, p) {
+  const fx = Math.sin(k.yaw), fz = Math.cos(k.yaw), dx = p.x - k.x, dz = p.z - k.z;
+  const t = clamp(dx * fx + dz * fz, -KART_REACH, KART_REACH);
+  return (dx - fx * t) ** 2 + (dz - fz * t) ** 2;
+}
+function touches(p, x, z, yaw) {
+  const r = KART_RADIUS + KART_REACH;
+  if (x < p.x0 - r || x > p.x1 + r || z < p.z0 - r || z > p.z1 + r) return false;
+  for (const e of p.edges ?? box(p)) if (x * e.nx + z * e.nz < e.c - reach(e, yaw) - 1e-7) return false;
+  return true;
+}
+// Does the side of p stop a kart here, rather than being low enough to drive onto?
+function stops(p, x, z, y, yaw) {
+  const above = topAt(p, x, z) - y;
+  if (above <= STEP) return false;
+  return contains(p, x, z, KART_RADIUS) || (yaw !== undefined && above > NOSE_STEP && touches(p, x, z, yaw));
+}
+// The face a kart is closest to leaving through, and how far that is
+function exit(p, k) {
+  let depth = Infinity, face;
+  for (const e of p.edges ?? box(p)) {
+    const overlap = k.x * e.nx + k.z * e.nz - e.c + reach(e, k.yaw);
+    if (overlap < depth) { depth = overlap; face = e; }
+  }
+  return { depth, face };
 }
 
 // Convex outlines use inward-facing half planes. The expanded edge test gives
@@ -31,8 +72,9 @@ export function surfaceQueries(platforms, walls) {
   const grid = new Map(),
     empty = [];
   for (const p of [...platforms, ...walls]) {
-    for (let i = cell(p.x0 - KART_RADIUS); i <= cell(p.x1 + KART_RADIUS); i++) {
-      for (let j = cell(p.z0 - KART_RADIUS); j <= cell(p.z1 + KART_RADIUS); j++) {
+    const r = KART_RADIUS + KART_REACH;
+    for (let i = cell(p.x0 - r); i <= cell(p.x1 + r); i++) {
+      for (let j = cell(p.z0 - r); j <= cell(p.z1 + r); j++) {
         const id = i * 1024 + j;
         if (!grid.has(id)) grid.set(id, []);
         grid.get(id).push(p);
@@ -58,12 +100,8 @@ export function surfaceQueries(platforms, walls) {
       if (deck && (p.top - k.y > KART_HEIGHT || !near(k.x, k.z).some(
         (base) => base.kind === 'apron' && contains(base, k.x, k.z, 0),
       ))) continue;
-      if (!contains(p, x, z, KART_RADIUS) || contains(p, k.x, k.z, 0)) continue;
-      let closest = Infinity, face;
-      for (const e of p.edges) {
-        const distance = x * e.nx + z * e.nz - e.c;
-        if (distance < closest) { closest = distance; face = e; }
-      }
+      if (!touches(p, x, z, k.yaw) || contains(p, k.x, k.z, 0)) continue;
+      const { face } = exit(p, { x, z, yaw: k.yaw });
       if (deck && face.nx * Math.sign(x) < 0.99) continue;
       if (Math.sin(k.yaw) * face.nx + Math.cos(k.yaw) * face.nz > -0.35) continue;
       if ((x - k.x) * face.nx + (z - k.z) * face.nz <= 0) continue;
@@ -71,32 +109,38 @@ export function surfaceQueries(platforms, walls) {
     }
     return null;
   }
-  function blocked(x, z, y) {
+  // With a heading, the kart's full length has to fit.
+  function blocked(x, z, y, yaw) {
     for (const p of near(x, z)) {
       if ((p.bottom ?? p.y0) >= y + KART_HEIGHT || (p.top ?? p.y1) <= y + STEP) continue;
-      if (contains(p, x, z, KART_RADIUS) && topAt(p, x, z) > y + STEP) return true;
+      if (stops(p, x, z, y, yaw)) return true;
     }
     return false;
   }
-  // Dropping off an edge can leave part of the kart inside the expanded
-  // footprint. Separate it along the closest outward normal before driving.
-  function separateKart(k, slide = false) {
+  // Rolling off an edge leaves the tail over the platform. Ease the kart clear
+  // while it is still within a step of the top, before the side turns solid.
+  function slideOff(k, distance) {
+    for (const p of near(k.x, k.z)) {
+      const above = topAt(p, k.x, k.z) - k.y;
+      if (above <= 0 || above > NOSE_STEP || !touches(p, k.x, k.z, k.yaw) || contains(p, k.x, k.z, 0)) continue;
+      const { depth, face } = exit(p, k), move = Math.min(distance, depth + 0.001);
+      if (blocked(k.x - face.nx * move, k.z - face.nz * move, k.y, k.yaw)) continue;
+      k.x -= face.nx * move;
+      k.z -= face.nz * move;
+    }
+  }
+  // Move a kart out through the closest face. Overlap left by falling or turning
+  // is released at most limit units at a time, so it never jumps sideways.
+  function separateKart(k, slide = false, limit = Infinity) {
     for (let pass = 0; pass < 4; pass++) {
       let moved = false;
       for (const p of near(k.x, k.z)) {
-        if ((p.bottom ?? p.y0) >= k.y + KART_HEIGHT || topAt(p, k.x, k.z) <= k.y + STEP ||
-            !contains(p, k.x, k.z, KART_RADIUS)) continue;
-        const edges = p.edges ?? [
-          { nx: 1, nz: 0, c: p.x0 }, { nx: -1, nz: 0, c: -p.x1 },
-          { nx: 0, nz: 1, c: p.z0 }, { nx: 0, nz: -1, c: -p.z1 },
-        ];
-        let depth = Infinity, face;
-        for (const e of edges) {
-          const overlap = k.x * e.nx + k.z * e.nz - e.c + KART_RADIUS;
-          if (overlap < depth) { depth = overlap; face = e; }
-        }
-        k.x -= face.nx * (depth + 0.001);
-        k.z -= face.nz * (depth + 0.001);
+        if ((p.bottom ?? p.y0) >= k.y + KART_HEIGHT || !stops(p, k.x, k.z, k.y, k.yaw)) continue;
+        const { depth, face } = exit(p, k), move = Math.min(depth + 0.001, limit);
+        if (move <= 0) continue;
+        limit -= move;
+        k.x -= face.nx * move;
+        k.z -= face.nz * move;
         if (slide) {
           // Strip only inward velocity. A glancing hit keeps the tangential
           // component and a square hit cannot store speed against the wall.
@@ -105,7 +149,7 @@ export function surfaceQueries(platforms, walls) {
             k.vx -= into * face.nx;
             k.vz -= into * face.nz;
             const along = Math.hypot(k.vx, k.vz);
-            k.speed = Math.sign(k.speed) * Math.min(Math.abs(k.speed), along + 1.5);
+            k.speed = Math.sign(k.speed) * Math.min(Math.abs(k.speed), Math.max(along + 1.5, WALL_SPEED));
           }
         }
         moved = true;
@@ -119,5 +163,5 @@ export function surfaceQueries(platforms, walls) {
     }
     return false;
   }
-  return { groundAt, blocked, solidAt, separateKart, reverseLedge };
+  return { groundAt, blocked, solidAt, separateKart, reverseLedge, slideOff };
 }

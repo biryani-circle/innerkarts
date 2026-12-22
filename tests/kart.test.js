@@ -150,3 +150,16 @@ test('every visible pickup has a finite, reusable equipment mesh', async () => {
     for (const attr of Object.values(model.geometry.attributes)) assert.ok(attr.array.every(Number.isFinite), name);
   }
 });
+
+test('every pickup has a badge picture, and thrown models are finite', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { equipment } = await import('../public/js/equipment.js');
+  const { WEAPON_LIST } = await import('../shared/weapons.js');
+  for (const name of WEAPON_LIST) {
+    const png = readFileSync(new URL(`../public/icons/${name}.png`, import.meta.url));
+    assert.equal(png.toString('latin1', 1, 4), 'PNG', name);
+  }
+  for (const name of ['missile', 'bullet', 'snowball', 'shell', 'spikes', 'crate', 'rotor', 'mine:friend', 'mine:enemy', 'drone:friend', 'drone:enemy']) {
+    for (const attr of Object.values(equipment(name).geometry.attributes)) assert.ok(attr.array.every(Number.isFinite), name);
+  }
+});

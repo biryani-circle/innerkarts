@@ -1,6 +1,7 @@
 import { EMOTES, EMOTE_MS } from '/shared/garage.js';
-import { equipment, addMine, sentryModel } from './equipment.js';
+import { equipment, sentryModel, MINE_SCALE } from './equipment.js';
 import { createRacer, parts } from './kart.js';
+import { newWreck, stepWreck, restHeight, wreckOpacity } from './wreck.js';
 import { buildShowdown, MESAS } from './showdown.js';
 import { bakeArenaLight } from './arena-lighting.js';
 import * as THREE from 'three';
@@ -132,10 +133,15 @@ const TEX = {
       g.beginPath(); g.moveTo(64, y); g.lineTo(112, y + 30); g.lineTo(92, y + 30); g.lineTo(64, y + 12); g.lineTo(36, y + 30); g.lineTo(16, y + 30); g.closePath(); g.fill();
     }
   }, false),
-  puff: canvasTex(64, 64, (g, w, h) => {
+  puff: canvasTex(128, 64, (g, w, h) => {
     const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
     grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.5, 'rgba(255,255,255,0.6)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grd; g.fillRect(0, 0, w, h);
+    g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+    // Tire smoke: a flat, lumpy cloud
+    g.fillStyle = '#fff';
+    for (const [x, y, r] of [[96, 32, 17], [80, 36, 11], [86, 20, 12], [103, 17, 11], [113, 32, 12], [102, 46, 13], [86, 47, 10]]) {
+      g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    }
   }, false),
 };
 
@@ -237,6 +243,9 @@ function waveCloth(cloth, t, amp = 0.22) {
 
 const FLASH = new THREE.SphereGeometry(1, 24, 16);
 const DOME_OPACITY = 0.5;
+// Shots are drawn larger than life so they read at a distance. Hit sizes are in PROJ.
+const SHOT_SCALE = { bullet: 1.15, rocket: 1.65, heavy: 1.6, frost: 1.7 };
+const SHOT_LIFT = { rocket: 0.35, heavy: 0.55, frost: 0.25 };
 const TRACER = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)]);
 
 // ---------- particles ----------
@@ -263,9 +272,9 @@ class Particles {
       vertexShader: `attribute vec4 puff; attribute vec4 tint; varying vec2 vUv; varying vec4 vTint;
         #include <fog_pars_vertex>
         void main() {
-          vUv = uv; vTint = tint;
+          vUv = vec2( uv.x * 0.5 + ( puff.w < 0.0 ? 0.5 : 0.0 ), uv.y ); vTint = tint; // clouds have a negative size
           vec4 mvPosition = viewMatrix * vec4( puff.xyz, 1.0 );
-          mvPosition.xy += position.xy * puff.w;
+          mvPosition.xy += position.xy * abs( puff.w );
           gl_Position = projectionMatrix * mvPosition;
           #include <fog_vertex>
         }`,
@@ -282,11 +291,11 @@ class Particles {
     this.mesh.frustumCulled = false;
     scene.add(this.mesh);
   }
-  emit(x, y, z, vx, vy, vz, life, s0, s1, color, grav = 0, opacity = 1) {
+  emit(x, y, z, vx, vy, vz, life, s0, s1, color, grav = 0, opacity = 1, cloud = false) {
     const p = this.pool[this.i];
     this.i = (this.i + 1) % this.pool.length;
     p.color.setHex(color);
-    Object.assign(p, { x, y, z, life, max: life, vx, vy, vz, s0, s1, grav, op: opacity });
+    Object.assign(p, { x, y, z, life, max: life, vx, vy, vz, s0, s1, grav, op: opacity, cloud });
   }
   update(dt, eye) {
     const { live } = this;
@@ -303,8 +312,9 @@ class Particles {
     live.sort((a, b) => b.d - a.d); // far to near, for blending
     live.forEach((p, i) => {
       const f = 1 - p.life / p.max;
-      this.puff.setXYZW(i, p.x, p.y, p.z, p.s0 + (p.s1 - p.s0) * f);
-      this.tint.setXYZW(i, p.color.r, p.color.g, p.color.b, p.op * (1 - f));
+      const size = p.s0 + (p.s1 - p.s0) * f;
+      this.puff.setXYZW(i, p.x, p.y, p.z, p.cloud ? -size : size);
+      this.tint.setXYZW(i, p.color.r, p.color.g, p.color.b, p.cloud ? p.op : p.op * (1 - f));
     });
     this.mesh.geometry.instanceCount = live.length;
     this.puff.needsUpdate = this.tint.needsUpdate = live.length > 0;
@@ -364,19 +374,7 @@ function buildKart(team, look) {
 
   // Spiky: kept world-aligned so phase matches the server's contact test
   const orbit = new THREE.Group();
-  const sawGeo = new THREE.IcosahedronGeometry(0.55, 1);
-  const sawMat = toonMat({ color: 0x22223a });
-  const spikes = parts();
-  for (const [ax, ay, az] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
-    spikes.tube(0xffffff, [ax * 0.35, ay * 0.35, az * 0.35], [ax * 0.85, ay * 0.85, az * 0.85], 0.16, 0, 5);
-  }
-  const spikeGeo = spikes.finish();
-  const spikeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.16, roughness: 0.3 });
-  for (let i = 0; i < SEQ.orbitBalls; i++) {
-    const saw = new THREE.Mesh(sawGeo, sawMat);
-    saw.add(new THREE.Mesh(spikeGeo, spikeMat));
-    orbit.add(saw);
-  }
+  for (let i = 0; i < SEQ.orbitBalls; i++) orbit.add(equipment('spikes'));
   orbit.visible = false;
   root.add(orbit);
 
@@ -409,6 +407,8 @@ export class World {
     this.shake = 0;
     this.camYaw = Math.PI / 2;
     this.camReady = false;
+    this.wrecks = [];
+    this.duck = 0;
 
     this.buildSky();
     this.buildLights();
@@ -449,7 +449,7 @@ export class World {
     tracks.setIndex(triangles);
     tracks.setDrawRange(0, 0);
     const rubber = new THREE.MeshBasicMaterial({
-      color: 0x29233b, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide,
+      color: 0x3a2418, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2,
     });
     rubber.forceSinglePass = true;
@@ -875,6 +875,7 @@ export class World {
     if (k) this.removeKart(id);
     k = buildKart(team, look);
     k.team = team;
+    k.look = look;
     if (!isMe) {
       k.label = labelSprite(name, team === 'red' ? '#ffb0aa' : '#b5d2ff');
       k.label.position.y = 3.8;
@@ -913,17 +914,22 @@ export class World {
     if (k.bubble) k.root.remove(k.bubble);
     const [icon, word] = EMOTES[index];
     k.bubble = this.spawnModel('emote:' + index, () => {
-      const map = canvasTex(256,144,(g) => {
+      const font = '900 46px system-ui', ruler = document.createElement('canvas').getContext('2d');
+      ruler.font = font;
+      const w = Math.ceil(ruler.measureText(word).width) + 146, mid = w / 2; // as wide as the words need
+      const map = canvasTex(w,144,(g) => {
         g.fillStyle = '#132956';
-        g.beginPath(); g.roundRect(0,0,256,121,48); g.fill();
-        g.beginPath(); g.moveTo(102,112); g.lineTo(128,143); g.lineTo(154,112); g.fill();
+        g.beginPath(); g.roundRect(0,0,w,121,48); g.fill();
+        g.beginPath(); g.moveTo(mid-26,112); g.lineTo(mid,143); g.lineTo(mid+26,112); g.fill();
         g.fillStyle = 'white';
-        g.beginPath(); g.roundRect(7,7,242,107,42); g.fill();
+        g.beginPath(); g.roundRect(7,7,w-14,107,42); g.fill();
         g.textAlign = 'center'; g.textBaseline = 'middle';
-        g.font = '74px system-ui'; g.fillText(icon,62,60);
-        g.fillStyle = '#132956'; g.font = '900 44px system-ui'; g.fillText(word,172,62,122);
+        g.font = '70px system-ui'; g.fillText(icon,62,62);
+        g.textAlign = 'left';
+        g.fillStyle = '#132956'; g.font = font; g.fillText(word,110,62);
       },false);
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map,transparent:true,depthWrite:false}));
+      sprite.userData.aspect = w / 144;
       sprite.renderOrder = 3;
       return sprite;
     });
@@ -985,13 +991,15 @@ export class World {
         k.bubble = null;
       } else {
         const pop = Math.min(1,t*16,(1-t)*9);
-        k.bubble.scale.set(4.6*pop,2.59*pop,1);
+        k.bubble.scale.set(2.4*k.bubble.userData.aspect*pop,2.4*pop,1);
         k.bubble.position.y = (fl & 8 ? 6.4 : 5.55) + 0.24*t;
       }
     }
     if (!alive || !pose) { k.skid = null; return; }
     k.root.position.set(pose.x, pose.y, pose.z);
     k.root.rotation.y = pose.yaw;
+    k.vx = pose.vx ?? k.vx;
+    k.vz = pose.vz ?? k.vz;
     if (k.equipped === 'cannon') k.mount.position.z = Math.min(1.52,k.mount.position.z + dt * 3);
 
     // Terrain pitch
@@ -1020,9 +1028,9 @@ export class World {
         const next = { x: pose.x, z: pose.z, fx, fz, y: ground + 0.055 };
         for (const side of [-1.15, 1.15]) {
           if (gap < 4 && Math.abs(next.y - k.skid.y) < 0.9) this.addSkid(k.skid, next, side);
-          if (slip > 4 && Math.random() < 0.4) {
-            this.particles.emit(pose.x - fx * 1.1 + fz * side, pose.y + 0.3, pose.z - fz * 1.1 - fx * side,
-              rand(-1, 1), rand(0.5, 1.5), rand(-1, 1), 0.6, 0.5, 1.8, 0xe8ecf5, 0, 0.7);
+          if (slip > 4 && Math.random() < 0.75) {
+            this.particles.emit(pose.x - fx * 1.1 + fz * side, pose.y + 0.35, pose.z - fz * 1.1 - fx * side,
+              rand(-0.5, 0.5), rand(0.1, 0.5), rand(-0.5, 0.5), rand(0.3, 0.65), rand(1.1, 2.1), 0.2, 0xa9d3e6, 0, 0.62, true);
           }
         }
         k.skid = next;
@@ -1082,7 +1090,7 @@ export class World {
     const v = this.skidVertices;
     let i = this.skidI;
     for (const p of [from, to]) {
-      for (const offset of [side - 0.19, side + 0.19]) {
+      for (const offset of [side - 0.23, side + 0.23]) {
         v.setXYZ(i++, p.x - p.fx * 1.1 + p.fz * offset, p.y, p.z - p.fz * 1.1 - p.fx * offset);
       }
     }
@@ -1144,30 +1152,17 @@ export class World {
     } else if (kind === 'sentry') {
       g.add(equipment('sentry'));
     } else if (kind === 'rocket') {
-      // Black tip, red and white bands, red-orange base with mid and tail fins
-      const { tube, block, finish } = parts();
-      const orange = 0xff5a26;
-      tube(0x21233c, [0, 0, 0.8], [0, 0, 1.15], 0.22, 0.02);
-      tube(0xff3b2f, [0, 0, 0.45], [0, 0, 0.8], 0.22);
-      tube(0xf4f7ff, [0, 0, 0.05], [0, 0, 0.45], 0.22);
-      tube(0xff3b2f, [0, 0, -0.3], [0, 0, 0.05], 0.22);
-      tube(orange, [0, 0, -0.65], [0, 0, -0.3], 0.25, 0.22);
-      for (const [z, w] of [[0.1, 0.8], [-0.5, 1]]) {
-        block(orange, [0, 0, z], [w, 0.05, 0.28]);
-        block(orange, [0, 0, z], [0.05, w, 0.28]);
-      }
-      g.add(new THREE.Mesh(finish(), std(0xffffff, { vertexColors: true })));
+      g.add(equipment('missile'));
       const tail = glow(0xffc04d, 0.3);
-      tail.position.z = -0.7;
+      tail.position.z = -1.05;
       g.add(tail);
     } else if (kind === 'bullet') {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 5), new THREE.MeshBasicMaterial({ color: 0xffd84d }));
-      m.rotation.x = Math.PI / 2;
+      const m = equipment('bullet');
       g.add(m);
     } else if (kind === 'frost') {
-      g.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), std(0xf4fdff, { emissive: 0x9fe3ff, emissiveIntensity: 0.35 })));
+      g.add(equipment('snowball'));
     } else if (kind === 'shell') {
-      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.57, 12, 8), std(0x2c6158, { roughness: 0.7 })));
+      g.add(equipment('shell'));
     } else if (kind === 'sticky') {
       g.add(equipment('sticky'));
       const light = glow(teamCol, 0.18);
@@ -1187,6 +1182,7 @@ export class World {
       let r = this.projs.get(id);
       if (!r) {
         r = { g: this.makeProj(kind, team), kind, grav: PROJ[kind].grav };
+        r.g.scale.setScalar(SHOT_SCALE[kind] || 1);
         this.projs.set(id, r);
       }
       Object.assign(r, { x, y, z, vx, vy, vz, stuck, t: recvT });
@@ -1226,13 +1222,10 @@ export class World {
   makeMine(team) {
     const friendly = team === this.myTeamIndex;
     return this.spawnModel('mine:' + friendly, () => {
-      const { tube, finish } = parts();
-      addMine(tube,0,0,0,1,friendly ? 0x5bc556 : 0xf53531);
-      const base = new THREE.Mesh(finish(), new THREE.MeshStandardMaterial({vertexColors:true, roughness:0.5}));
-      base.castShadow = true;
-      const light = new THREE.Mesh(new THREE.SphereGeometry(0.145, 8, 6),
+      const base = equipment(friendly ? 'mine:friend' : 'mine:enemy');
+      const light = new THREE.Mesh(new THREE.SphereGeometry(0.145 * MINE_SCALE, 8, 6),
         new THREE.MeshBasicMaterial({color:0xffc6b5, toneMapped:false}));
-      light.position.y = 0.68;
+      light.position.y = 0.68 * MINE_SCALE;
       return new THREE.Group().add(base, light);
     });
   }
@@ -1347,12 +1340,74 @@ export class World {
     this.particles.emit(b[0], b[1], b[2], 0, 1, 0, 0.15, 0.4, 1.0, 0xfff27a, 0, 1);
   }
 
+  // Throw a smashed kart into the air. The driver respawns on time; this is only the husk.
+  smash(id) {
+    const k = this.karts.get(id);
+    if (!k) return;
+    if (this.wrecks.length > 11) this.dropWreck(0);
+    const p = k.root.position, racer = createRacer(k.team, k.look);
+    const root = new THREE.Group(), tumble = new THREE.Group();
+    racer.body.position.y = -0.85; // roll around the middle of the kart
+    const paints = new Set();
+    racer.body.traverse((o) => { for (const m of [o.material ?? []].flat()) paints.add(m); });
+    for (const m of paints) m.transparent = true;
+    racer.paint.color.setHex(0xcfc6c2); // a little soot
+    root.add(tumble.add(racer.body));
+    this.scene.add(root);
+    const state = newWreck({ x: p.x, y: p.y, z: p.z, yaw: k.root.rotation.y, vx: k.vx, vz: k.vz }, id);
+    const w = { id, root, tumble, racer, paints, state, puff: 0 };
+    this.wrecks.push(w);
+    this.poseWreck(w);
+    return w;
+  }
+
+  poseWreck({ root, tumble, paints, state }) {
+    root.position.set(state.x, state.y + restHeight(state.roll), state.z);
+    root.rotation.y = state.yaw;
+    tumble.rotation.z = state.roll;
+    for (const m of paints) m.opacity = Math.max(0, wreckOpacity(state));
+  }
+
+  dropWreck(i) {
+    const [w] = this.wrecks.splice(i, 1);
+    this.scene.remove(w.root);
+    w.racer.dispose();
+  }
+
+  updateWrecks(dt) {
+    if (!this.wrecks.length) return;
+    const pushers = [];
+    for (const k of this.karts.values())
+      if (k.root.visible) pushers.push({ x: k.root.position.x, y: k.root.position.y, z: k.root.position.z, vx: k.vx || 0, vz: k.vz || 0 });
+    for (let i = this.wrecks.length - 1; i >= 0; i--) {
+      const w = this.wrecks[i], s = w.state;
+      let alive = true;
+      for (let left = Math.min(dt, 0.1); left > 1e-4 && alive; left -= 1 / 60) alive = stepWreck(s, pushers, Math.min(left, 1 / 60));
+      if (!alive) { this.dropWreck(i); continue; }
+      this.poseWreck(w);
+      w.puff -= dt;
+      if (w.puff <= 0 && s.age < 4.6) {
+        w.puff = s.age < 1.2 ? 0.06 : 0.16;
+        const burning = s.age < 3;
+        this.particles.emit(s.x + rand(-0.4, 0.4), s.y + 1.4, s.z + rand(-0.4, 0.4), rand(-0.3, 0.3), rand(1.2, 2.2), rand(-0.3, 0.3),
+          rand(0.9, 1.4), 0.9, rand(2, 2.8), burning && Math.random() < 0.7 ? 0xe2a21c : 0x94784a, 0, 0.8, true);
+      }
+    }
+  }
+
+  // Where the camera looks while a driver waits to respawn
+  wreckPose(id) {
+    const w = this.wrecks.findLast((o) => o.id === id);
+    return w && { x: w.state.x, y: Math.max(w.state.y, -6), z: w.state.z };
+  }
+
   addShake(v) { this.shake = Math.max(this.shake, v); }
 
   snapCamera(target) {
     this.cameraSpeed = 0;
     this.camYaw = target.yaw;
     this.camReady = false;
+    this.duck = 0;
   }
 
   // Draw one of everything while the match loads. Otherwise the first rocket, mine
@@ -1361,7 +1416,7 @@ export class World {
     const temp = [];
     for (const [id, team] of [[-1, 'red'], [-2, 'blue']]) {
       const k = this.ensureKart(id, team, '', false);
-      temp.push(k.root);
+      temp.push(k.root, this.smash(id).root);
       this.karts.delete(id);
     }
     for (const kind of WEAPON_LIST) {
@@ -1392,6 +1447,7 @@ export class World {
     for (const root of temp) if (!keep.has(root)) this.scene.remove(root);
     this.freeFlashes.push(this.flashes.pop().m);
     this.freeTracers.push(this.tracers.pop().line);
+    this.wrecks.length = 0; // not disposed, so the fading shader stays compiled
     for (const p of this.particles.pool) p.life = 0;
   }
 
@@ -1446,8 +1502,15 @@ export class World {
         continue;
       }
       const e = Math.min(0.15, (now - r.t) / 1000);
-      const x = r.x + r.vx * e, y = r.y + r.vy * e - 0.5 * r.grav * e * e, z = r.z + r.vz * e;
-      r.g.position.set(x, y, z);
+      // Draw ahead of the last update, but never past the wall it is about to hit
+      let x = r.x, y = r.y, z = r.z;
+      const steps = Math.ceil(Math.hypot(r.vx, r.vy, r.vz) * e / 0.4);
+      for (let i = 1; i <= steps; i++) {
+        const a = e * i / steps, nx = r.x + r.vx * a, ny = r.y + r.vy * a - 0.5 * r.grav * a * a, nz = r.z + r.vz * a;
+        if (solidAt(nx, ny, nz)) break;
+        x = nx; y = ny; z = nz;
+      }
+      r.g.position.set(x, y + (SHOT_LIFT[r.kind] || 0), z);
       r.g.rotation.y = Math.atan2(r.vx, r.vz);
       if (r.kind === 'rocket' || r.kind === 'heavy') {
         if (Math.random() < 0.9) this.particles.emit(x, y, z, rand(-0.5, 0.5), rand(0.3, 1.2), rand(-0.5, 0.5), 0.6, r.kind === 'heavy' ? 1 : 0.4, r.kind === 'heavy' ? 3 : 1.6, 0xb9b4b8, 0, 0.7);
@@ -1483,6 +1546,7 @@ export class World {
       if (tr.t <= 0) { this.scene.remove(tr.line); this.freeTracers.push(tr.line); this.tracers.splice(i, 1); continue; }
       tr.line.material.opacity = tr.t / 0.09;
     }
+    this.updateWrecks(dt);
     this.particles.update(dt, this.camera.position);
 
     // Chase camera
@@ -1514,7 +1578,18 @@ export class World {
         this.cameraSpeed += (speed - this.cameraSpeed) * (1 - Math.exp(-dt * 7));
         reference = referenceCamera(this.cameraSpeed);
       }
-      const back = reference?.back ?? 9.5, up = reference?.up ?? 4.3;
+      const back = reference?.back ?? 9.5;
+      let up = reference?.up ?? 4.3;
+      // Duck below a roof, starting just before the kart drives under it
+      let room = up;
+      for (const ahead of [0, 4])
+        for (let h = 2; h < up + 0.8; h += 0.4) {
+          if (!solidAt(focus.x + Math.sin(this.camYaw) * ahead, focus.y + h, focus.z + Math.cos(this.camYaw) * ahead)) continue;
+          if (h > 4) room = Math.min(room, h - 1.1); // lower than that is a wall, not a roof
+          break;
+        }
+      this.duck += (up - room - this.duck) * Math.min(1, dt * 7);
+      up -= this.duck;
       // Spring arm: pull in at once when cover blocks the view, ease back out after it clears
       let arm = 1;
       for (let i = 1; i <= 16; i++) {

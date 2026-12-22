@@ -1,5 +1,5 @@
 // Arcade kart physics shared by the client prediction and authoritative server.
-import { groundAt, blocked, separateKart, reverseLedge, padAt } from './map.js';
+import { groundAt, blocked, separateKart, reverseLedge, slideOff, padAt } from './map.js';
 
 export const MAX_SPEED = 24;
 export const ACCELERATION = 20;
@@ -17,6 +17,9 @@ export const STAR_MULTIPLIER = 1.45;
 export const GRAVITY = 34;
 export const JUMP_VY = 15;
 export const JUMP_SPEED = 30;
+
+// Most a kart is moved out of a wall per step after falling or turning into it
+const EASE = 0.2;
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
@@ -94,11 +97,12 @@ export function stepKart(s, inp, dt) {
     if (s.y < ledge) return ev;
   }
   const oldX = s.x, oldZ = s.z;
+  const overlapping = blocked(oldX, oldZ, s.y, s.yaw);
   s.x = nx;
   s.z = nz;
-  if (blocked(nx, nz, s.y)) {
-    separateKart(s, true);
-    if (blocked(s.x, s.z, s.y)) { s.x = oldX; s.z = oldZ; }
+  if (blocked(nx, nz, s.y, s.yaw)) {
+    separateKart(s, true, overlapping ? EASE : Infinity);
+    if (!overlapping && blocked(s.x, s.z, s.y, s.yaw)) { s.x = oldX; s.z = oldZ; }
   }
 
   // Vertical
@@ -115,6 +119,7 @@ export function stepKart(s, inp, dt) {
     const prevY = s.y;
     s.vy -= GRAVITY * dt;
     s.y += s.vy * dt;
+    slideOff(s, 13 * dt);
     const g = groundAt(s.x, s.z, prevY);
     if (g > -Infinity && s.y <= g && s.vy <= 0) {
       s.y = g;
@@ -125,7 +130,7 @@ export function stepKart(s, inp, dt) {
     }
   }
 
-  if (blocked(s.x, s.z, s.y)) separateKart(s);
+  if (blocked(s.x, s.z, s.y, s.yaw)) separateKart(s, false, EASE);
 
   // Pads
   if (s.grounded && s.padCd <= 0) {
@@ -163,7 +168,7 @@ export function collideKarts(s, others) {
     const nx = dx / d, nz = dz / d;
     const push = min - d;
     const tx = s.x + nx * push, tz = s.z + nz * push;
-    if (!blocked(tx, tz, s.y)) { s.x = tx; s.z = tz; }
+    if (!blocked(tx, tz, s.y, s.yaw)) { s.x = tx; s.z = tz; }
     const vn = s.vx * nx + s.vz * nz;
     if (vn < 0) {
       s.vx -= vn * nx * 1.2;

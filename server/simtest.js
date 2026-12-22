@@ -40,5 +40,5 @@ console.log('Pickups', counts.pickups);
 console.log('Firing events (includes individual burst volleys)', counts.shoot);
 console.log('Item effects', counts.effect);
 for (const p of game.players.values()) {
-  console.log(`  ${p.team.padEnd(4)} ${p.name.padEnd(9)} ${p.brain.job.padEnd(8)} K${p.kills} D${p.deaths} C${p.caps}`);
+  console.log(`  ${p.team.padEnd(4)} ${p.name.padEnd(9)} ${p.brain.style.label.padEnd(11)} ${p.brain.job.padEnd(8)} K${p.kills} D${p.deaths} C${p.caps}`);
 }

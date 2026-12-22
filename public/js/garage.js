@@ -1,9 +1,25 @@
 import * as THREE from 'three';
 import { createRacer } from './kart.js';
-import { cleanLook, PAINTS, DESIGNS, DECAL_SIZE } from '../../shared/garage.js';
+import { cleanLook, presetLook, PRESETS, PRESET_GROUPS, PARTS, DECAL_SIZE } from '../../shared/garage.js';
 
 const $ = (id) => document.getElementById(id);
-const key = 'innerkarts-look-v1';
+const key = 'innerkarts-look-v1', savedKey = 'innerkarts-karts-v1';
+const MAX_SAVED = 24;
+const TABS = { Presets: [], Driver: ['hat', 'face'], Kart: ['front', 'rear', 'sides', 'hood', 'trim'], Wheels: ['wheels'], Flag: ['flag'], Image: [] };
+const SLOT_NAMES = { hat: 'Hats', face: 'Faces', front: 'Front', rear: 'Back', sides: 'Sides', hood: 'Hood', trim: 'Trim' };
+
+// Where to point the camera to show off each kind of part: center, zoom and kart angle
+const CLOSE = {
+  kart: [[0, 1.15, 0], 2.05, -0.72], hat: [[0, 2.25, 0], 1.05, -0.5], face: [[0, 1.8, 0], 0.85, -0.3],
+  front: [[0.1, 0.8, 1], 1.45, -0.6], rear: [[0, 1.35, 0], 1.65, 2.5], sides: [[0, 0.9, 0], 1.55, -1.15],
+  hood: [[0, 0.8, 1.1], 1.1, -0.25], trim: [[0, 0.8, 1], 1.35, -0.55], wheels: [[0.35, 0.5, 1.15], 0.62, -1.1], flag: [[0.6, 2.05, -1], 0.95, 0.35],
+};
+const read = (name) => {
+  try { return JSON.parse(localStorage.getItem(name)); } catch { return null; }
+};
+const write = (name, value) => {
+  try { localStorage.setItem(name, JSON.stringify(value)); return true; } catch { return false; }
+};
 
 function preview() {
   const canvas = $('preview');
@@ -18,6 +34,8 @@ function preview() {
   const rim = new THREE.DirectionalLight(0x84eaff, 3.5);
   rim.position.set(-5, 3, -4);
   scene.add(light, rim, new THREE.HemisphereLight(0xfcfdff, 0x9ebce7, 1.9));
+  const floor = new THREE.Group();
+  scene.add(floor);
   for (const [radius, y, color] of [
     [2.89, -0.26, 0x102c61],
     [2.85, -0.175, 0x47e5ff],
@@ -29,7 +47,7 @@ function preview() {
       new THREE.MeshStandardMaterial({ color }),
     );
     disk.position.y = y;
-    scene.add(disk);
+    floor.add(disk);
   }
   const shade = new THREE.Mesh(
     new THREE.CircleGeometry(1.85, 48),
@@ -37,7 +55,7 @@ function preview() {
   );
   shade.rotation.x = -Math.PI / 2;
   shade.position.y = 0.004;
-  scene.add(shade);
+  floor.add(shade);
   let racer,
     angle = -0.72,
     lastX;
@@ -45,6 +63,51 @@ function preview() {
     if (!racer) return;
     racer.body.rotation.y = angle;
     renderer.render(scene, camera);
+  }
+  // Draw little pictures of parts in a corner of the same canvas, a few per frame,
+  // then put the big kart back before the browser shows anything.
+  const close = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 40), jobs = [], shots = new Map();
+  let working = 0;
+  function work() {
+    working = 0;
+    const until = performance.now() + 9;
+    while (jobs.length && performance.now() < until) {
+      const { out, team, look, view, id } = jobs.shift();
+      if (!out.isConnected) continue;
+      if (!shots.has(id)) {
+        const ratio = renderer.getPixelRatio(), w = Math.min(176, canvas.width), h = Math.min(132, canvas.height);
+        if (!w || !h) continue;
+        const [center, zoom, turn] = CLOSE[view], model = createRacer(team, look), at = new THREE.Vector3(...center);
+        model.body.rotation.y = turn;
+        at.applyAxisAngle(new THREE.Vector3(0, 1, 0), turn);
+        close.left = -(close.right = (zoom * w) / h);
+        close.bottom = -(close.top = zoom);
+        close.position.set(at.x, at.y + 4.4, at.z + 9);
+        close.lookAt(at);
+        close.updateProjectionMatrix();
+        floor.visible = false;
+        if (racer) racer.body.visible = false;
+        scene.add(model.body);
+        renderer.setViewport(0, 0, w / ratio, h / ratio);
+        renderer.render(scene, close);
+        const shot = document.createElement('canvas');
+        shot.width = w;
+        shot.height = h;
+        shot.getContext('2d').drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h);
+        shots.set(id, shot);
+        scene.remove(model.body);
+        model.dispose();
+        floor.visible = true;
+        if (racer) racer.body.visible = true;
+        renderer.setViewport(0, 0, canvas.width / ratio, canvas.height / ratio);
+      }
+      const shot = shots.get(id);
+      out.width = shot.width;
+      out.height = shot.height;
+      out.getContext('2d').drawImage(shot, 0, 0);
+    }
+    render();
+    if (jobs.length) working = requestAnimationFrame(work);
   }
   const resize = new ResizeObserver(() => {
     const w = canvas.clientWidth,
@@ -79,6 +142,11 @@ function preview() {
     render();
   };
   return {
+    // Fill a small canvas with a picture of a look
+    picture(out, team, look, view) {
+      jobs.push({ out, team, look, view, id: team + view + JSON.stringify(look) });
+      if (!working) working = requestAnimationFrame(work);
+    },
     show(team, look) {
       if (racer) {
         scene.remove(racer.body);
@@ -89,6 +157,9 @@ function preview() {
       render();
     },
     close() {
+      cancelAnimationFrame(working);
+      jobs.length = 0;
+      shots.clear();
       resize.disconnect();
       racer?.dispose();
       renderer.dispose();
@@ -118,59 +189,126 @@ async function readArt(file) {
   }
 }
 
+const sameKart = (a, b) => Object.keys(PARTS).every((slot) => a[slot] === b[slot]) && a.image === b.image && (!a.image || a.mode === b.mode);
+
 export function bindGarage() {
-  let saved;
-  try {
-    saved = JSON.parse(localStorage.getItem(key));
-  } catch {}
-  const look = cleanLook(saved);
+  const old = read(key);
+  // Looks saved before parts could be mixed only had a design name
+  const look = cleanLook(old && PRESETS[old.design] ? { ...PRESETS[old.design], mode: old.mode, image: old.image } : old);
+  const mine = (Array.isArray(read(savedKey)) ? read(savedKey) : []).slice(0, MAX_SAVED)
+    .filter((k) => typeof k?.name === 'string').map((k) => ({ name: k.name.slice(0, 16), look: cleanLook(k.look) }));
   const stage = preview();
-  const status = $('art-status');
-  const hint = status.textContent;
-  function refresh() {
-    const team = document.querySelector('input[name=team]:checked').value;
-    stage.show(team === 'red' ? 'red' : 'blue', look);
-    $('paint-name').textContent = look.paint;
-    for (const btn of document.querySelectorAll('#customize [data-option]')) {
-      btn.setAttribute('aria-pressed', String(btn.value === look[btn.dataset.option]));
+  const status = $('art-status'), options = $('options');
+  let tab = 'Presets', slot = null;
+  const side = () => (document.querySelector('input[name=team]:checked').value === 'red' ? 'red' : 'blue');
+  function say(text, error = false) {
+    status.textContent = text;
+    status.classList.toggle('error', error);
+  }
+  function wear(next) {
+    Object.assign(look, next);
+    refresh();
+  }
+
+  function card(name, picture, view, pick, chosen) {
+    const box = document.createElement('div'), btn = document.createElement('button'), art = document.createElement('canvas');
+    box.className = 'pick';
+    btn.type = 'button';
+    btn.append(art, name);
+    btn.onclick = pick;
+    btn.chosen = chosen;
+    box.append(btn);
+    options.append(box);
+    stage.picture(art, side(), picture, view);
+    return box;
+  }
+  const heading = (text) => {
+    const el = document.createElement('div');
+    el.className = 'group';
+    el.textContent = text;
+    options.append(el);
+  };
+  function drawOptions() {
+    options.replaceChildren();
+    options.scrollTop = 0;
+    options.hidden = tab === 'Image';
+    $('art').hidden = tab !== 'Image';
+    if (tab === 'Presets') {
+      if (mine.length) heading('My karts');
+      for (const kart of mine) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'delete';
+        del.textContent = '×';
+        del.setAttribute('aria-label', `Delete ${kart.name}`);
+        del.onclick = () => {
+          mine.splice(mine.indexOf(kart), 1);
+          write(savedKey, mine);
+          drawOptions();
+          say(`Deleted ${kart.name}`);
+        };
+        card(kart.name, kart.look, 'kart', () => wear(kart.look), () => sameKart(look, kart.look)).append(del);
+      }
+      for (const [title, group] of Object.entries(PRESET_GROUPS)) {
+        heading(title);
+        for (const name of Object.keys(group)) {
+          // Your own image stays on when you try another kart
+          const kart = presetLook(name), dressed = () => ({ ...kart, image: look.image, mode: look.mode });
+          card(name, kart, 'kart', () => wear(dressed()), () => sameKart(look, dressed()));
+        }
+      }
+    } else if (slot) {
+      for (const name of PARTS[slot]) card(name, cleanLook({ [slot]: name }), slot, () => wear({ [slot]: name }), () => look[slot] === name);
     }
+    refresh();
+  }
+  function drawTabs() {
+    const fill = (root, names, current, pick) => root.replaceChildren(...names.map(([id, label]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = label;
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(id === current));
+      btn.onclick = () => { pick(id); drawTabs(); say(''); };
+      return btn;
+    }));
+    fill($('tabs'), Object.keys(TABS).map((t) => [t, t]), tab, (t) => { tab = t; slot = TABS[t][0] || null; });
+    fill($('slots'), TABS[tab].map((t) => [t, SLOT_NAMES[t]]), slot, (t) => { slot = t; });
+    $('slots').hidden = TABS[tab].length < 2;
+    drawOptions();
+  }
+
+  function refresh() {
+    stage.show(side(), look);
+    for (const btn of options.querySelectorAll('.pick > button:first-child')) btn.setAttribute('aria-pressed', String(btn.chosen()));
+    for (const mode of ['sticker', 'wrap']) $(mode).setAttribute('aria-pressed', String(look.mode === mode));
     $('remove-image').hidden = !look.image;
     $('upload').textContent = look.image ? 'Replace' : '+ Add image';
-    status.classList.remove('error');
-    status.textContent = look.image ? 'Image added · Visible to everyone in the match' : hint;
-    try {
-      localStorage.setItem(key, JSON.stringify(look));
-    } catch {
-      status.textContent = 'This look will last for this session only.';
-    }
+    if (tab === 'Image') say(look.image ? 'Image added · Visible to everyone in the match' : 'PNG, JPG or WebP · Visible to everyone in the match');
+    if (!write(key, look)) say('This look will last for this session only.');
   }
-  function option(button, group, value) {
-    button.dataset.option = group;
-    button.value = value;
-    button.onclick = () => {
-      look[group] = value;
-      refresh();
-    };
-  }
-  for (const [name, tint] of Object.entries(PAINTS)) {
-    const btn = document.createElement('button');
-    btn.title = name;
-    btn.setAttribute('aria-label', name);
-    btn.style.setProperty(
-      '--paint',
-      tint === null ? 'linear-gradient(130deg,#f12247 50%,#2aa7ff 50%)' : '#' + tint.toString(16).padStart(6, '0'),
-    );
-    option(btn, 'paint', name);
-    $('paints').append(btn);
-  }
-  for (const name of DESIGNS) {
-    const btn = document.createElement('button');
-    btn.textContent = name;
-    option(btn, 'design', name);
-    $('designs').append(btn);
-  }
-  for (const name of ['sticker', 'wrap']) option($(name), 'mode', name);
-  for (const el of document.querySelectorAll('input[name=team]')) el.onchange = refresh;
+
+  $('save-kart').onsubmit = (e) => {
+    e.preventDefault();
+    const name = $('kart-name').value.trim() || `My kart ${mine.length + 1}`;
+    const same = mine.findIndex((k) => k.name.toLowerCase() === name.toLowerCase());
+    if (same < 0 && mine.length >= MAX_SAVED) return say(`You can keep ${MAX_SAVED} karts. Delete one first.`, true);
+    const kart = { name, look: { ...look } };
+    if (same >= 0) mine[same] = kart;
+    else mine.unshift(kart);
+    const kept = write(savedKey, mine);
+    $('kart-name').value = '';
+    tab = 'Presets';
+    slot = null;
+    drawTabs();
+    say(kept ? `${same >= 0 ? 'Updated' : 'Saved'} ${name}` : 'Saved for this session only: browser storage is full or blocked.', !kept);
+  };
+  $('surprise').onclick = () => {
+    wear(Object.fromEntries(Object.entries(PARTS).map(([part, list]) => [part, list[Math.floor(Math.random() * list.length)]])));
+    say('');
+  };
+  for (const mode of ['sticker', 'wrap']) $(mode).onclick = () => wear({ mode });
+  for (const el of document.querySelectorAll('input[name=team]')) el.onchange = drawOptions;
   const input = $('image-file');
   let request = 0;
   async function upload(file) {
@@ -184,8 +322,7 @@ export function bindGarage() {
       refresh();
     } catch (e) {
       if (id !== request) return;
-      status.classList.add('error');
-      status.textContent = e instanceof DOMException ? 'Could not read this image. Try another file.' : e.message;
+      say(e instanceof DOMException ? 'Could not read this image. Try another file.' : e.message, true);
     } finally {
       if (id === request) $('play').disabled = $('watch').disabled = false;
     }
@@ -210,8 +347,11 @@ export function bindGarage() {
   panel.ondrop = (e) => {
     e.preventDefault();
     panel.classList.remove('dragging');
+    tab = 'Image';
+    slot = null;
+    drawTabs();
     upload(e.dataTransfer.files[0]);
   };
-  refresh();
+  drawTabs();
   return { look, close: stage.close };
 }

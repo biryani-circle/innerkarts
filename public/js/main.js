@@ -1,6 +1,6 @@
 import { Vector3 } from 'three';
 import { bindGarage } from './garage.js';
-import { EMOTES, EMOTE_MS, cleanLook } from '/shared/garage.js';
+import { EMOTES, EMOTE_KEYS, EMOTE_MS, cleanLook } from '/shared/garage.js';
 import { Prediction } from './prediction.js';
 import { World } from './world.js';
 import { Sfx } from './audio.js';
@@ -8,8 +8,8 @@ import { bindLobby } from './lobby.js';
 import { icons } from './icons.js';
 import { loadSettings, bindSettings } from './settings.js';
 import { newKart, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
-import { ARENA, KILL_Y, platforms, walls, flagBases, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, MAX_HP, chargePower, chargeFraction, lobPath } from '/shared/weapons.js';
+import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, chargePower, chargeFraction, lobPath } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
 const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
@@ -69,6 +69,24 @@ function connect(hello) {
   ws.onclose = (e) => announce(e.code === 4404 ? 'This game has ended' : 'Disconnected: refresh to rejoin', '#fff', 1e9);
 }
 
+// The page and the server must share the same map and physics, or karts end up
+// under floors. An old tab reloads once. If that does not help, the server is old.
+function sameBuild(build) {
+  const mine = document.documentElement.dataset.build;
+  let tried = false;
+  try {
+    tried = sessionStorage.getItem('innerkarts-reload') === mine;
+    if (build === mine) sessionStorage.removeItem('innerkarts-reload');
+    else sessionStorage.setItem('innerkarts-reload', mine);
+  } catch { tried = true; }
+  if (build === mine) return true;
+  ws.onclose = null;
+  ws.close();
+  if (tried) announce('The game was updated. Restart the server, then refresh.', '#fff', 1e9);
+  else location.reload();
+  return false;
+}
+
 function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 
 // ---------- settings ----------
@@ -118,7 +136,7 @@ function spectatorKey(code) {
   if (code === 'ArrowLeft' || code === 'KeyA') watchNext(-1);
 }
 
-// The driver the camera follows. A wreck keeps the last position until the respawn.
+// The driver the camera follows, or their wreck until they respawn.
 function spectatorFocus(poses) {
   if (!roster.has(watchId)) watchNext(1);
   const pose = poses.get(watchId);
@@ -126,10 +144,12 @@ function spectatorFocus(poses) {
     if (!watchPos) world.snapCamera(pose);
     watchPos = { ...pose, y: Math.max(pose.y, -6) };
   }
+  else if (watchPos) Object.assign(watchPos, world.wreckPose(watchId));
   return watchPos;
 }
 
 // ---------- reactions ----------
+const EMOTE_CODES = EMOTE_KEYS.map((key) => ({ '-': 'Minus', '=': 'Equal' })[key] ?? 'Digit' + key);
 function openEmotes(open) {
   $('emotes').hidden = !open;
   $('emote-toggle').setAttribute('aria-expanded', String(open));
@@ -145,7 +165,9 @@ EMOTES.forEach(([icon, label], index) => {
   const button = document.createElement('button');
   const glyph = document.createElement('span');
   glyph.textContent = icon;
-  button.append(glyph, (index + 1) + ' ' + label);
+  const key = document.createElement('kbd');
+  key.textContent = EMOTE_KEYS[index];
+  button.append(glyph, key, ' ' + label);
   button.onclick = () => react(index);
   $('emotes').append(button);
 });
@@ -173,7 +195,9 @@ window.addEventListener('keydown', (e) => {
     if (!$('emote-toggle').disabled) openEmotes($('emotes').hidden);
     return;
   }
-  if (/^Digit[1-6]$/.test(e.code)) { react(Number(e.code.slice(-1)) - 1); return; }
+  // By position on the number row, so it works on every keyboard layout
+  const emote = EMOTE_CODES.indexOf(e.code);
+  if (emote >= 0) { react(emote); return; }
   keys.add(e.code);
   if (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyJ') firePress(e.code);
   if (e.code === 'Tab') showBoard = true;
@@ -236,6 +260,7 @@ function onMsg(m) {
   switch (m.t) {
     case 'welcome':
       if (m.arena !== ARENA) { ws.close(); return; }
+      if (!sameBuild(m.build)) return;
       // Also arrives when switching between driving and spectating, so start clean
       myId = m.id; myTeam = m.team; capLimit = m.capLimit;
       spectating = !myId;
@@ -353,6 +378,7 @@ function handleEvent(e) {
     case 'emote': world.showEmote(e.p, e.index); break;
     case 'kill': {
       world.explosion(e.x, e.y + 0.5, e.z, 4);
+      if (e.how !== 'fell') world.smash(e.v);
       sfx.play('explode', volAt(e.x, e.z));
       feed(e.a ? `<span class="${teamOf(e.a)[0]}">${esc(nameOf(e.a))}</span> ${HOW_LABEL[e.how] || '💥'} <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span>`
         : `${HOW_LABEL[e.how] || '💥'} <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span> ${e.how === 'fell' ? 'fell off' : 'wrecked'}`);
@@ -558,7 +584,7 @@ function renderScoreboard() {
   boardRendered = performance.now();
   for (const team of ['red', 'blue']) {
     const rows = [...roster.values()].filter((p) => p.team === team).sort((a, b) => b.c - a.c || b.k - a.k);
-    $('sb-' + team).innerHTML = rows.map((p) => `<tr class="${p.id === myId ? 'me' : ''}"><td>${p.flag ? "⚑ " : ""}${esc(p.name)}${p.bot ? '<span class="bot">BOT</span>' : ''}</td><td>${p.c}</td><td>${p.k}</td><td>${p.d}</td></tr>`).join('');
+    $('sb-' + team).innerHTML = rows.map((p) => `<tr class="${p.id === myId ? 'me' : ''}"><td>${p.flag ? "⚑ " : ""}${esc(p.name)}${p.bot ? `<span class="bot">${esc(p.st || 'Bot')}</span>` : ''}</td><td>${p.c}</td><td>${p.k}</td><td>${p.d}</td></tr>`).join('');
   }
 }
 
@@ -575,6 +601,7 @@ function buildMinimapBase() {
   const g = off.getContext('2d');
   const col = { grass: '#6fcf59', wood: '#c18a52', stone: '#b9bec6', court: '#ffb058' };
   for (const p of [...platforms, ...walls]) {
+    if (p.kind === 'under' || p.kind === 'bollard') continue; // hidden by the crossing
     const team = ['deck','wing','apron','bank','fin'].includes(p.kind);
     g.fillStyle = team ? (p.x0 > 0 ? '#43dcff' : '#ff675d') :
       col[p.kind] || (walls.includes(p) ? '#54208d' : '#af6bed');
@@ -586,6 +613,17 @@ function buildMinimapBase() {
     } else g.fillRect(mm.ox + p.x0 * mm.sx, mm.oz + p.z0 * mm.sx,
       Math.max(1, (p.x1-p.x0)*mm.sx), Math.max(1, (p.z1-p.z0)*mm.sx));
   }
+  // Dotted line where the tunnel runs under the crossing
+  g.strokeStyle = '#ffc56e';
+  g.lineWidth = 1.5;
+  g.setLineDash([2, 2]);
+  for (const [a, b, lane] of wpEdges) {
+    if (lane !== 'T') continue;
+    g.beginPath();
+    for (const { x, z } of [waypoints[a], waypoints[b]]) g.lineTo(mm.ox + x * mm.sx, mm.oz + z * mm.sx);
+    g.stroke();
+  }
+  g.setLineDash([]);
   for (const t of ['red', 'blue']) {
     g.strokeStyle = t === 'red' ? '#ff4d43' : '#3d8bff';
     g.lineWidth = 2;
@@ -654,7 +692,7 @@ function loop(t) {
   world.adaptResolution(t - last);
   last = t;
   const inp = readInput();
-  const rt = t + (offset || 0) - 110;
+  const rt = t + (offset || 0) - VIEW_DELAY_MS;
 
   // Remote karts
   const poses = new Map();
@@ -697,7 +735,7 @@ function loop(t) {
     world.setKartPose(myId, null, 0, null, dt);
   }
 
-  const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || deathPos;
+  const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));
   const speedFrac = kart && meAlive ? Math.max(0, (Math.hypot(kart.vx, kart.vz) - MAX_SPEED * 0.6) / (BOOST_SPEED - MAX_SPEED * 0.6)) : 0;
   world.update(dt, focus, speedFrac);
   sfx.engine(kart ? Math.hypot(kart.vx, kart.vz) : 0, kart && meAlive);

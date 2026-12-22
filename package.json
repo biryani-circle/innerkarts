@@ -5,13 +5,13 @@
   "type": "module",
   "main": "server/index.js",
   "scripts": {
-    "start": "node server/index.js",
-    "dev": "node --watch server/index.js",
+    "start": "node --watch server/index.js",
     "simtest": "node server/simtest.js",
+    "icons": "node tools/render-icons.mjs",
     "test": "node --test tests/*.test.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=18.11"
   },
   "dependencies": {
     "three": "0.160.0",

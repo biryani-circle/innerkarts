@@ -4,7 +4,7 @@ A multiplayer **Capture the Flag** kart game that runs in your browser. Race acr
 
 **2 arenas** · **12 pickups** · **4v4 by default** · **Three.js, Node.js and WebSockets**
 
-![A blue kart at its home flag on Showdown, with a teammate and pickup boxes nearby](docs/showdown/gameplay.jpg)
+![A blue kart sliding past its home flag on Showdown while a red kart rams a smoking wreck](docs/showdown/gameplay.jpg)
 
 *In-game screenshot.*
 
@@ -16,30 +16,45 @@ A multiplayer **Capture the Flag** kart game that runs in your browser. Race acr
 
 ## Quick start
 
-Use Node.js 18 or newer, npm, and a desktop browser with WebGL support. From the project root, run
+Use Node.js 18.11 or newer, npm, and a desktop browser with WebGL support. From the project root, run
 
 ```bash
 npm ci
 npm start
 ```
 
-Open [localhost:3000](http://localhost:3000), enter a name, choose **Auto**, **Red**, or **Blue**, and click **Play**. Bots fill empty team slots. Press **Ctrl+C** in the terminal to stop the server.
+Open [localhost:3000](http://localhost:3000), enter a name, choose **Auto**, **Red**, or **Blue**, and click **Play**. Bots fill empty team slots. Press **Ctrl+C** in the terminal to stop the server. It restarts by itself when the game's code changes. Refresh the browser afterwards.
 
 **Play with friends on the same network.** Start the server on one computer and share the address printed beside `LAN`. Everyone who opens that address joins the same match.
 
 ## Customize your kart
 
-![Mint Turbo kart with a custom number sticker in the garage](docs/showdown/garage.png)
+![A blue Pizza Night kart in the garage, with a grid of ready-made karts below it](docs/showdown/garage.png)
 
-Before joining, choose a paint color and a **Classic**, **Rally**, or **Turbo** body. Drag the preview or use its arrows to turn the kart. **Team** paint follows your assigned side. The helmet stripe always shows your team. All designs handle the same way.
+Karts are always painted in their team's color, so you can tell friends from enemies. Everything else is up to you. All karts handle the same way.
 
-Click **+ Add image** or drop a PNG, JPG or WebP file up to 5 MB onto the preview. **Sticker** puts it on the hood and helmet. **Wrap** repeats it on the painted panels. Use **Replace** to change it or **×** to remove it.
+- **Presets** has 50 ready-made karts in three groups: **Memes** (Khel Khatam, Skibidi, Stonks, Jugaad), **Pride** and **Classics** (Rally, Pizza Night, Donut Shop).
+- **Driver**, **Kart**, **Wheels** and **Flag** let you mix your own: hats, funny faces, noses, tails, side pods, hood art, trim, wheels and a small flag for the back of the kart, with countries, Pride flags and funny faces.
+- **Surprise me** picks random parts.
+- **Save** keeps the current kart under a name, at the top of **Presets**. You can keep 24. They are stored in this browser only.
+
+On the **Image** tab, click **+ Add image** or drop a PNG, JPG or WebP file up to 5 MB onto the preview. **Sticker** puts it on the hood and helmet. **Wrap** blends it into the painted panels. Use **Replace** to change it or **×** to remove it.
 
 The browser saves your choices locally. Drivers and spectators receive a 48 × 48 pixel copy when you join as a driver. The original file stays on your device. Simple, high-contrast artwork works best.
 
 **Create a game with your own rules.** Choose **Create game** on the start screen, set the bot difficulty, number of bots, captures to win and match length, then share the invite link. Teams stay as even as possible as people join. Everyone can pick the same side and play against the bots. The link expires ten minutes after the last person leaves, or when the server restarts.
 
-**Bots come in three levels.** Easy bots react slowly and miss traps. Normal bots lead their shots and dodge. Hard bots also coordinate, with some attacking while others guard the flag.
+**Bots come in three levels.** Easy bots react slowly and miss traps. Normal bots lead their shots and dodge. Hard bots react fastest and aim best.
+
+**Each bot has a personality**, shown next to its name on the scoreboard:
+
+| Bot | What it does |
+|---|---|
+| Runner | Goes for the flag and avoids fights. |
+| Guard | Waits near its own flag, sets traps and chases thieves. |
+| Hunter | Picks one enemy and keeps after them, even if it dies trying. Kill a hunter and it comes back for you. |
+| Camper | Hides beside cover where you are likely to pass, then moves to a new spot. |
+| All-rounder | Mixes attacking, fighting and defending as the match needs. |
 
 ## How to score
 
@@ -66,7 +81,7 @@ Carrying the flag replaces the held pickup and blocks new pickups. Active effect
 
 Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Steering slides the kart on its own, with no drift key. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) about two kart lengths across.
 
-Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its number key. It appears above your kart for 2.5 seconds. You can send another when it disappears.
+Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its key on the number row (**1** to **=**), from "Khel khatam!" to "GG!". It appears above your kart for 2.5 seconds. You can send another when it disappears.
 
 Press **Esc** to change volume, graphics quality, chase camera distance, camera shake and the minimap. Choices are saved in your browser. The match keeps running while the window is open.
 
@@ -84,6 +99,10 @@ Click **Spectate** on the start screen, or switch from the settings window durin
 
 Follow the yellow chevrons through the center. Each court has one outer purple bridge to the middle and one ramp up to the home deck. Look for the lightning emblem to find both. The red and blue routes sit on opposite sides of the arena.
 
+**Watch the wrecks.** A smashed kart flies up, tumbles onto its side or roof and smokes. Drive into it to shove it around. It fades after six seconds. Wrecks never block shots or slow you down, and each player's screen moves its own copy.
+
+**Take the tunnel.** Drive past either side of the central ramps to go under the crossing. The two passages meet in a [corridor below the middle](docs/showdown/tunnel.png), with four pickups inside. White arrows point to the nearest way out, and the minimap shows the route as a dotted line.
+
 The big flag triangle is flat and level with the purple center podium. From the flag, point the rear of your kart at the [step between the pillars](docs/showdown/lip.png) and hold **S** or **↓** to back onto the deck. You can also back onto the small side triangles from the court. The tall sides of the flag platform stay solid.
 
 Showdown is a fan reconstruction based on gameplay recordings. Distances, elevations, hidden geometry, and pickup locations are estimates. The [arena notes](docs/showdown/arena.md) compare the local map with the recordings and explain how to repeat the driving tests.
@@ -99,6 +118,8 @@ ARENA=stormspire npm start
 ## Pickups
 
 Drive through a **?** box with an empty slot. The kart shows the equipped weapon, except for Mines, Spiky-Go-Round, Invincibility and the Fake Loot Box. Those stay secret until used. The circular icon shows the remaining groups, rounds, mines or seconds where applicable. One press starts the entire sequence. For lobbed shots, hold to aim and release to fire.
+
+![The twelve pickup badges: nuke, rockets, snowballs, bullets, machine gun, mine, spikes, dynamite, cannonballs, invincibility, fake loot box and sentry](docs/showdown/pickups.png)
 
 These are the current Inner Karts settings against a kart with **100 HP**. The figures assume direct hits without protection. Splash damage decreases with distance and walls block it. Friendly fire is off.
 
@@ -156,11 +177,11 @@ The Node.js server owns movement, collisions, weapons, and scoring. It updates t
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Restart the server when watched files change. |
 | `npm test` | Test routes, movement prediction, combat, flag captures, and Kart Scope. |
 | `ARENA=stormspire npm test` | Run applicable tests on Stormspire Isles. |
 | `SEED=11 npm run simtest -- 600` | Simulate ten minutes of 4v4 bot play and report captures, deaths, and item use. |
 | `RED=hard BLUE=easy npm run simtest -- 600` | Play two bot levels against each other. |
+| `npm run icons` | Redraw the pickup badges from the weapon models. Needs Chrome. |
 | `node docs/showdown/check-scale.mjs` | Check camera framing and measure acceleration and coasting. |
 
 Rendering is capped at 1.5x pixel density. If frames run slow, the game lowers its resolution in steps and halves the shadow refresh rate.
@@ -172,6 +193,7 @@ Rendering is capped at 1.5x pixel density. If frames run slow, the game lowers i
 | [public/js/](public/js/) | Three.js rendering, cameras, input prediction, HUD, and audio |
 | [server/](server/) | HTTP and WebSocket server, match logic, bots, and simulation tools |
 | [shared/](shared/) | Arena layouts, collision queries, kart physics, and item definitions |
+| [tools/](tools/) | Renders the pickup badges |
 | [tests/](tests/) | Automated tests for the game and recording extension |
 | [docs/showdown/](docs/showdown/) | Map previews, reference frames, and the [illustrated recording study](docs/showdown/Showdown-guide.pdf) |
 | [extension/](extension/README.md) | Kart Scope, an optional Chrome extension for recording and reviewing Smash Karts gameplay |

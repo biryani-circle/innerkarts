@@ -28,13 +28,17 @@ export const LOB_GRAVITY = 36;
 export const PROJ = {
   bullet: { speed: 100, grav: 0, life: 1.25, r: 1.5, dmg: 7, blast: 0 },
   rocket: { speed: 82, grav: 0, life: 5, r: 1.7, dmg: 50, splash: [25, 10], blast: 4.5 },
-  heavy:  { speed: 55, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, splash: [50, 10], blast: 10, wreck: true },
+  heavy:  { speed: 45, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, splash: [50, 10], blast: 10, wreck: true },
   frost:  { speed: 52, grav: 0, life: 1.4, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
   shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, splash: [45, 9], blast: 7.6 },
   sticky: { grav: LOB_GRAVITY, life: 4, r: 1.6, dmg: MAX_HP, splash: [80, 16], blast: 10, stick: true, core: 2.5, wreck: true },
   sentry: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0 },
 };
-export const MINE = { dmg: MAX_HP, splash: [40, 20], blast: 5 };
+// Browsers draw other karts this far in the past, so there is always a later
+// position to move them toward. Shots are judged against what the shooter saw.
+export const VIEW_DELAY_MS = 80;
+// The mine is 0.38 of a kart wide, as recorded. It goes off when a kart touches it.
+export const MINE = { dmg: MAX_HP, splash: [40, 20], blast: 5, r: 0.5 };
 export const DECOY = { dmg: MAX_HP, splash: [5, 2], blast: 5 };
 // A kart wrecked by a Nuke or Lob-Grenuke explodes and takes nearby teammates with it.
 export const WRECK = { dmg: MAX_HP, splash: [MAX_HP, MAX_HP], blast: 4.5, wreck: true };

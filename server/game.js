@@ -1,12 +1,14 @@
-import { cleanLook, EMOTES, EMOTE_MS } from '../shared/garage.js';
+import { BUILD } from './build.js';
+import { cleanLook, presetLook, PRESETS, EMOTES, EMOTE_MS } from '../shared/garage.js';
 import {
   ARENA, TEAMS, spawns, flagBases, boxSpots, groundAt, blocked, solidAt, KILL_Y,
 } from '../shared/map.js';
 import { newKart, stepKart, collideKarts } from '../shared/physics.js';
+import { bodyDist2, KART_RADIUS } from '../shared/surfaces.js';
 import {
-  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, MAX_HP, advanceProjectile, hitsTerrain, chargePower, lobLaunch, orbitBall,
+  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, MAX_HP, VIEW_DELAY_MS, advanceProjectile, hitsTerrain, chargePower, lobLaunch, orbitBall,
 } from '../shared/weapons.js';
-import { BotBrain, TeamPlan, BOT_LEVELS } from './bots.js';
+import { BotBrain, TeamPlan, BOT_LEVELS, pickStyle } from './bots.js';
 
 export { WEAPONS, WEAPON_LIST };
 
@@ -90,7 +92,7 @@ export class Game {
     p.look = cleanLook(look);
     this.players.set(p.id, p);
     this.balanceBots();
-    this.sendTo(p, { t: 'welcome', arena: ARENA, id: p.id, team, capLimit: this.capLimit });
+    this.sendTo(p, { t: 'welcome', arena: ARENA, build: BUILD, id: p.id, team, capLimit: this.capLimit });
     this.sendLooks(ws, p);
     this.spawn(p);
     this.events.push({ k: 'join', n: name, tm: team });
@@ -123,7 +125,7 @@ export class Game {
 
   addWatcher(ws) {
     this.watchers.add(ws);
-    this.sendTo({ ws }, { t: 'welcome', arena: ARENA, id: 0, team: null, capLimit: this.capLimit });
+    this.sendTo({ ws }, { t: 'welcome', arena: ARENA, build: BUILD, id: 0, team: null, capLimit: this.capLimit });
     this.sendLooks(ws);
     this.sendRoster();
   }
@@ -153,8 +155,11 @@ export class Game {
         const used = new Set([...this.players.values()].map((p) => p.name));
         const name = BOT_NAMES.find((n) => !used.has(n)) || 'Bot' + this.nextId;
         const b = this.makePlayer(name, team, true);
-        b.brain = new BotBrain(this, b, this.levels[team]);
+        b.brain = new BotBrain(this, b, this.levels[team], pickStyle(bots.map((o) => o.brain.style.name)));
+        const karts = Object.keys(PRESETS);
+        b.look = presetLook(karts[Math.floor(Math.random() * karts.length)]);
         this.players.set(b.id, b);
+        this.sendLooks(null, b);
         this.spawn(b);
         bots.push(b);
       }
@@ -172,6 +177,7 @@ export class Game {
       if (d > bestD) { bestD = d; best = s; }
     }
     p.kart = newKart(best.x, best.y, best.z, best.yaw);
+    p.trail = [];
     p.hp = MAX_HP;
     p.alive = true;
     this.cancelActions(p);
@@ -306,8 +312,8 @@ export class Game {
       this.spawnProj(p, 'heavy', k.x + fx * 2.4, k.y + 1.0, k.z + fz * 2.4, fx, 0, fz);
     } else if (w === 'rocket') {
       // Three rockets from one activation, drifting apart over distance
-      for (const side of [-1.1, 0, 1.1]) {
-        const dx = Math.sin(k.yaw + side * 0.02), dz = Math.cos(k.yaw + side * 0.02);
+      for (const side of [-1.4, 0, 1.4]) {
+        const dx = Math.sin(k.yaw + side * 0.016), dz = Math.cos(k.yaw + side * 0.016);
         this.spawnProj(p, 'rocket', k.x + fx * 2.2 + fz * side, k.y + 0.9, k.z + fz * 2.2 - fx * side, dx, 0, dz);
       }
     } else if (w === 'frost') {
@@ -350,6 +356,16 @@ export class Game {
     const d = PROJ[kind];
     const sp = raw ? 1 : d.speed;
     const how = { bullet: 'burst', shell: 'cannon' }[kind] || kind;
+    // The muzzle sits ahead of the kart. Pull it back if a wall is in between, so
+    // a shot fired point blank hits that wall instead of starting behind it.
+    const mx = x - p.kart.x, mz = z - p.kart.z, steps = Math.ceil(Math.hypot(mx, mz) / 0.2);
+    for (let i = 0; i <= steps; i++) {
+      if (!solidAt(p.kart.x + mx * i / steps, y, p.kart.z + mz * i / steps)) continue;
+      const t = Math.max(0, i - 1) / steps;
+      x = p.kart.x + mx * t;
+      z = p.kart.z + mz * t;
+      break;
+    }
     this.projectiles.push({
       id: this.nextId++, kind, owner: p.id, team: p.team, how,
       x, y, z, vx: dx * sp, vy: dy * sp, vz: dz * sp, life: d.life, stuck: false,
@@ -368,7 +384,8 @@ export class Game {
         while (now >= a.next && a.i < WEAPONS.burst.count) {
           const fx = Math.sin(k.yaw), fz = Math.cos(k.yaw);
           for (const side of [-0.55, 0, 0.55]) {
-            this.spawnProj(p, 'bullet', k.x + fx * 2 + fz * side, k.y + 0.9, k.z + fz * 2 - fx * side, fx, 0, fz);
+            const a = k.yaw + side * 0.025; // tight up close, wider with distance
+            this.spawnProj(p, 'bullet', k.x + fx * 2 + fz * side, k.y + 0.9, k.z + fz * 2 - fx * side, Math.sin(a), 0, Math.cos(a));
           }
           this.events.push({ k: 'shoot', w: 'burst', p: p.id, x: r2(k.x), z: r2(k.z) });
           a.i++;
@@ -576,6 +593,7 @@ export class Game {
     this.cancelActions(v);
     v.weapon = null;
     v.ammo = 0;
+    v.killedBy = attacker && attacker !== v ? attacker.id : 0; // hunters want revenge
     v.lastAttacker = 0;
     if (attacker && attacker !== v) attacker.kills++;
     this.events.push({
@@ -679,6 +697,19 @@ export class Game {
     p.cdUntil = now;
   }
 
+  // Where a shooter saw this kart: people see others slightly late, bots do not.
+  seenKart(e, shooter, now) {
+    if (!shooter || shooter.bot || !e.trail?.length) return e.kart;
+    const at = now - VIEW_DELAY_MS;
+    let i = e.trail.length - 1;
+    while (i > 0 && e.trail[i].t > at) i--;
+    const a = e.trail[i], b = e.trail[i + 1] || a;
+    const f = b.t > a.t ? Math.min(1, Math.max(0, (at - a.t) / (b.t - a.t))) : 0;
+    const turn = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
+    const seen = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, yaw: a.yaw + turn * f };
+    return dist2(seen, e.kart) > 36 ? e.kart : seen; // moved by a respawn, not by driving
+  }
+
   updateProjectiles(dt, now) {
     const keep = [];
     for (const pr of this.projectiles) {
@@ -705,8 +736,9 @@ export class Game {
       }
       // Swept movement in short steps so fast or small shots cannot skip thin walls
       const travel = Math.hypot(pr.vx, pr.vy, pr.vz) * Math.min(dt, pr.life);
-      const n = Math.max(1, Math.ceil(travel / 0.8));
+      const n = Math.max(1, Math.ceil(travel / 0.3));
       const h = Math.min(dt, pr.life) / n;
+      const shooter = this.players.get(pr.owner), seen = new Map();
       let done = false;
       for (let i = 0; i < n && !done; i++) {
         const px = pr.x, py = pr.y, pz = pr.z;
@@ -717,7 +749,8 @@ export class Game {
         if (d.r > 0) {
           for (const e of this.players.values()) {
             if (!e.alive || e.team === pr.team) continue;
-            if (dist2(e.kart, pr) < d.r * d.r && Math.abs(e.kart.y + 0.6 - pr.y) < 1.8) { target = e; break; }
+            const k = seen.get(e) || seen.set(e, this.seenKart(e, shooter, now)).get(e);
+            if (bodyDist2(k, pr) < d.r * d.r && Math.abs(k.y + 0.6 - pr.y) < 1.8) { target = e; break; }
           }
         }
         const hitWorld = d.grav ? hitsTerrain(pr, py) : solidAt(pr.x, pr.y, pr.z);
@@ -725,6 +758,8 @@ export class Game {
         if (!target && !hitWorld) {
           if (pr.life < 1e-8 || pr.y < KILL_Y) {
             done = true;
+            // Snowballs break up at the end of their flight
+            if (pr.kind === 'frost') this.events.push({ k: 'spark', x: r2(pr.x), y: r2(pr.y), z: r2(pr.z), c: 1 });
           }
           continue;
         }
@@ -768,8 +803,9 @@ export class Game {
         for (const e of this.players.values()) {
           if (!e.alive || e.team === m.team) continue;
           if (m.decoy && e.action?.w === 'shield') continue; // stars pass through without setting it off
-          const reach = m.decoy ? 2.7 : 2.4; // a fake box triggers where a real one would be collected
-          if (dist2(e.kart, m) < reach * reach && Math.abs(e.kart.y - m.y) < 1.6) { hit = e; break; }
+          // A fake box triggers where a real one would be collected, a mine when the kart touches it
+          const near = m.decoy ? dist2(e.kart, m) < 2.7 ** 2 : bodyDist2(e.kart, m) < (KART_RADIUS + MINE.r) ** 2;
+          if (near && Math.abs(e.kart.y - m.y) < 1.6) { hit = e; break; }
         }
       }
       if (hit) this.explode(m.x, m.y + 0.5, m.z, m.owner, m.team, m.decoy ? DECOY : MINE, m.decoy ? 'decoy' : 'mine', hit);
@@ -828,6 +864,12 @@ export class Game {
       if (p.alive && blocked(p.kart.x, p.kart.z, p.kart.y) && p.kart.y < -3) this.kill(p, null, 'fell');
     }
 
+    for (const p of all) {
+      const { x, y, z, yaw } = p.kart;
+      p.trail.push({ t: now, x, y, z, yaw });
+      if (p.trail.length > 6) p.trail.shift();
+    }
+
     if (playing) {
       this.updateActions(now);
       this.updateProjectiles(dt, now);
@@ -861,7 +903,7 @@ export class Game {
     this.broadcast({
       t: 'roster',
       list: [...this.players.values()].map((p) => ({
-        id: p.id, name: p.name, team: p.team, bot: p.bot, k: p.kills, d: p.deaths, c: p.caps,
+        id: p.id, name: p.name, team: p.team, bot: p.bot, st: p.brain?.style.label, k: p.kills, d: p.deaths, c: p.caps,
       })),
     });
   }

@@ -1,150 +1,336 @@
+// Weapon models. The HUD badges in public/icons are rendered from these same
+// shapes, so run npm run icons after changing one.
 import * as THREE from 'three';
-import { parts } from './kart.js';
 
-const ink = 0x21233c,
-  steel = 0x636d87,
-  white = 0xf1fbff,
-  red = 0xff4231;
-const gold = 0xffbf14,
-  lime = 0x8cca32;
-const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42 });
+const ink = 0x23263a, steel = 0x7a859c, silver = 0xdfe5ee, dark = 0x3b4152;
+const white = 0xf6fbff, red = 0xf23a2c, ember = 0xff5a26, gold = 0xffb91c, sun = 0xffe03a;
+const green = 0x4fae35, leaf = 0x7ccf45, moss = 0x347c2b;
+const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.08 });
+const TAU = Math.PI * 2;
+
+// Collects shapes into one indexed, vertex-colored geometry, so each weapon is a
+// single draw. Shapes point down +Z unless placed with a matrix.
+class Sculpt {
+  constructor() { this.position = []; this.normal = []; this.color = []; this.index = []; this.frame = new THREE.Matrix4(); }
+
+  // color is a hex value, or a function of the vertex position that returns a THREE.Color
+  add(geo, color, matrix) {
+    if (matrix) geo.applyMatrix4(matrix);
+    geo.applyMatrix4(this.frame);
+    const base = this.position.length / 3, flat = typeof color === 'function' ? null : new THREE.Color(color);
+    const { position, normal } = geo.attributes, v = new THREE.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i);
+      const c = flat || color(v);
+      this.position.push(v.x, v.y, v.z);
+      this.normal.push(normal.getX(i), normal.getY(i), normal.getZ(i));
+      this.color.push(c.r, c.g, c.b);
+    }
+    if (geo.index) for (const i of geo.index.array) this.index.push(base + i);
+    else for (let i = 0; i < position.count; i++) this.index.push(base + i);
+    geo.dispose();
+    return this;
+  }
+
+  // Everything added inside draw is moved, turned and scaled together
+  at([x, y, z], [rx, ry, rz] = [0, 0, 0], scale = 1, draw) {
+    const old = this.frame;
+    this.frame = old.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(scale, scale, scale)));
+    draw();
+    this.frame = old;
+  }
+
+  // Turned part along Z from [radius, z] points. Repeated points give a hard edge.
+  turn(color, points, sides = 24) {
+    for (let i = 0; i + 1 < points.length; i++) {
+      // Smooth runs share one lathe; a repeated point starts a new one
+      let j = i + 1;
+      while (j + 1 < points.length && !(points[j][0] === points[j + 1][0] && points[j][1] === points[j + 1][1])) j++;
+      const run = points.slice(i, j + 1).map(([r, z]) => new THREE.Vector2(Math.max(r, 0.0001), z));
+      if (run.length > 1) this.add(new THREE.LatheGeometry(run, sides).rotateX(Math.PI / 2), color);
+      i = j;
+    }
+    return this;
+  }
+
+  // Cylinder along Z with small beveled ends
+  rod(color, z0, z1, r, bevel = 0.04, sides = 24) {
+    const b = Math.min(bevel, r / 2, (z1 - z0) / 2), a = [r - b, z0], c = [r, z0 + b], d = [r, z1 - b], e = [r - b, z1];
+    return this.turn(color, [[0, z0], a, a, c, c, d, d, e, e, [0, z1]], sides);
+  }
+
+  ring(color, z, r, thick, sides = 28) { return this.add(new THREE.TorusGeometry(r, thick, 10, sides), color, new THREE.Matrix4().makeTranslation(0, 0, z)); }
+
+  ball(color, [x, y, z], r, [sx, sy, sz] = [1, 1, 1]) {
+    return this.add(new THREE.SphereGeometry(r, 28, 18), color, new THREE.Matrix4().makeScale(sx, sy, sz).setPosition(x, y, z));
+  }
+
+  box(color, [x, y, z], [w, h, d], bevel = 0.04) {
+    const b = Math.min(bevel, w / 3, h / 3, d / 3);
+    return this.plate(color, [[-w / 2 + b, -h / 2 + b], [w / 2 - b, -h / 2 + b], [w / 2 - b, h / 2 - b], [-w / 2 + b, h / 2 - b]], d, b, [x, y, z]);
+  }
+
+  // Beveled slab cut from an outline in XY, centered on Z
+  plate(color, outline, depth, bevel, [x, y, z] = [0, 0, 0]) {
+    const shape = new THREE.Shape(outline.map(([a, b]) => new THREE.Vector2(a, b)));
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: Math.max(0.001, depth - bevel * 2), bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3 });
+    return this.add(geo, color, new THREE.Matrix4().makeTranslation(x, y, z - depth / 2 + bevel));
+  }
+
+  wire(color, points, r) {
+    const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+    return this.add(new THREE.TubeGeometry(curve, points.length * 6, r, 8), color);
+  }
+
+  finish() {
+    const g = new THREE.BufferGeometry();
+    for (const key of ['position', 'normal', 'color']) g.setAttribute(key, new THREE.Float32BufferAttribute(this[key], 3));
+    g.setIndex(this.index);
+    return g;
+  }
+}
+
+const around = (n, draw) => { for (let i = 0; i < n; i++) draw((i * TAU) / n, i); };
+
+function fins(s, n, color, outline, thick = 0.07) {
+  // Outline is [distance from axis, z]
+  around(n, (a) => s.at([0, 0, 0], [0, 0, a + Math.PI / n], 1, () =>
+    s.at([0, 0, 0], [Math.PI / 2, 0, 0], 1, () => s.plate(color, outline.map(([r, z]) => [r, z]), thick, 0.025))));
+}
+
+function missile(s) {
+  s.turn(ember, [[0, -0.95], [0.2, -0.95], [0.2, -0.95], [0.24, -0.8], [0.24, -0.8], [0.27, -0.55]]);
+  s.turn(red, [[0.27, -0.55], [0.28, -0.2]]).turn(white, [[0.28, -0.2], [0.28, 0.2]]);
+  s.turn(red, [[0.28, 0.2], [0.275, 0.42], [0.25, 0.6]]).turn(ink, [[0.25, 0.6], [0.2, 0.78], [0.11, 0.95], [0, 1.02]]);
+  s.ring(silver, -0.55, 0.272, 0.025);
+  s.turn(dark, [[0.16, -0.96], [0.2, -1.06]]);
+  fins(s, 4, ember, [[0.2, -0.92], [0.6, -1.02], [0.6, -0.78], [0.26, -0.42]]);
+  fins(s, 4, ember, [[0.25, -0.08], [0.48, -0.16], [0.48, -0.02], [0.27, 0.18]], 0.06);
+}
+
+function nuke(s) {
+  s.turn(green, [[0.3, -0.98], [0.46, -0.72], [0.6, -0.38], [0.66, 0], [0.655, 0.25], [0.6, 0.55], [0.48, 0.82], [0.33, 1.02]], 36);
+  s.turn(moss, [[0, -0.98], [0.3, -0.98]]);
+  s.turn(red, [[0.35, 1.0], [0.35, 1.0], [0.3, 1.13], [0.18, 1.26], [0, 1.32]], 32).ring(silver, 1.0, 0.345, 0.035);
+  for (const [a, b, r, R] of [[-0.5, -0.32, 0.565, 0.63], [0.5, 0.66, 0.625, 0.575]]) s.turn(sun, [[r - 0.03, a], [r, a], [r, a], [R, b], [R, b], [R - 0.03, b]], 36);
+  fins(s, 4, red, [[0.34, -0.98], [0.84, -1.24], [0.88, -0.92], [0.56, -0.46]], 0.1);
+  s.ring(red, -1.1, 0.84, 0.055, 36);
+  // Warning signs on top and both sides
+  for (const a of [0, TAU / 4, -TAU / 4]) s.at([0, 0, 0], [0, 0, a], 1, () => s.at([0, 0.645, 0.08], [-Math.PI / 2, 0, 0], 1, () => {
+    s.rod(ink, -0.03, 0.03, 0.32, 0.02, 32).rod(sun, 0, 0.045, 0.285, 0.015, 32);
+    around(3, (b) => s.add(new THREE.RingGeometry(0.085, 0.235, 12, 1, b + TAU / 12, TAU / 6), ink, new THREE.Matrix4().makeTranslation(0, 0, 0.052)));
+    s.rod(ink, 0.04, 0.056, 0.05, 0.005, 16);
+  }));
+}
+
+function round(s) {
+  s.turn(gold, [[0, -0.62], [0.24, -0.62], [0.24, -0.62], [0.27, -0.58], [0.27, -0.52], [0.27, -0.52], [0.21, -0.47], [0.21, -0.47], [0.255, -0.42], [0.255, 0.18], [0.23, 0.26]]);
+  s.ring(ink, 0.24, 0.225, 0.028);
+  s.turn(0xff8a1c, [[0.225, 0.26], [0.215, 0.42], [0.16, 0.64], [0.07, 0.8], [0, 0.83]]);
+}
+
+// Lumpy ball of packed snow, blue in the hollows
+function snowball(s, center, r, seed) {
+  const geo = new THREE.IcosahedronGeometry(1, 5), { position, normal } = geo.attributes, v = new THREE.Vector3();
+  const lump = (p) => 1 + 0.1 * Math.sin(p.x * 3.1 + seed) * Math.sin(p.y * 3.7 + seed * 2) + 0.07 * Math.sin(p.z * 4.6 + p.x * 2.2 + seed * 3) + 0.03 * Math.sin(p.y * 9 + p.z * 7 + seed);
+  const step = 0.02, a = new THREE.Vector3(), b = new THREE.Vector3(), t = new THREE.Vector3(), u = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    v.fromBufferAttribute(position, i).normalize();
+    t.set(...(Math.abs(v.y) < 0.8 ? [0, 1, 0] : [1, 0, 0])).cross(v).normalize(); u.crossVectors(v, t);
+    const at = (p) => p.normalize().multiplyScalar(lump(p));
+    const o = v.clone().multiplyScalar(lump(v));
+    a.copy(v).addScaledVector(t, step); b.copy(v).addScaledVector(u, step);
+    at(a).sub(o); at(b).sub(o);
+    a.cross(b).normalize();
+    position.setXYZ(i, o.x, o.y, o.z);
+    normal.setXYZ(i, a.x, a.y, a.z);
+  }
+  const low = new THREE.Color(0x9fdcf5), high = new THREE.Color(white), c = new THREE.Vector3(...center);
+  const m = new THREE.Matrix4().makeScale(r, r, r).setPosition(c);
+  const world = c.clone().applyMatrix4(s.frame), size = r * s.frame.getMaxScaleOnAxis();
+  s.add(geo, (p) => low.clone().lerp(high, THREE.MathUtils.smoothstep(p.distanceTo(world) / size, 0.88, 1.04)), m);
+}
+
+function cannon(s) {
+  const black = 0x343a4c;
+  s.turn(black, [[0, -0.66], [0.2, -0.64], [0.44, -0.52], [0.56, -0.3], [0.57, 0], [0.5, 0.5], [0.45, 0.95], [0.45, 0.95], [0.56, 1.02], [0.6, 1.12], [0.6, 1.24], [0.55, 1.32], [0.4, 1.33]], 36);
+  s.turn(0x0c0e18, [[0.4, 1.33], [0.37, 1.28], [0.35, 0.8], [0, 0.8]], 32);
+  for (const [z, r] of [[-0.22, 0.565], [0.42, 0.51]]) s.ring(steel, z, r, 0.05, 36);
+  s.ball(black, [0, 0, -0.74], 0.16);
+  s.wire(white, [[0, 0.5, -0.38], [0.02, 0.72, -0.44], [0.1, 0.86, -0.6], [0.06, 1.02, -0.7]], 0.045);
+  s.ball(0xff9a1f, [0.06, 1.04, -0.71], 0.085);
+}
+
+function gatling(s, z0, z1, r, tube) {
+  around(6, (a) => s.at([Math.cos(a) * r, Math.sin(a) * r, 0], undefined, 1, () => {
+    s.turn(silver, [[0, z0], [tube, z0], [tube, z0], [tube, z1 - 0.08], [tube, z1 - 0.08], [tube * 1.18, z1 - 0.06], [tube * 1.18, z1], [tube * 1.18, z1], [tube * 0.7, z1]], 14);
+    s.turn(0x11131d, [[tube * 0.7, z1], [tube * 0.6, z1 - 0.05], [0, z1 - 0.06]], 12);
+  }));
+  s.rod(steel, z0, z1 - 0.12, r * 0.5);
+}
+
+function belt(s, points) {
+  points.forEach(([x, y, z, turn], i) => s.at([x, y, z], [0, 0, turn], 1, () => {
+    s.rod(i % 2 ? gold : 0xffcf3f, -0.22, 0.12, 0.075, 0.02, 12).turn(0xff8a1c, [[0.065, 0.12], [0.045, 0.22], [0, 0.27]], 12);
+  }));
+}
+
+function minigun(s) {
+  s.turn(leaf, [[0, -0.86], [0.34, -0.84], [0.5, -0.74], [0.57, -0.55], [0.57, -0.12], [0.53, 0.04], [0.42, 0.1]], 32).turn(dark, [[0.44, 0.08], [0.44, 0.08], [0.44, 0.26], [0.44, 0.26], [0, 0.26]], 28);
+  s.turn(sun, [[0.55, -0.5], [0.59, -0.5], [0.59, -0.5], [0.59, -0.3], [0.59, -0.3], [0.55, -0.3]], 32);
+  gatling(s, 0.2, 1.62, 0.29, 0.115);
+  for (const z of [0.62, 1.24]) s.rod(dark, z, z + 0.15, 0.45, 0.03, 28);
+  s.wire(dark, [[0, 0.5, -0.62], [0, 0.82, -0.56], [0, 0.86, -0.2], [0, 0.54, -0.08]], 0.075);
+  s.box(moss, [0.7, -0.14, -0.3], [0.36, 0.56, 0.62], 0.06);
+  belt(s, [[0.68, 0.2, -0.3, 0.2], [0.55, 0.36, -0.3, 0.7], [0.4, 0.47, -0.3, 1]]);
+}
+
+function dynamite(s) {
+  const paper = 0xe2342a, band = 0xb3221e;
+  for (const [x, y] of [[-0.4, 0], [0, 0], [0.4, 0], [-0.2, 0.34], [0.2, 0.34]]) s.at([x, y, 0], undefined, 1, () => {
+    s.rod(paper, -0.68, 0.68, 0.2, 0.035, 22).turn(0xf3d9a4, [[0, 0.685], [0.13, 0.685]], 18).turn(0xf3d9a4, [[0.13, -0.685], [0, -0.685]], 18);
+    for (const z of [-0.56, 0.52]) s.turn(band, [[0.19, z], [0.206, z], [0.206, z], [0.206, z + 0.05], [0.206, z + 0.05], [0.19, z + 0.05]], 22);
+  });
+  const strap = [[-0.64, -0.12], [-0.52, -0.23], [0.52, -0.23], [0.64, -0.12], [0.64, 0.12], [0.36, 0.5], [0.24, 0.56], [-0.24, 0.56], [-0.36, 0.5], [-0.64, 0.12]];
+  for (const z of [-0.33, 0.33]) s.plate(ink, strap, 0.13, 0.02, [0, 0, z]);
+  // Clock face, looking up and a little back at the driver
+  s.at([0, 0.6, 0], [-1.25, 0, 0], 1, () => {
+    s.box(gold, [0, 0, 0.02], [0.82, 0.54, 0.2], 0.05).box(0x181a26, [0, 0.03, 0.115], [0.64, 0.3, 0.04], 0.015);
+    const seg = (x, y, w, h) => s.box(0xff4a35, [x, y, 0.14], [w, h, 0.02], 0.005);
+    seg(-0.2, 0.03, 0.035, 0.2);
+    for (const y of [-0.07, 0.03, 0.13]) { seg(0, y, 0.12, 0.03); seg(0.2, y, 0.12, 0.03); }
+    for (const [x, y] of [[0.055, 0.08], [0.055, -0.02], [0.255, 0.08], [0.255, -0.02]]) seg(x, y, 0.03, 0.09);
+  });
+  s.wire(0x2f6fe0, [[-0.34, 0.62, 0.1], [-0.46, 0.72, 0.36], [-0.28, 0.5, 0.62], [-0.2, 0.34, 0.7]], 0.032);
+  s.wire(sun, [[0.34, 0.62, 0.1], [0.5, 0.74, 0.32], [0.32, 0.52, 0.62], [0.2, 0.34, 0.7]], 0.032);
+}
+
+export const MINE_SCALE = 0.53;
+function mine(s, tint, scale = MINE_SCALE) {
+  s.at([0, 0, 0], [-Math.PI / 2, 0, 0], scale, () => {
+    const lit = new THREE.Color(tint).lerp(new THREE.Color(white), 0.25).getHex();
+    s.turn(dark, [[0, 0], [0.9, 0], [0.9, 0], [0.97, 0.05], [0.97, 0.13], [0.93, 0.16]], 32);
+    s.turn(tint, [[0.93, 0.16], [0.9, 0.3], [0.8, 0.39], [0.66, 0.42]], 32);
+    s.turn(silver, [[0.66, 0.42], [0.64, 0.47], [0.56, 0.5], [0.3, 0.52]], 32).turn(dark, [[0.3, 0.52], [0.3, 0.52], [0.27, 0.58], [0.2, 0.58]], 24);
+    s.turn(red, [[0.21, 0.56], [0.21, 0.64], [0.16, 0.74], [0.08, 0.79], [0, 0.8]], 24);
+    around(8, (a) => s.at([Math.cos(a) * 0.88, Math.sin(a) * 0.88, 0.2], [0, 0, a], 1, () => s.box(lit, [0, 0, 0], [0.2, 0.24, 0.2], 0.04)));
+    around(4, (a) => s.ball(steel, [Math.cos(a + 0.4) * 0.48, Math.sin(a + 0.4) * 0.48, 0.505], 0.055));
+  });
+}
+
+function spikes(s) {
+  s.ball(0x23253a, [0, 0, 0], 0.52);
+  const { position } = new THREE.IcosahedronGeometry(1, 0).attributes, seen = new Set(), z = new THREE.Vector3(0, 0, 1);
+  for (let i = 0; i < position.count; i++) {
+    const v = new THREE.Vector3().fromBufferAttribute(position, i), key = v.toArray().map((n) => n.toFixed(2)).join();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const old = s.frame;
+    s.frame = old.clone().multiply(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(z, v)));
+    s.turn(dark, [[0.22, 0.44], [0.22, 0.44], [0.2, 0.55], [0.17, 0.56]], 16).turn(silver, [[0.17, 0.54], [0.1, 0.74], [0, 0.98]], 14);
+    s.frame = old;
+  }
+}
+
+function pod(s, tint) {
+  s.ball(tint, [0, 0.1, 0], 0.7).ball(silver, [0, 0.1, 0.2], 0.58, [1, 1, 1]);
+  s.at([0, 0.1, 0], undefined, 1, () => {
+    s.ring(dark, 0.37, 0.6, 0.05);
+    s.at([0, 0, 0.56], undefined, 0.55, () => gatling(s, 0.1, 0.5, 0.26, 0.11));
+  });
+  // Folded rotor
+  s.at([0, 0.78, 0], [-Math.PI / 2, 0, 0], 1, () => s.rod(dark, 0, 0.16, 0.13));
+  for (const x of [-1, 1]) s.box(silver, [x * 0.17, 0.86, -0.32], [0.2, 0.05, 0.9], 0.02);
+}
+
+function drone(s, tint) {
+  s.ball(tint, [0, 0, -0.1], 0.72, [1, 0.95, 1.22]).ball(silver, [0, -0.02, -0.66], 0.5);
+  s.at([0, -0.04, 0], undefined, 1, () => {
+    s.turn(dark, [[0.55, 0.5], [0.57, 0.62], [0.55, 0.74], [0.4, 0.78], [0, 0.78]], 28);
+    gatling(s, 0.7, 1.9, 0.28, 0.12);
+    s.rod(dark, 1.2, 1.36, 0.45, 0.03, 28);
+  });
+  s.at([0, 0.6, -0.05], [-Math.PI / 2, 0, 0], 1, () => s.turn(dark, [[0.3, 0], [0.18, 0.12], [0.13, 0.42], [0, 0.42]], 20));
+  s.box(dark, [0.7, 0.08, 0.2], [0.26, 0.34, 0.5], 0.05);
+  belt(s, Array.from({ length: 7 }, (_, i) => [0.84 + Math.sin(i * 0.55) * 0.12, 0.1 - i * 0.17, 0.2, Math.cos(i * 0.55) * 0.4]));
+}
+
+function rotor(s) {
+  around(4, (a) => s.at([0, 0, 0], [0, a, 0], 1, () => s.at([0, 0, 0], [Math.PI / 2, 0, 0], 1, () => {
+    s.plate(silver, [[0.12, -0.09], [0.6, -0.2], [2.1, -0.2], [2.1, 0.2], [0.6, 0.2], [0.12, 0.09]], 0.07, 0.02);
+    s.plate(steel, [[2.1, -0.2], [2.4, -0.15], [2.4, 0.15], [2.1, 0.2]], 0.072, 0.02);
+  })));
+  s.at([0, 0, 0], [-Math.PI / 2, 0, 0], 1, () => s.turn(dark, [[0, -0.1], [0.24, -0.1], [0.24, -0.1], [0.24, 0.08], [0.12, 0.17], [0, 0.18]], 20));
+}
+
+// The skull crate as a solid object, used by its badge
+function crate(s) {
+  const face = () => {
+    for (const [x, y, w, h] of [[0, 0.8, 2, 0.4], [0, -0.8, 2, 0.4], [0.8, 0, 0.4, 1.3], [-0.8, 0, 0.4, 1.3]]) s.box(0xff6a55, [x, y, 0.92], [w, h, 0.22], 0.05);
+    s.box(0xffe81f, [0, 0, 0.88], [1.3, 1.3, 0.1], 0.01);
+    s.plate(0x1c6fe6, [[-0.3, 0.46], [0.24, 0.5], [0.47, 0.26], [0.4, -0.02], [0.2, -0.14], [0.17, -0.44], [-0.12, -0.5], [-0.17, -0.18], [-0.42, -0.04], [-0.48, 0.22]], 0.08, 0.015, [0, 0.02, 0.96]);
+    for (const eye of [[[-0.3, 0.19], [-0.07, 0.13], [-0.13, -0.03], [-0.31, 0]], [[0.08, 0.13], [0.31, 0.2], [0.3, 0], [0.13, -0.03]], [[-0.04, -0.1], [0.07, -0.1], [0.01, -0.19]], [[-0.1, -0.31], [0.13, -0.29], [0.13, -0.34], [-0.1, -0.36]]])
+      s.plate(0xffe81f, eye, 0.03, 0, [0, 0.02, 1.01]);
+  };
+  s.box(0xd8412f, [0, 0, 0], [1.8, 1.8, 1.8], 0.1);
+  for (const r of [[0, 0, 0], [0, TAU / 4, 0], [0, TAU / 2, 0], [0, -TAU / 4, 0], [TAU / 4, 0, 0], [-TAU / 4, 0, 0]]) s.at([0, 0, 0], r, 1, face);
+  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) s.ball(0xffd75a, [x * 0.97, y * 0.97, z * 0.97], 0.13);
+}
+
+const three = (s, draw) => { for (const i of [-1, 0, 1]) draw(i, i ? 0 : 0.36); };
+const builders = {
+  heavy: nuke, cannon: (s) => s.at([0, 0.12, 0.05], [-0.72, 0, 0], 1, () => {
+    cannon(s);
+    s.at([0, 0, 0], [0, TAU / 4, 0], 1, () => s.rod(steel, -0.72, 0.72, 0.16, 0.04));
+  }),
+  // Three loaded tubes on a cradle
+  rocket: (s) => {
+    s.box(dark, [0, -0.1, -0.3], [2.1, 0.34, 0.5], 0.08);
+    three(s, (i, y) => s.at([i * 0.78, y, 0], undefined, 1, () => {
+      s.turn(steel, [[0.3, -0.9], [0.36, -0.9], [0.36, -0.9], [0.36, 0.5], [0.36, 0.5], [0.4, 0.52], [0.4, 0.68], [0.4, 0.68], [0.32, 0.68], [0.32, 0.68], [0.31, 0.2]]);
+      s.turn(ember, [[0.355, -0.2], [0.375, -0.2], [0.375, -0.2], [0.375, 0.02], [0.375, 0.02], [0.355, 0.02]]);
+      s.at([0, 0, 0.4], undefined, 0.98, () => s.turn(white, [[0.28, -0.1], [0.28, 0.2]]).turn(red, [[0.28, 0.2], [0.275, 0.42], [0.25, 0.6]]).turn(ink, [[0.25, 0.6], [0.2, 0.78], [0.11, 0.95], [0, 1.02]]));
+      s.turn(0x11131d, [[0.31, -0.88], [0, -0.8]]);
+    }));
+  },
+  // Tri-barrel gun with golden rounds lying on top
+  burst: (s) => {
+    s.box(0x3f66b8, [0, 0.02, -0.36], [1.7, 0.62, 1], 0.14).box(dark, [0, 0.02, 0.2], [1.5, 0.48, 0.24], 0.06);
+    for (const x of [-0.52, 0, 0.52]) {
+      s.at([x, 0.02, 0], undefined, 1, () => s.turn(steel, [[0.2, 0.26], [0.2, 0.92], [0.2, 0.92], [0.255, 0.95], [0.255, 1.2], [0.255, 1.2], [0.16, 1.2]]).turn(0x11131d, [[0.16, 1.2], [0.14, 1.1], [0, 1.08]]));
+      s.at([x, 0.5, -0.34], undefined, 0.85, () => round(s));
+    }
+  },
+  frost: (s) => [[-0.58, 0, 0], [0.58, 0, 0.02], [0, 0.6, 0.08]].forEach((c, i) => snowball(s, c, 0.52, i * 2.3 + 1)),
+  minigun, sticky: dynamite,
+  sentry: (s) => pod(s, green),
+  // Parts below are not held on a kart
+  missile, bullet: round, spikes, crate, rotor,
+  snowball: (s) => snowball(s, [0, 0, 0], 0.6, 1.7),
+  shell: (s) => s.ball(0x2f7466, [0, 0, 0], 0.57),
+  'mine:friend': (s) => mine(s, green), 'mine:enemy': (s) => mine(s, 0xe5392d),
+  'drone:friend': (s) => drone(s, green), 'drone:enemy': (s) => drone(s, red),
+};
+
+// One shared geometry per model. Local +Z points down the barrel.
 const models = new Map();
-
-// One shared, batched geometry per pickup. Local +Z points down the barrel.
 export function equipment(kind) {
-  if (!models.has(kind)) models.set(kind, build(kind));
+  if (!builders[kind]) throw new Error('Missing equipment model ' + kind);
+  if (!models.has(kind)) {
+    const s = new Sculpt();
+    builders[kind](s);
+    models.set(kind, s.finish());
+  }
   const mesh = new THREE.Mesh(models.get(kind), material);
   mesh.castShadow = true;
   return mesh;
 }
 
-// One low, octagonal casing for the real trap and the three loaded mines.
-export function addMine(tube, x, y, z, scale, color, warning = false) {
-  const tier = (tint, a, b, r, R = r) =>
-    tube(tint, [x, y + a * scale, z], [x, y + b * scale, z], r * scale, R * scale, 8);
-  tier(ink, 0, 0.09, 0.8, 0.95);
-  tier(color, 0.09, 0.37, 0.95, 0.74);
-  tier(steel, 0.37, 0.44, 0.59);
-  tier(0xd6d9d5, 0.44, 0.52, 0.59, 0.47);
-  tier(red, 0.52, 0.69, 0.21, 0.18);
-  if (warning) {
-    tier(red, 0.87, 1.07, 0.105);
-    tier(red, 1.18, 1.83, 0.09, 0.17);
-  }
-}
-
-// The deployed drone. The rotor is a separate mesh so it can spin. +Z is the gun.
+// The deployed drone. The rotor is a separate mesh so it can spin.
 export function sentryModel(friendly) {
-  const body = parts(), blades = parts();
-  const tint = friendly ? 0x45b82e : 0xf0402c;
-  body.oval(tint, [0, 0, -0.1], [0.72, 0.68, 0.9]);
-  body.oval(0xe4e7ee, [0, -0.02, -0.62], [0.52, 0.5, 0.5]);
-  body.tube(ink, [0, 0.55, -0.05], [0, 1.0, -0.05], 0.13);
-  body.tube(steel, [0, -0.08, 0.6], [0, -0.08, 0.95], 0.5);
-  for (let i = 0; i < 6; i++) {
-    const x = Math.cos((i * Math.PI) / 3) * 0.29, y = Math.sin((i * Math.PI) / 3) * 0.29 - 0.08;
-    body.tube(0xb9bfca, [x, y, 0.9], [x, y, 1.95], 0.13);
-    body.tube(ink, [x, y, 1.95], [x, y, 1.98], 0.09);
-  }
-  body.tube(steel, [0, -0.08, 1.6], [0, -0.08, 1.78], 0.47);
-  // Ammunition belt hanging from the side
-  for (let i = 0; i < 6; i++) body.block(i % 2 ? gold : 0xffe04d, [0.72 + Math.sin(i * 0.5) * 0.1, 0.12 - i * 0.2, 0.35], [0.2, 0.17, 0.52], 0.03);
-  for (const [w, d] of [[4.4, 0.36], [0.36, 4.4]]) {
-    blades.block(0xd5d8df, [0, 0, 0], [w, 0.06, d]);
-    for (const s of [-1, 1]) blades.block(steel, [w > d ? s * 2.3 : 0, 0, w > d ? 0 : s * 2.3], [w > d ? 0.5 : 0.37, 0.07, w > d ? 0.37 : 0.5]);
-  }
-  blades.tube(ink, [0, -0.08, 0], [0, 0.12, 0], 0.22);
-  const drone = new THREE.Group();
-  for (const [name, part] of [['gun', body], ['rotor', blades]]) {
-    const mesh = new THREE.Mesh(part.finish(), material);
-    mesh.name = name;
-    mesh.castShadow = true;
-    drone.add(mesh);
-  }
-  drone.children[1].position.set(0, 1.05, -0.05);
-  return drone;
-}
-
-function build(kind) {
-  const { block, tube, oval, finish } = parts();
-  const barrel = (x, y, z, length, radius, color) => tube(color, [x, y, z], [x, y, z + length], radius);
-  const ball = (x, y, z, r, color) => oval(color, [x, y, z], [r, r, r]);
-  switch (kind) {
-    case 'cannon':
-      tube(0x3a3f52, [0, 0, 0], [0, 0.95, 1.03], 0.57, 0.46);
-      tube(ink, [0, 0.86, 0.93], [0, 1.16, 1.26], 0.54);
-      tube(0x070b1c, [0, 1.16, 1.26], [0, 1.18, 1.28], 0.39);
-      tube(gold, [0, 0.23, 0.25], [0, 0.34, 0.37], 0.58);
-      tube(ink, [-0.74, 0, 0], [0.74, 0, 0], 0.26);
-      for (const x of [-0.68, 0.68]) ball(x, 0, 0, 0.18, gold);
-      break;
-    case 'rocket':
-    case 'burst':
-      for (const i of [-1, 0, 1]) {
-        const x = i * 1.03,
-          y = i ? 0 : 0.42;
-        const color = kind === 'rocket' ? red : gold;
-        barrel(x, y, -0.65, 1.45, 0.29, kind === 'rocket' ? white : color);
-        barrel(x, y, -0.68, 0.28, 0.34, steel);
-        barrel(x, y, 0.55, 0.17, 0.305, color);
-        if (kind === 'rocket') {
-          tube(red, [x, y, 0.8], [x, y, 1.48], 0.3, 0.02);
-          block(red, [x, y, -0.3], [0.13, 0.93, 0.46], 0.06);
-        } else {
-          oval(0xff8a1f, [x, y, 0.76], [0.29, 0.29, 0.58]);
-          barrel(x, y, 0.78, 0.08, 0.3, ink);
-        }
-      }
-      break;
-    case 'frost':
-      // Three packed, slightly lumpy snowballs
-      for (const [x, y, z] of [[-0.62, 0, 0], [0.62, 0, 0], [0, 0.62, 0.12]]) {
-        ball(x, y, z, 0.52, white);
-        for (let i = 0; i < 6; i++) {
-          const a = i * 2.4, h = (i - 2.5) / 3.2, r = Math.sqrt(1 - h * h) * 0.34;
-          ball(x + Math.cos(a) * r, y + h * 0.34, z + Math.sin(a) * r, 0.25, i % 3 ? white : 0xc9f1ff);
-        }
-      }
-      break;
-    case 'heavy':
-      barrel(0, 0, -0.8, 1.23, 0.59, lime);
-      oval(lime, [0, 0, 0.43], [0.59, 0.59, 0.87]);
-      for (const z of [-0.38, 0.3]) barrel(0, 0, z, 0.24, 0.605, 0xe6ee3a);
-      oval(red, [0, 0, 1.12], [0.3, 0.3, 0.3]);
-      barrel(0, 0, -0.92, 0.2, 0.4, ink);
-      for (const angle of [Math.PI / 4, -Math.PI / 4]) {
-        const x = Math.cos(angle), y = Math.sin(angle);
-        tube(red, [-x * 0.95, -y * 0.95, -0.76], [x * 0.95, y * 0.95, -0.76], 0.17);
-      }
-      ball(0, 0.44, -0.04, 0.3, ink);
-      ball(0, 0.62, -0.04, 0.17, 0xe6ee3a);
-      break;
-    case 'sentry':
-      // Folded up, the drone is a ball with a grey face
-      ball(0, 0.1, 0, 0.72, 0x45b82e);
-      oval(0xb9bfca, [0, 0.1, 0.36], [0.56, 0.56, 0.42]);
-      tube(ink, [0, 0.75, 0], [0, 0.88, 0], 0.14);
-      break;
-    case 'minigun':
-      barrel(0, 0, -0.76, 0.94, 0.56, lime);
-      barrel(0, 0, -0.7, 0.22, 0.59, gold);
-      for (let i = 0; i < 6; i++) {
-        const x = Math.cos((i * Math.PI) / 3) * 0.285,
-          y = Math.sin((i * Math.PI) / 3) * 0.285;
-        barrel(x, y, 0.16, 1.5, 0.135, steel);
-        barrel(x, y, 1.66, 0.03, 0.09, ink);
-      }
-      for (const z of [0.24, 1.19]) barrel(0, 0, z, 0.22, 0.46, ink);
-      break;
-    case 'sticky':
-      for (const x of [-0.38, 0, 0.38]) barrel(x, x ? 0 : 0.21, -0.57, 1.14, 0.27, red);
-      for (const z of [-0.4, 0.4]) block(ink, [0, 0.05, z], [1.32, 0.79, 0.2], 0.1);
-      block(gold, [0, 0.51, 0], [0.77, 0.18, 0.59], 0.085);
-      block(ink, [0, 0.6, 0], [0.57, 0.05, 0.35]);
-      for (const x of [-0.15, 0, 0.15]) block(red, [x, 0.64, 0], [0.09, 0.03, 0.23]);
-      break;
-    default:
-      throw new Error('Missing equipment model ' + kind);
-  }
-  return finish();
+  const top = equipment('rotor');
+  top.name = 'rotor';
+  top.position.set(0, 1.05, -0.05);
+  return new THREE.Group().add(equipment(friendly ? 'drone:friend' : 'drone:enemy'), top);
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { ARENA, flagBases } from '../shared/map.js';
+import { ARENA, flagBases, groundAt } from '../shared/map.js';
 import { newKart, stepKart, MAX_SPEED, ACCELERATION } from '../shared/physics.js';
 import { WEAPONS, PROJ } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
@@ -461,4 +461,67 @@ test('a kart wrecked by a Nuke takes a teammate beside it along', (t) => {
   assert.equal(blue.alive, false);
   assert.equal(mate.alive, false);
   assert.equal(red.kills, 2);
+});
+
+test('every straight shot fired point blank at a wall dies there', (t) => {
+  const { game, red, blue, use, tick } = match(t);
+  // Face the outer wall behind each base from closer than the length of the muzzle.
+  const [x, z, yaw] = ARENA === 'showdown' ? [85 * 2.72 - 3.6, 0, Math.PI / 2] : [102 - 2.3, 10, Math.PI / 2];
+  const y = groundAt(x, z, 20);
+  for (const w of ['heavy', 'rocket', 'frost', 'burst']) {
+    Object.assign(red.kart, newKart(x, y, z, yaw));
+    Object.assign(blue.kart, { x: x + 6, y, z });
+    use(red, w);
+    for (let i = 0; i < 70; i++) {
+      tick();
+      Object.assign(red.kart, newKart(x, y, z, yaw));
+      for (const pr of game.projectiles) assert.ok(pr.x < x + 5, w + ' went through');
+    }
+    assert.equal(game.projectiles.length, 0, w);
+    assert.equal(red.weapon, null);
+  }
+});
+
+test('a kart pinned against a wall can still steer itself free at the full rate', () => {
+  const [x, z] = ARENA === 'showdown' ? [85 * 2.72 - 3.6, 0] : [102 - 2.3, 10];
+  const k = newKart(x, groundAt(x, z, 20), z, Math.PI / 2);
+  for (let i = 0; i < 60; i++) stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+  const yaw = k.yaw;
+  for (let i = 0; i < 45; i++) stepKart(k, { throttle: 1, steer: 1 }, 1 / 60);
+  assert.ok(yaw - k.yaw > 1.3, String(yaw - k.yaw));
+});
+
+test('shots hit the nose and tail, and are judged against the kart the shooter saw', (t) => {
+  const { game, red, blue, now } = match(t);
+  const shoot = (offset) => {
+    Object.assign(blue.kart, { x: 40, y: 40, z: 0, yaw: Math.PI / 2 });
+    blue.hp = 100;
+    game.projectiles = [];
+    game.spawnProj(red, 'bullet', 40 + offset, 40.6, -8, 0, 0, 1);
+    for (let i = 0; i < 6; i++) game.updateProjectiles(1 / 30, now());
+    return blue.hp < 100;
+  };
+  Object.assign(red.kart, { x: 40, y: 40, z: -12 });
+  blue.trail = [];
+  assert.ok(shoot(2) && shoot(-2), 'the whole body counts');
+  assert.ok(!shoot(3) && !shoot(-3), 'a clear miss stays a miss');
+  // Driving along +x at full speed: 80 ms ago it was 1.9 units back.
+  blue.trail = [4, 3, 2, 1, 0].map((n) => ({ t: now() - n * 1000 / 30, x: 40 - n * 0.8, y: 40, z: 0, yaw: Math.PI / 2 }));
+  assert.ok(shoot(-3.5), 'hits where the shooter saw it');
+  red.bot = true;
+  assert.ok(!shoot(-3.5), 'bots aim at the present');
+  red.bot = false;
+});
+
+test('a mine goes off when the body touches it, not before', (t) => {
+  const { game, red, blue, now } = match(t);
+  const mine = (dx, dz) => {
+    Object.assign(blue, { alive: true, hp: 100 });
+    Object.assign(blue.kart, { x: 40, y: 40, z: 0, yaw: Math.PI / 2 });
+    game.mines = [{ id: 9, owner: red.id, team: 'red', x: 40 + dx, y: 40, z: dz, armAt: 0, expire: now() + 1e4 }];
+    game.updateProjectiles(1 / 30, now());
+    return !blue.alive;
+  };
+  assert.ok(mine(2.5, 0) && mine(0, 1.7));
+  assert.ok(!mine(2.9, 0) && !mine(0, 2));
 });

@@ -10,10 +10,13 @@ The browser views below use staged camera positions with the HUD hidden.
 
 - **Leave the base.** Drive between the front columns, drop down the short step onto the flat flag triangle and continue off its tip to reach the court.
 - **Climb the step.** From the flag, turn to face the center of the arena. Line up between the pillars and hold **S** until your rear wheels climb onto the deck. The same move works from the court onto the small side triangles. Driving forward into either step stops the kart.
-- **Cross the middle.** Follow the yellow chevrons on either side of the divider. Use the low passages under the ends of the crossing, or climb the central ramp and steer around the diamond.
+- **Cross the middle.** Follow the yellow chevrons on either side of the divider. Take the tunnel under it, or climb the central ramp and steer around the diamond.
+- **Go underneath.** A passage runs under each end of the crossing. A corridor joins them below the middle, so you can enter from either court and leave by any of the four openings.
 - **Flank or return.** At the lightning crest, the purple bridge leads to the middle and the team-colored ramp leads to the home deck. Each base has one of each. The two routes rotate 180° between red and blue. To score, bring the opposing flag to your flag ring while your flag is home.
 
 ![The step from the blue flag triangle up to the pillars](lip.png)
+
+![The corridor under the crossing, with two pickups and white arrows on the walls](tunnel.png)
 
 ## Compare with the recording
 
@@ -35,6 +38,7 @@ One kart width is 2.72 world units, measured across the outside of the rear tire
 | Flag approach | Flat to absolute X 65, then a 0.45 step up at the pillars |
 | Home deck | Absolute X from 65 to 85, height 3.45 |
 | Crossing | Absolute X up to 14, height 3 |
+| Tunnel | 2.35 high under a 0.65 roof. The corridor is 9.2 wide between absolute Z 10.5 |
 | Outer bridges | Absolute Z from 44 to 51, height 3, one per base |
 | Yellow lane repeat | About 1.33 |
 
@@ -44,7 +48,7 @@ Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and c
 
 ## Combat and movement
 
-The Sky Arena Showdown CTF recording shows a near-range cannon volley at 0:27.5–0:28, the flag replacing the pickup at 0:28.5, a carrier with a drop control at 3:56, and another volley while the driver turns at 10:18–10:19. Compare the camera approaching the crossing at 0:08–0:10 and 10:16–10:19. The ramps have solid sides, with low paths beneath the ends of the crossing. The deck has a checker strip above the side banks, visible at 0:20–0:23.
+The Sky Arena Showdown CTF recording shows a near-range cannon volley at 0:27.5–0:28, the flag replacing the pickup at 0:28.5, a carrier with a drop control at 3:56, and another volley while the driver turns at 10:18–10:19. Compare the camera approaching the crossing at 0:08–0:10 and 10:16–10:19. The ramps have solid sides, with a tunnel beneath the crossing. The recording drives through it at 0:35–0:43, 9:14–9:17 and 10:36–10:44. The wall shapes, arrows, checked corners and pickups follow those shots. Exact widths are estimates. The deck has a checker strip above the side banks, visible at 0:20–0:23.
 
 | Charged cannon | Both flags in play |
 | --- | --- |
@@ -81,12 +85,12 @@ The [pickup table](../../README.md#pickups) lists the values used by this server
 | Cannonballs | About 10–78 units from the kart center depending on charge | 7.6 |
 | Lob-Grenuke | About 10–37 units depending on charge | 10 |
 | Rockets | 82 units/s for up to 5 s | 4.5 |
-| Nuke | 55 units/s for up to 7 s | 10 |
+| Nuke | 45 units/s for up to 7 s | 10 |
 | Bullets | 100 units/s for up to 1.25 s | None |
 | Snowball Blaster | 52 units/s for up to 1.4 s | None |
 | Machine Gun | 35 units with line of sight | None |
 | Lob Sentry | 30 units with line of sight, for 10 s | None |
-| Mines and Fake Loot Box | Drop 2.8 units behind the kart | 5 |
+| Mines and Fake Loot Box | Drop 2.8 units behind the kart. A mine is 0.38 of a kart wide and goes off when a kart's body touches it | 5 |
 
 ## Repeatable checks
 

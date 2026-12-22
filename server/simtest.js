@@ -22,7 +22,7 @@ game.broadcastSnapshot = () => {
     if (e.k === 'kill') counts.kill[e.how] = (counts.kill[e.how] || 0) + 1;
     if (e.k === 'flag') counts.flag[e.a] = (counts.flag[e.a] || 0) + 1;
     if (e.k === 'shoot') counts.shoot[e.w] = (counts.shoot[e.w] || 0) + 1;
-    if (['freeze', 'shatter', 'stick', 'deploy'].includes(e.k)) counts.effect[e.k] = (counts.effect[e.k] || 0) + 1;
+    if (['freeze', 'shatter', 'stick'].includes(e.k)) counts.effect[e.k] = (counts.effect[e.k] || 0) + 1;
   }
   game.events = [];
 };

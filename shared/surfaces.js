@@ -56,11 +56,35 @@ export function surfaceQueries(platforms, walls) {
     }
     return false;
   }
+  // Dropping off an edge can leave part of the kart inside the expanded
+  // footprint. Separate it along the closest outward normal before driving.
+  function separateKart(k) {
+    for (let pass = 0; pass < 4; pass++) {
+      let moved = false;
+      for (const p of near(k.x, k.z)) {
+        if ((p.bottom ?? p.y0) >= k.y + KART_HEIGHT || topAt(p, k.x, k.z) <= k.y + STEP ||
+            !contains(p, k.x, k.z, KART_RADIUS)) continue;
+        const edges = p.edges ?? [
+          { nx: 1, nz: 0, c: p.x0 }, { nx: -1, nz: 0, c: -p.x1 },
+          { nx: 0, nz: 1, c: p.z0 }, { nx: 0, nz: -1, c: -p.z1 },
+        ];
+        let depth = Infinity, face;
+        for (const e of edges) {
+          const overlap = k.x * e.nx + k.z * e.nz - e.c + KART_RADIUS;
+          if (overlap < depth) { depth = overlap; face = e; }
+        }
+        k.x -= face.nx * (depth + 0.001);
+        k.z -= face.nz * (depth + 0.001);
+        moved = true;
+      }
+      if (!moved) break;
+    }
+  }
   function solidAt(x, y, z) {
     for (const p of near(x, z)) {
       if (y >= (p.bottom ?? p.y0) && y <= topAt(p, x, z) && contains(p, x, z, 0)) return true;
     }
     return false;
   }
-  return { groundAt, blocked, solidAt };
+  return { groundAt, blocked, solidAt, separateKart };
 }

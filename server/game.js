@@ -3,7 +3,7 @@ import {
 } from '../shared/map.js';
 import { newKart, stepKart, collideKarts } from '../shared/physics.js';
 import {
-  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, SENTRY, CHARGE_MAX, chargePower, lobLaunch, orbitBall,
+  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, MAX_HP, advanceProjectile, hitsTerrain, chargePower, lobLaunch, orbitBall,
 } from '../shared/weapons.js';
 import { BotBrain } from './bots.js';
 
@@ -15,11 +15,11 @@ const BOT_NAMES = ['Nimbus', 'Zephyr', 'Cirrus', 'Gusty', 'Squall', 'Mistral', '
 const RESPAWN_MS = 3000;
 const FLAG_RETURN_MS = 20000;
 const BOX_RESPAWN_MS = 7000;
-const FREEZE_RAM_DMG = 70;
+const DROP_LOCK_MS = 1000;
+const HOME_RADIUS = ARENA === 'showdown' ? 6.6 : 3.4;
 const other = (t) => (t === 'red' ? 'blue' : 'red');
 const r2 = (v) => Math.round(v * 100) / 100;
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
-const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // Clear line between two points, ignoring the last unit so karts touching cover still count.
 function los(ax, ay, az, bx, by, bz) {
@@ -36,7 +36,7 @@ export class Game {
   constructor({ teamSize = 4, capLimit = 3, matchSeconds = 480, bots = true, alwaysRun = false, items = null } = {}) {
     this.alwaysRun = alwaysRun;
     // Optional restricted drop pool for calibration sessions
-    this.itemPool = items && items.length ? items.filter((w) => WEAPONS[w]) : WEAPON_LIST;
+    this.itemPool = items && items.length ? items.filter((w) => WEAPON_LIST.includes(w)) : WEAPON_LIST;
     if (!this.itemPool.length) this.itemPool = WEAPON_LIST;
     this.teamSize = teamSize;
     this.capLimit = capLimit;
@@ -56,9 +56,9 @@ export class Game {
   makePlayer(name, team, bot) {
     return {
       id: this.nextId++, name, team, bot, ws: null,
-      kart: newKart(0, 50, 0, 0), hp: 100, alive: false, respawnAt: 0, spawnSeq: 0,
+      kart: newKart(0, 50, 0, 0), hp: MAX_HP, alive: false, respawnAt: 0, spawnSeq: 0,
       weapon: null, ammo: 0, pickupId: 0, lastSeq: -1, cdUntil: 0, charge: null, action: null,
-      shieldUntil: 0, boostUntil: 0, frozenUntil: 0,
+      shieldUntil: 0, frozenUntil: 0,
       kills: 0, deaths: 0, caps: 0, carrying: null, lastAttacker: 0, lastAttackT: 0,
     };
   }
@@ -91,7 +91,6 @@ export class Game {
     if (!p) return;
     if (p.carrying) this.dropFlag(p, false);
     this.cancelActions(p);
-    this.sentries = this.sentries.filter((s) => s.owner !== id);
     this.players.delete(id);
     if (!silent) {
       this.events.push({ k: 'leave', n: p.name, tm: p.team });
@@ -131,7 +130,7 @@ export class Game {
       if (d > bestD) { bestD = d; best = s; }
     }
     p.kart = newKart(best.x, best.y, best.z, best.yaw);
-    p.hp = 100;
+    p.hp = MAX_HP;
     p.alive = true;
     this.cancelActions(p);
     p.weapon = null;
@@ -139,7 +138,6 @@ export class Game {
     p.carrying = null;
     p.shieldUntil = now + 2500;
     p.spawnSeq++;
-    p.boostUntil = 0;
     p.controls = [];
     p.held = null;
     p.ack = p.lastInput = 0;
@@ -166,6 +164,10 @@ export class Game {
         if (!Number.isInteger(m.s) || m.s <= p.lastSeq) return;
         p.lastSeq = m.s;
         if (m.w !== p.pickupId) return;
+        if (p.carrying) {
+          if (m.d === 1 && p.alive && this.phase === 'playing' && p.frozenUntil <= now) this.dropFlag(p, false);
+          return;
+        }
         if (m.d === 1) this.press(p);
         else this.release(p, !!m.c);
         break;
@@ -184,7 +186,6 @@ export class Game {
     this.boxes = boxSpots.map((b) => ({ x: b.x, y: b.y, z: b.z, active: true, t: 0 }));
     this.projectiles = [];
     this.mines = [];
-    this.sentries = [];
     this.phase = 'playing';
     this.winner = null;
     this.startT = now;
@@ -222,7 +223,7 @@ export class Game {
   }
 
   canUse(p, now) {
-    return p.alive && p.weapon && this.phase === 'playing' && !p.action && !p.charge
+    return p.alive && !p.carrying && p.weapon && this.phase === 'playing' && !p.action && !p.charge
       && now >= p.cdUntil && p.frozenUntil <= now;
   }
 
@@ -241,9 +242,8 @@ export class Game {
     }
     if (def.family === 'seq') {
       p.action = { w, t0: now, next: now, i: 0 };
-      if (w === 'minigun') p.action.next = now + SEQ.minigunStartup;
+      if (w === 'shield') p.shieldUntil = now + def.count * 1000;
       if (w === 'orbit') {
-        p.action.hits = new Map();
         k.orbitT = SEQ.orbitMs / 1000;
       }
       shoot();
@@ -261,12 +261,6 @@ export class Game {
         const dx = Math.sin(k.yaw + a), dz = Math.cos(k.yaw + a);
         this.spawnProj(p, 'frost', k.x + dx * 2.2, k.y + 0.9, k.z + dz * 2.2, dx, 0, dz);
       }
-    } else if (w === 'boost') {
-      k.boostT = 3;
-      if (!p.bot) this.sendTo(p, { t: 'boost', d: 3 });
-      p.boostUntil = now + 3000;
-    } else if (w === 'shield') {
-      p.shieldUntil = now + 6000;
     }
     shoot();
     this.spend(p);
@@ -281,15 +275,15 @@ export class Game {
   throwLob(p, heldS) {
     const now = Date.now();
     const w = p.weapon, k = p.kart;
-    const power = chargePower(heldS);
+    const power = chargePower(heldS, w);
     p.charge = null;
-    this.events.push({ k: 'shoot', w, p: p.id, x: r2(k.x), z: r2(k.z) });
     if (w === 'cannon') {
       p.action = { w, t0: now, next: now, i: 0, power };
       return;
     }
+    this.events.push({ k: 'shoot', w, p: p.id, x: r2(k.x), z: r2(k.z) });
     const s = lobLaunch(k, power);
-    this.spawnProj(p, w === 'sticky' ? 'sticky' : 'drone', s.x, s.y, s.z, s.vx, s.vy, s.vz, true);
+    this.spawnProj(p, 'sticky', s.x, s.y, s.z, s.vx, s.vy, s.vz, true);
     this.spend(p);
   }
 
@@ -297,7 +291,7 @@ export class Game {
   spawnProj(p, kind, x, y, z, dx, dy, dz, raw = false) {
     const d = PROJ[kind];
     const sp = raw ? 1 : d.speed;
-    const how = { bullet: 'burst', shell: 'cannon', drone: 'sentry' }[kind] || kind;
+    const how = { bullet: 'burst', shell: 'cannon' }[kind] || kind;
     this.projectiles.push({
       id: this.nextId++, kind, owner: p.id, team: p.team, how,
       x, y, z, vx: dx * sp, vy: dy * sp, vz: dz * sp, life: d.life, stuck: false,
@@ -306,7 +300,8 @@ export class Game {
 
   updateActions(now) {
     for (const p of this.players.values()) {
-      if (p.charge && now - p.charge.t0 >= CHARGE_MAX * 1000) this.throwLob(p, CHARGE_MAX);
+      const cap = WEAPONS[p.weapon]?.autoAt;
+      if (p.charge && cap && now - p.charge.t0 >= cap * 1000) this.throwLob(p, cap);
       const a = p.action;
       if (!a) continue;
       const k = p.kart;
@@ -324,15 +319,13 @@ export class Game {
         p.ammo = WEAPONS.burst.count - a.i;
         if (a.i >= WEAPONS.burst.count) this.spend(p);
       } else if (a.w === 'minigun') {
-        // The HUD counter drains at a fixed rate; damage traces run on their own clock
-        const run = Math.max(0, now - a.t0 - SEQ.minigunStartup);
-        const drained = Math.min(WEAPONS.minigun.count, Math.floor((run * SEQ.minigunRate) / 1000));
-        p.ammo = WEAPONS.minigun.count - drained;
-        while (now >= a.next && a.next <= a.t0 + SEQ.minigunStartup + (WEAPONS.minigun.count * 1000) / SEQ.minigunRate) {
-          this.gunTrace(p);
-          a.next += SEQ.minigunTick;
-        }
-        if (drained >= WEAPONS.minigun.count) this.spend(p);
+        const elapsed = Math.max(0, now - a.t0 - SEQ.minigunStartup);
+        const rounds = Math.min(WEAPONS.minigun.count, Math.floor(elapsed * SEQ.minigunRate / 1000));
+        // Batch only rounds due this tick, so the HUD and damage use the same clock.
+        if (rounds > a.i) this.gunTrace(p, rounds - a.i);
+        a.i = rounds;
+        p.ammo = WEAPONS.minigun.count - rounds;
+        if (!p.ammo) this.spend(p);
       } else if (a.w === 'mine') {
         while (now >= a.next && a.i < WEAPONS.mine.count) {
           this.dropMine(p, a.next);
@@ -341,22 +334,20 @@ export class Game {
         }
         p.ammo = WEAPONS.mine.count - a.i;
         if (a.i >= WEAPONS.mine.count) this.spend(p);
-      } else if (a.w === 'orbit') {
-        const el = now - a.t0;
-        p.ammo = Math.max(0, Math.ceil((SEQ.orbitMs - el) / 1000));
-        this.orbitContacts(p, a, el, now);
-        if (el >= SEQ.orbitMs) this.spend(p);
+      } else if (a.w === 'shield' || a.w === 'orbit') {
+        const end = a.t0 + WEAPONS[a.w].count * 1000;
+        p.ammo = Math.max(0, Math.ceil((end - now) / 1000));
+        if (now >= end) this.spend(p);
+        else if (a.w === 'orbit') this.orbitContacts(p, now - a.t0, now);
       } else if (a.w === 'cannon') {
-        while (now >= a.next && a.i < WEAPONS.cannon.count) {
-          // Slight spread so the four shells land apart
-          const jitter = [[0, 0], [-0.05, -0.05], [0.05, 0.04], [0, 0.08]][a.i];
-          const s = lobLaunch(k, Math.min(1, a.power + jitter[1]), jitter[0]);
+        while (now >= a.next && a.i < SEQ.cannonBalls) {
+          this.events.push({ k: 'shoot', w: 'cannon', p: p.id, x: r2(k.x), z: r2(k.z) });
+          const s = lobLaunch(k, a.power);
           this.spawnProj(p, 'shell', s.x, s.y, s.z, s.vx, s.vy, s.vz, true);
           a.i++;
-          a.next += SEQ.mortarGap;
+          a.next += SEQ.cannonGap;
         }
-        p.ammo = WEAPONS.cannon.count - a.i;
-        if (a.i >= WEAPONS.cannon.count) this.spend(p);
+        if (a.i === SEQ.cannonBalls) this.spend(p);
       }
     }
   }
@@ -372,89 +363,69 @@ export class Game {
     this.events.push({ k: 'shoot', w: 'mine', p: p.id, x: r2(k.x), z: r2(k.z) });
   }
 
-  orbitContacts(p, a, el, now) {
+  orbitContacts(p, el, now) {
     const k = p.kart;
     for (let i = 0; i < SEQ.orbitBalls; i++) {
       const b = orbitBall(k.x, k.y, k.z, el, i);
       for (const e of this.players.values()) {
         if (!e.alive || e.team === p.team) continue;
-        if ((a.hits.get(e.id) || 0) > now) continue;
+        if (e.shieldUntil > now) continue;
         if (dist2(e.kart, b) > 2.2 * 2.2 || Math.abs(e.kart.y + 0.6 - b.y) > 2) continue;
-        a.hits.set(e.id, now + 500);
-        const dx = e.kart.x - k.x, dz = e.kart.z - k.z, d = Math.hypot(dx, dz) || 1;
-        this.knock(e, (dx / d) * 12, 6, (dz / d) * 12);
-        this.damage(e, 25, p.id, 'orbit');
+        if (!los(k.x, k.y + 0.8, k.z, e.kart.x, e.kart.y + 0.8, e.kart.z)) continue;
+        const clash = e.action?.w === 'orbit';
+        this.damage(e, MAX_HP, p.id, 'orbit');
+        if (clash) {
+          this.damage(p, MAX_HP, e.id, 'orbit');
+          return;
+        }
       }
     }
   }
 
-  // Gatling: lock onto the nearest visible enemy in a forward cone, otherwise fire straight
-  gunTrace(p) {
+  // A swivelling gun tracks the closest unobstructed enemy in any direction.
+  gunTrace(p, rounds) {
     const k = p.kart;
-    const ox = k.x + Math.sin(k.yaw) * 1.6, oy = k.y + 1.0, oz = k.z + Math.cos(k.yaw) * 1.6;
-    let best = null, bd = 40;
+    let best = null, bd = SEQ.minigunRange;
     for (const e of this.players.values()) {
       if (!e.alive || e.team === p.team) continue;
-      const dx = e.kart.x - ox, dz = e.kart.z - oz, d = Math.hypot(dx, dz);
-      if (d > bd || Math.abs(wrap(Math.atan2(dx, dz) - k.yaw)) > 0.6) continue;
-      if (Math.abs(e.kart.y + 0.6 - oy) > 4) continue;
-      if (!los(ox, oy, oz, e.kart.x, e.kart.y + 0.8, e.kart.z)) continue;
+      const d = Math.hypot(e.kart.x - k.x, e.kart.y - k.y, e.kart.z - k.z);
+      if (d > bd || !los(k.x, k.y + 1.7, k.z, e.kart.x, e.kart.y + 0.9, e.kart.z)) continue;
       best = e; bd = d;
     }
-    if (!best) { this.hitscan(p, Math.sin(k.yaw), Math.cos(k.yaw), 6, 'minigun'); return; }
-    this.events.push({ k: 'tracer', p: p.id, a: [r2(ox), r2(oy), r2(oz)], b: [r2(best.kart.x), r2(best.kart.y + 0.9), r2(best.kart.z)] });
-    this.damage(best, 6, p.id, 'minigun');
-  }
-
-  hitscan(p, fx, fz, dmg, how) {
-    const k = p.kart;
-    const range = 42;
-    const ox = k.x + fx * 1.6, oy = k.y + 1.0, oz = k.z + fz * 1.6;
-    // How far before the ray hits the level
-    let wallD = range;
-    for (let d = 1; d <= range; d += 1) {
-      if (solidAt(ox + fx * d, oy, oz + fz * d)) { wallD = d; break; }
-    }
-    let best = null, bestAlong = wallD;
-    for (const e of this.players.values()) {
-      if (!e.alive || e.team === p.team) continue;
-      const dx = e.kart.x - ox, dz = e.kart.z - oz;
-      const along = dx * fx + dz * fz;
-      if (along < 0 || along > bestAlong) continue;
-      const perp = Math.abs(dx * fz - dz * fx);
-      if (perp > 1.6 + along * 0.05) continue;
-      if (Math.abs(e.kart.y + 0.6 - oy) > 3) continue;
-      best = e; bestAlong = along;
-    }
-    const end = best ? best.kart : { x: ox + fx * bestAlong, y: oy - 1, z: oz + fz * bestAlong };
-    this.events.push({ k: 'tracer', p: p.id, a: [r2(ox), r2(oy), r2(oz)], b: [r2(end.x), r2(end.y + 0.9), r2(end.z)] });
-    if (best) this.damage(best, dmg, p.id, how);
+    if (!best) return;
+    this.events.push({ k: 'tracer', p: p.id, a: [r2(k.x), r2(k.y + 1.7), r2(k.z)],
+      b: [r2(best.kart.x), r2(best.kart.y + 0.9), r2(best.kart.z)] });
+    this.damage(best, rounds, p.id, 'minigun');
   }
 
   freeze(t, ms) {
     const now = Date.now();
     if (!t.alive || t.shieldUntil > now) return;
     t.frozenUntil = now + ms;
-    t.boostUntil = t.kart.boostT = t.kart.speed = 0;
-    t.kart.vx *= 0.2;
-    t.kart.vz *= 0.2;
+    t.kart.boostT = t.kart.speed = 0;
+    t.kart.vx = t.kart.vz = 0;
     t.charge = null;
     this.events.push({ k: 'freeze', v: t.id });
     if (!t.bot) this.sendTo(t, { t: 'freeze', d: ms });
   }
 
-  // A frozen kart shatters when an enemy rams it at speed
-  updateFrozen(now) {
+  // Resolve lethal contact before ordinary kart separation.
+  updateContacts(now) {
     for (const t of this.players.values()) {
-      if (!t.alive || t.frozenUntil <= now) continue;
+      if (!t.alive || t.shieldUntil > now) continue;
       for (const e of this.players.values()) {
         if (!e.alive || e.team === t.team) continue;
-        if (Math.hypot(e.kart.vx, e.kart.vz) < 9) continue;
+        const star = e.action?.w === 'shield' && e.shieldUntil > now;
+        if (!star && t.frozenUntil <= now) continue;
         if (dist2(e.kart, t.kart) > 2.9 * 2.9 || Math.abs(e.kart.y - t.kart.y) > 1.6) continue;
+        if (star) {
+          this.damage(t, MAX_HP, e.id, 'shield');
+          break;
+        }
         t.frozenUntil = 0;
         if (!t.bot) this.sendTo(t, { t: 'freeze', d: 0 });
         this.events.push({ k: 'shatter', v: t.id, x: r2(t.kart.x), y: r2(t.kart.y), z: r2(t.kart.z) });
-        this.damage(t, FREEZE_RAM_DMG, e.id, 'ram');
+        this.damage(t, MAX_HP, e.id, 'ram');
         break;
       }
     }
@@ -463,6 +434,7 @@ export class Game {
   damage(t, amt, attackerId, how) {
     const now = Date.now();
     if (!t.alive || t.shieldUntil > now) return;
+    if (t.action?.w === 'orbit' && amt < MAX_HP) amt *= 0.9;
     t.hp -= amt;
     if (attackerId && attackerId !== t.id) { t.lastAttacker = attackerId; t.lastAttackT = now; }
     this.events.push({ k: 'hit', v: t.id, a: attackerId || 0 });
@@ -478,18 +450,22 @@ export class Game {
     }
   }
 
-  explode(x, y, z, ownerId, team, maxDmg, radius, how) {
+  explode(x, y, z, ownerId, team, spec, how, target = null) {
+    const radius = spec.blast;
     this.events.push({ k: 'explode', x: r2(x), y: r2(y), z: r2(z), r: radius });
     for (const e of this.players.values()) {
       if (!e.alive || e.team === team) continue;
       const dx = e.kart.x - x, dy = e.kart.y + 0.6 - y, dz = e.kart.z - z;
       const d = Math.hypot(dx, dy, dz);
-      if (d > radius) continue;
-      const f = d / radius;
+      const direct = e === target;
+      if (!direct && (d > radius || !los(x, y, z, e.kart.x, e.kart.y + 0.6, e.kart.z))) continue;
+      // A solid core lets overlapping cannon impacts connect before knockback.
+      const f = Math.max(0, (d - 2.5) / (radius - 2.5));
+      const damage = direct ? spec.dmg : spec.splash * (1 - 0.8 * f);
       const hd = Math.hypot(dx, dz) || 1;
-      const kick = radius > 6 ? 1.4 : 1;
-      this.knock(e, (dx / hd) * 15 * kick * (1 - f * 0.5), 10 * kick * (1 - f * 0.4), (dz / hd) * 15 * kick * (1 - f * 0.5));
-      this.damage(e, maxDmg * (1 - 0.65 * f), ownerId, how);
+      const kick = (how === 'cannon' ? 2 : 12) * (1 - f * 0.5);
+      this.knock(e, dx / hd * kick, kick * 0.6, dz / hd * kick);
+      this.damage(e, damage, ownerId, how);
     }
   }
 
@@ -528,10 +504,11 @@ export class Game {
   dropFlag(p, intoVoid) {
     const team = p.carrying;
     p.carrying = null;
+    p.pickupId++;
     const k = p.kart;
     const g = intoVoid ? -Infinity : groundAt(k.x, k.z, k.y + 0.5);
     if (g === -Infinity || g < k.y - 6) { this.returnFlag(team, null); return; }
-    this.flags[team] = { state: 'dropped', x: k.x, y: g, z: k.z, carrier: 0, dropT: Date.now() };
+    this.flags[team] = { state: 'dropped', x: k.x, y: g, z: k.z, carrier: 0, dropT: Date.now(), droppedBy: p.id };
     this.events.push({ k: 'flag', a: 'dropped', tm: team, p: p.id });
   }
 
@@ -546,12 +523,17 @@ export class Game {
       }
       if (f.state === 'dropped' && now - f.dropT > FLAG_RETURN_MS) { this.returnFlag(team, null); continue; }
       for (const p of this.players.values()) {
-        if (!p.alive || p.carrying) continue;
-        if (dist2(p.kart, f) > 3.4 * 3.4 || Math.abs(p.kart.y - f.y) > 2.5) continue;
+        if (!p.alive || (p.carrying && p.team !== team)) continue;
+        if (f.droppedBy === p.id && now - f.dropT < DROP_LOCK_MS) continue;
+        const radius = f.state === 'home' ? HOME_RADIUS : 3.4;
+        if (dist2(p.kart, f) > radius * radius || Math.abs(p.kart.y - f.y) > 2.5) continue;
         if (p.team === team) {
           if (f.state === 'dropped') { this.returnFlag(team, p); break; }
         } else {
           this.flags[team] = { state: 'carried', x: p.kart.x, y: p.kart.y, z: p.kart.z, carrier: p.id, dropT: 0 };
+          // The flag owns the use button. Already activated sequences finish.
+          if (!p.action) this.spend(p);
+          p.pickupId++;
           p.carrying = team;
           this.events.push({ k: 'flag', a: 'taken', tm: team, p: p.id });
           break;
@@ -563,7 +545,7 @@ export class Game {
       if (!p.alive || !p.carrying) continue;
       const own = this.flags[p.team];
       const base = flagBases[p.team];
-      if (own.state !== 'home' || dist2(p.kart, base) > 4.2 * 4.2 || Math.abs(p.kart.y - base.y) > 2.5) continue;
+      if (own.state !== 'home' || dist2(p.kart, base) > Math.max(4.2, HOME_RADIUS) ** 2 || Math.abs(p.kart.y - base.y) > 2.5) continue;
       const enemy = p.carrying;
       p.carrying = null;
       p.caps++;
@@ -580,7 +562,7 @@ export class Game {
     for (const b of this.boxes) {
       if (!b.active) { if (now >= b.t) b.active = true; continue; }
       for (const p of this.players.values()) {
-        if (!p.alive || p.weapon) continue;
+        if (!p.alive || p.weapon || p.carrying) continue;
         if (dist2(p.kart, b) > 2.7 * 2.7 || Math.abs(p.kart.y - b.y) > 2.5) continue;
         const pool = this.itemPool;
         let r = Math.random() * pool.reduce((s, w) => s + WEAPONS[w].weight, 0);
@@ -602,7 +584,7 @@ export class Game {
     p.pickupId++;
     p.charge = null;
     p.action = null;
-    p.cdUntil = now + 250;
+    p.cdUntil = now;
   }
 
   updateProjectiles(dt, now) {
@@ -618,19 +600,18 @@ export class Game {
             if ((e.kart.x - pr.x) ** 2 + (e.kart.y + 0.6 - pr.y) ** 2 + (e.kart.z - pr.z) ** 2 < 4.5 * 4.5) { boom = true; break; }
           }
         }
-        if (boom) this.explode(pr.x, pr.y, pr.z, pr.owner, pr.team, d.dmg, d.blast, pr.how);
+        if (boom) this.explode(pr.x, pr.y, pr.z, pr.owner, pr.team, d, pr.how);
         else keep.push(pr);
         continue;
       }
       // Swept movement in short steps so fast or small shots cannot skip thin walls
-      const travel = Math.hypot(pr.vx, pr.vy, pr.vz) * dt;
+      const travel = Math.hypot(pr.vx, pr.vy, pr.vz) * Math.min(dt, pr.life);
       const n = Math.max(1, Math.ceil(travel / 0.8));
-      const h = dt / n;
+      const h = Math.min(dt, pr.life) / n;
       let done = false;
       for (let i = 0; i < n && !done; i++) {
         const px = pr.x, py = pr.y, pz = pr.z;
-        pr.vy -= d.grav * h;
-        pr.x += pr.vx * h; pr.y += pr.vy * h; pr.z += pr.vz * h;
+        advanceProjectile(pr, d.grav, h);
         pr.life -= h;
 
         let target = null;
@@ -640,20 +621,15 @@ export class Game {
             if (dist2(e.kart, pr) < d.r * d.r && Math.abs(e.kart.y + 0.6 - pr.y) < 1.8) { target = e; break; }
           }
         }
-        const g = d.grav ? groundAt(pr.x, pr.z, py + 0.5) : -Infinity;
-        const hitWorld = solidAt(pr.x, pr.y, pr.z) || (g > -Infinity && pr.y <= g);
+        const hitWorld = d.grav ? hitsTerrain(pr, py) : solidAt(pr.x, pr.y, pr.z);
+        if (hitWorld) target = null;
         if (!target && !hitWorld) {
-          if (pr.life <= 0 || pr.y < KILL_Y) {
+          if (pr.life < 1e-8 || pr.y < KILL_Y) {
             done = true;
-            if (d.blast && pr.y > KILL_Y) this.explode(pr.x, pr.y, pr.z, pr.owner, pr.team, d.dmg, d.blast, pr.how);
           }
           continue;
         }
         done = true;
-        if (d.deploy) {
-          if (hitWorld) this.deploySentry(pr, px, py, pz, now);
-          continue;
-        }
         if (d.stick && hitWorld && !target) {
           pr.x = px; pr.y = py; pr.z = pz;
           pr.vx = pr.vy = pr.vz = 0;
@@ -664,7 +640,8 @@ export class Game {
           done = false;
           break;
         }
-        if (d.blast) this.explode(pr.x, pr.y, pr.z, pr.owner, pr.team, d.dmg, d.blast, pr.how);
+        if (d.blast) this.explode(hitWorld ? px : pr.x, hitWorld ? py : pr.y, hitWorld ? pz : pr.z,
+          pr.owner, pr.team, d, pr.how, target);
         else {
           this.events.push({ k: 'spark', x: r2(pr.x), y: r2(pr.y), z: r2(pr.z), c: pr.kind === 'frost' ? 1 : 0 });
           if (target) {
@@ -680,50 +657,17 @@ export class Game {
     const keepM = [];
     for (const m of this.mines) {
       if (now > m.expire) { this.events.push({ k: 'explode', x: r2(m.x), y: r2(m.y), z: r2(m.z), r: 1.5 }); continue; }
-      let hit = false;
+      let hit = null;
       if (now >= m.armAt) {
         for (const e of this.players.values()) {
           if (!e.alive || e.team === m.team) continue;
-          if (dist2(e.kart, m) < 2.4 * 2.4 && Math.abs(e.kart.y - m.y) < 1.6) { hit = true; break; }
+          if (dist2(e.kart, m) < 2.4 * 2.4 && Math.abs(e.kart.y - m.y) < 1.6) { hit = e; break; }
         }
       }
-      if (hit) this.explode(m.x, m.y + 0.5, m.z, m.owner, m.team, 75, 4.5, 'mine');
+      if (hit) this.explode(m.x, m.y + 0.5, m.z, m.owner, m.team, MINE, 'mine', hit);
       else keepM.push(m);
     }
     this.mines = keepM;
-  }
-
-  deploySentry(pr, x, y, z, now) {
-    const g = groundAt(x, z, y + 1);
-    if (g === -Infinity) return;
-    this.sentries.push({
-      id: this.nextId++, owner: pr.owner, team: pr.team, x, y: g + SENTRY.hover, z,
-      until: now + SENTRY.life, next: now + 600, yaw: 0,
-    });
-    this.events.push({ k: 'deploy', x: r2(x), y: r2(g), z: r2(z) });
-  }
-
-  updateSentries(now) {
-    this.sentries = this.sentries.filter((s) => {
-      if (now >= s.until) { this.events.push({ k: 'explode', x: r2(s.x), y: r2(s.y), z: r2(s.z), r: 1.5 }); return false; }
-      let best = null, bd = SENTRY.range;
-      for (const e of this.players.values()) {
-        if (!e.alive || e.team === s.team) continue;
-        const d = Math.hypot(e.kart.x - s.x, e.kart.y + 0.8 - s.y, e.kart.z - s.z);
-        if (d > bd || !los(s.x, s.y, s.z, e.kart.x, e.kart.y + 0.8, e.kart.z)) continue;
-        best = e; bd = d;
-      }
-      if (best) {
-        s.yaw = Math.atan2(best.kart.x - s.x, best.kart.z - s.z);
-        if (now >= s.next) {
-          // Keep the intended cadence across fractional ticks without banking shots while idle.
-          s.next = (now - s.next < 1000/30 + 1 ? s.next : now) + SENTRY.gap;
-          this.events.push({ k: 'tracer', p: s.owner, a: [r2(s.x), r2(s.y), r2(s.z)], b: [r2(best.kart.x), r2(best.kart.y + 0.9), r2(best.kart.z)] });
-          this.damage(best, SENTRY.dmg, s.owner, 'sentry');
-        }
-      }
-      return true;
-    });
   }
 
   tick() {
@@ -759,7 +703,7 @@ export class Game {
     for (let i = 0; i < 2; i++) {
       for (const [p, inp] of drivers) if (p.alive) stepKart(p.kart, inp, 1 / 60);
       // Measure the incoming ram before collision response removes the impact speed.
-      if (playing) this.updateFrozen(now);
+      if (playing) this.updateContacts(now);
       const karts = all.filter(p => p.alive).map(p => p.kart);
       for (const kart of karts) collideKarts(kart, karts);
     }
@@ -771,11 +715,10 @@ export class Game {
     }
 
     if (playing) {
-      this.updateBoxes(now);
       this.updateActions(now);
       this.updateProjectiles(dt, now);
-      this.updateSentries(now);
       this.updateFlags(now);
+      if (this.phase === 'playing') this.updateBoxes(now);
       if (this.phase === 'playing' && now - this.startT >= this.matchMs) {
         const s = this.score;
         this.endMatch(s.red === s.blue ? 'draw' : s.red > s.blue ? 'red' : 'blue');
@@ -813,7 +756,7 @@ export class Game {
       const k = p.kart;
       const orbit = p.action && p.action.w === 'orbit';
       const fl = (p.alive ? 1 : 0) | (p.shieldUntil > now ? 2 : 0)
-        | (p.boostUntil > now || k.boostT > 0 ? 4 : 0) | (p.carrying ? 8 : 0)
+        | (k.boostT > 0 ? 4 : 0) | (p.carrying ? 8 : 0)
         | (p.frozenUntil > now ? 16 : 0) | (orbit ? 32 : 0) | (p.charge ? 64 : 0) | (p.action ? 128 : 0);
       ps.push([p.id, r2(k.x), r2(k.y), r2(k.z), r2(k.yaw), Math.max(0, Math.ceil(p.hp)), fl,
         p.weapon ? WEAPON_LIST.indexOf(p.weapon) + 1 : 0, p.ammo,
@@ -832,7 +775,6 @@ export class Game {
       b: this.boxes.map((b) => (b.active ? 1 : 0)).join(''),
       r: this.projectiles.map((r) => [r.id, PROJ_KINDS.indexOf(r.kind), r2(r.x), r2(r.y), r2(r.z), r2(r.vx), r2(r.vy), r2(r.vz), r.stuck ? 1 : 0, r.team === 'red' ? 0 : 1]),
       m: this.mines.map((m) => [m.id, r2(m.x), r2(m.y), r2(m.z), m.team === 'red' ? 0 : 1, now >= m.armAt ? 1 : 0]),
-      y: this.sentries.map((s) => [s.id, r2(s.x), r2(s.y), r2(s.z), r2(s.yaw), s.team === 'red' ? 0 : 1]),
       e: this.events,
     };
     for (const p of this.players.values()) {

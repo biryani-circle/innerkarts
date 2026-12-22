@@ -23,3 +23,15 @@ test('each racer has four grounded wheels with independent steering and finite g
     });
   }
 });
+
+test('every pickup has a finite, reusable equipment mesh', async () => {
+  const { equipment } = await import('../public/js/equipment.js');
+  const { WEAPON_LIST } = await import('../shared/weapons.js');
+  assert.equal(WEAPON_LIST.length, 10);
+  for (const name of WEAPON_LIST) {
+    const model = equipment(name);
+    assert.equal(model.geometry, equipment(name).geometry);
+    assert.ok(model.geometry.index.count > 0);
+    for (const attr of Object.values(model.geometry.attributes)) assert.ok(attr.array.every(Number.isFinite), name);
+  }
+});

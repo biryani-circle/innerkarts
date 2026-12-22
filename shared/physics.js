@@ -1,8 +1,9 @@
 // Arcade kart physics shared by the client prediction and authoritative server.
-import { groundAt, blocked, padAt } from './map.js';
+import { ARENA, groundAt, blocked, separateKart, padAt } from './map.js';
 
-export const MAX_SPEED = 24;
-export const BOOST_SPEED = 36;
+export const MAX_SPEED = ARENA === 'showdown' ? 32 : 24;
+const PACE = MAX_SPEED / 24;
+export const BOOST_SPEED = MAX_SPEED * 1.5;
 export const REVERSE_SPEED = MAX_SPEED;
 export const SPIKY_MULTIPLIER = 1.25;
 export const GRAVITY = 34;
@@ -37,7 +38,7 @@ export function stepKart(s, inp, dt) {
     else if (inp.throttle === 0) rate = 14;
     else if (s.speed * target < 0) rate = 50;
     else rate = Math.abs(s.speed) > MAX_SPEED * multiplier ? 20 : 30 * multiplier;
-    s.speed = approach(s.speed, target, rate * dt);
+    s.speed = approach(s.speed, target, rate * PACE * dt);
 
     const tf = clamp(s.speed / 7, -1, 1);
     const turn = (inp.drift ? 3.0 : 2.3) * (1 - 0.25 * Math.min(1, Math.abs(s.speed) / BOOST_SPEED));
@@ -54,9 +55,8 @@ export function stepKart(s, inp, dt) {
 
   // Horizontal move, axis-separated so karts slide along walls
   const nx = s.x + s.vx * dt, nz = s.z + s.vz * dt;
-  const stuck = blocked(s.x, s.z, s.y);
-  if (stuck || !blocked(nx, s.z, s.y)) s.x = nx; else { s.vx *= -0.2; s.speed *= 0.6; }
-  if (stuck || !blocked(s.x, nz, s.y)) s.z = nz; else { s.vz *= -0.2; s.speed *= 0.6; }
+  if (!blocked(nx, s.z, s.y)) s.x = nx; else { s.vx *= -0.2; s.speed *= 0.6; }
+  if (!blocked(s.x, nz, s.y)) s.z = nz; else { s.vz *= -0.2; s.speed *= 0.6; }
 
   // Vertical
   if (s.grounded) {
@@ -81,6 +81,8 @@ export function stepKart(s, inp, dt) {
       ev = 'land';
     }
   }
+
+  if (blocked(s.x, s.z, s.y)) separateKart(s);
 
   // Pads
   if (s.grounded && s.padCd <= 0) {

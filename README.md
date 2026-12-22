@@ -2,7 +2,11 @@
 
 A multiplayer **Capture the Flag** kart game that runs in your browser. Race across floating arenas, pick up weapons, and bring the enemy flag home. Start a match solo with bots or invite friends to join the same server.
 
-**2 arenas** · **12 pickups** · **4v4 by default** · **Three.js, Node.js and WebSockets**
+**2 arenas** · **10 pickups** · **4v4 by default** · **Three.js, Node.js and WebSockets**
+
+![A blue kart at its home flag on Showdown, with a teammate and pickup boxes nearby](docs/showdown/gameplay.jpg)
+
+*In-game screenshot.*
 
 ![Red and blue Inner Karts racers, shown from the front and rear](docs/showdown/racers.png)
 
@@ -29,7 +33,7 @@ Open [localhost:3000](http://localhost:3000), enter a name, choose **Auto**, **R
 2. Take it back to your team's flag ring. Your own flag must be home to score.
 3. If your flag is missing, intercept the carrier and touch the dropped flag to return it.
 
-A wrecked carrier drops the flag. Dropped flags return automatically after 20 seconds. Flags that fall into the clouds return immediately. The default match ends after **three captures** or **eight minutes**.
+Carrying the flag replaces the held pickup and blocks new pickups. Active effects finish normally. Press **Space** or click to drop the flag for a teammate. The previous carrier must wait one second to pick it back up. A wrecked carrier drops the flag. Dropped flags return automatically after 20 seconds. Flags that fall into the clouds return immediately. The default match ends after **three captures** or **eight minutes**.
 
 ## Controls
 
@@ -71,22 +75,24 @@ ARENA=stormspire npm start
 
 ## Pickups
 
-Drive through a **?** box with an empty item slot. Tap once to fire or activate an item. For the three throwable items, hold to aim and release to launch. A long hold triggers an automatic throw.
+Drive through a **?** box with an empty slot. The kart shows the equipped weapon. The circular icon shows the remaining groups, rounds, mines or seconds where applicable. One press starts the entire sequence. For lobbed shots, hold to aim and release to fire.
+
+These are the current Inner Karts settings against a kart with **100 HP**. The figures assume direct hits without protection. Splash damage decreases with distance and walls block it. Friendly fire is off.
 
 | Pickup | Item ID | Effect |
 | --- | --- | --- |
-| Thunderhead | `heavy` | Fires one heavy missile with a wide blast radius. |
-| Hornet Salvo | `rocket` | Launches three rockets in parallel. |
-| Frost Fan | `frost` | Fires three ice shots. Ram a frozen opponent within three seconds to shatter the ice for 70 damage. |
-| Pepper Burst | `burst` | Fires nine volleys of three shots. Steer to redirect the remaining volleys. |
-| Gatling | `minigun` | Tracks visible enemies ahead for 3.5 seconds of fire. |
-| Mine Trio | `mine` | Drops three mines along your path, 0.2 seconds apart. |
-| Spiky | `orbit` | Five spiked balls orbit for six seconds. Top speed and acceleration increase by 25% in both directions. |
-| Sticky Bomb | `sticky` | Throw onto a wall or floor. An approaching enemy or the backup fuse triggers the blast. |
-| Mortar Volley | `cannon` | Throws four shells along the aiming arc. |
-| Drone Turret | `sentry` | Deploys a hovering turret that fires at visible enemies for ten seconds. |
-| Boost | `boost` | Accelerates the kart for three seconds. |
-| Shield | `shield` | Blocks damage and knockback for six seconds. |
+| Nuke | `heavy` | One direct hit kills. Splash deals up to 50 damage. |
+| Rockets | `rocket` | Three parallel rockets. Two direct hits at 50 each kill. |
+| Snowball Blaster | `frost` | Three short-range shots, 10 damage each. Touch a frozen opponent within three seconds to shatter them. |
+| Bullets | `burst` | Nine groups of three, 7 damage per bullet. Fifteen hits kill. Steer between groups. |
+| Machine Gun | `minigun` | Tracks the nearest visible enemy within 35 units. Fires 175 rounds at 50 per second. 100 hits kill. |
+| Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green. |
+| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 25% speed and acceleration and reduces nonlethal base damage by 10%. |
+| Lob-Grenuke | `sticky` | Sticks to walls or floors. Auto-launches after 0.8 seconds of aiming. Direct hits kill. A nearby enemy or the three-second fuse detonates it. |
+| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart. Three direct hits at 40 each kill. Tap for a close shot or hold up to 1.2 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
+| Invincibility | `shield` | For five seconds, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
+
+See the [Showdown tuning notes](docs/showdown/arena.md#combat-and-movement) for ranges, video timings and estimates.
 
 ## Server settings
 
@@ -96,8 +102,8 @@ Set environment variables before starting the server. The examples use macOS or 
 # A 3v3 match, first to five captures
 TEAM_SIZE=3 CAPTURE_LIMIT=5 npm start
 
-# Practice with a friend, bots off, only ice shots and turrets
-PRESET=showdown ITEMS=frost,sentry npm start
+# Practice with a friend, bots off, only ice shots and cannonballs
+PRESET=showdown ITEMS=frost,cannon npm start
 
 # Run on a different port
 PORT=8080 npm start
@@ -110,7 +116,7 @@ PORT=8080 npm start
 | `BOTS` | `1` | Set to `0` to disable bots. |
 | `CAPTURE_LIMIT` | `3` | Captures needed to win. |
 | `MATCH_SECONDS` | `480` | Match duration in seconds. |
-| `ITEMS` | All 12 | Comma-separated item IDs from the pickup table. |
+| `ITEMS` | All 10 | Comma-separated item IDs from the pickup table. |
 | `PORT` | `3000` | Shared HTTP and WebSocket port. |
 | `PRESET` | Unset | `showdown` sets a 20-capture limit, 15-minute matches, and bots off. |
 
@@ -127,6 +133,8 @@ The Node.js server owns movement, collisions, weapons, and scoring. It updates t
 | `ARENA=stormspire npm test` | Run applicable tests on Stormspire Isles. |
 | `SEED=11 npm run simtest -- 600` | Simulate ten minutes of 4v4 bot play and report captures, deaths, and item use. |
 | `node docs/showdown/check-scale.mjs` | Check camera framing and measure acceleration and coasting. |
+
+Rendering is capped at 1.5x pixel density. If frames run slow, the game lowers its resolution in steps and halves the shadow refresh rate.
 
 ### Project layout
 

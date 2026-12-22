@@ -79,10 +79,23 @@ export function showdown() {
       y + h,
       0.18,
     );
+    crest(x, y + h, z, X, y + h, Z);
+  }
+  // Center line along the top of the newest rail. The renderer joins these into
+  // continuous barriers instead of drawing overlapping collider boxes.
+  function crest(...v) {
+    const [x, y, z, X, Y, Z] = v.map((n) => n * W);
+    walls.at(-1).line = [
+      [x, y, z],
+      [X, Y, Z],
+    ];
   }
 
-  add('hub', rect(-14, 14, -24, 24), -2, 3);
+  // The lateral courts continue beneath the two ends of the raised crossing.
+  add('hub', rect(-14, 14, -14, 14), -2, 3);
   for (const d of signs) {
+    add('hub', rect(-14, 14, 14 * d, 24 * d), 2.35, 3);
+    rail(-14, 23 * d, 14, 23 * d);
     add('baffle', rect(-1.2, 1.2, 3.8 * d, 12 * d), 3, 10, 0.65);
     add('neck', rect(-12, 12, 24 * d, 51 * d), 1, 3);
     rail(-12, 51 * d, 12, 51 * d, 3);
@@ -170,8 +183,8 @@ export function showdown() {
       0,
       s > 0 ? ['x', FLAG_HEIGHT, DECK_HEIGHT] : ['x', DECK_HEIGHT, FLAG_HEIGHT],
     );
-    shape('deck', rect(65, 85, -18, 18), 0, DECK_HEIGHT, 0.85);
-    rail(84.65 * s, -18, 84.65 * s, 18, DECK_HEIGHT);
+    shape('deck', rect(65, 85, -18, 18), 0, DECK_HEIGHT);
+    rail(85 * s, -18, 85 * s, 18, DECK_HEIGHT);
     for (const d of signs) {
       const part = (k, pts, ...args) =>
         shape(
@@ -190,7 +203,7 @@ export function showdown() {
         0.95,
         2.3,
       );
-      part('bank', rect(66, 80, 18, 28), -0.5, DECK_HEIGHT, 0, d > 0 ? ['z', DECK_HEIGHT, 0] : ['z', 0, DECK_HEIGHT]);
+      part('bank', rect(65, 80, 18, 28), -0.5, DECK_HEIGHT, 0, d > 0 ? ['z', DECK_HEIGHT, 0] : ['z', 0, DECK_HEIGHT]);
       for (const [x, z] of [
         [68, 5],
         [68, 15],
@@ -215,6 +228,7 @@ export function showdown() {
         rail(x * s, z * d, X * s, Z * d, y);
       for (const x of [50, 62]) {
         part('rail', rect(x - 0.4, x + 0.4, 34, 44), -0.5, 4.2, 0, d > 0 ? ['z', 1.2, 4.2] : ['z', 4.2, 1.2]);
+        crest(x * s, 1.2, 34 * d, x * s, 4.2, 44 * d);
         for (const z of [34, 44])
           part('post', rect(x - 0.65, x + 0.65, z - 0.65, z + 0.65), z === 34 ? 0 : 2.5, z === 34 ? 1.7 : 4.7, 0.35);
       }

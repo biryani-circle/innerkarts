@@ -17,7 +17,7 @@ const vec = (a) => new THREE.Vector3(...a);
 
 // Batch rigid components by pivot. This keeps the engine, trim and driver at
 // one draw each even though they contain many small mechanical details.
-function parts() {
+export function parts() {
   const points = [],
     normals = [],
     colors = [],
@@ -207,11 +207,11 @@ export function createRacer(team) {
     models.set(team, { shell: chassis(palette), head: helmet(palette), wheel: wheel(palette) });
   }
   const geo = models.get(team);
-  const paint = new THREE.MeshPhongMaterial({
+  const paint = new THREE.MeshPhysicalMaterial({
     vertexColors: true,
-    shininess: 28,
-    specular: 0x242335,
-    toneMapped: false,
+    roughness: 0.42,
+    clearcoat: 0.8,
+    clearcoatRoughness: 0.16,
   });
   const body = new THREE.Group();
   const mesh = (geometry, parent) => {

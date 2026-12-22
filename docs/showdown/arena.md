@@ -9,7 +9,7 @@ The arena images below are offline renders of the game's static Three.js mesh. T
 ![The complete arena seen from above](overview.png)
 
 - **Start at either base.** Drive between the front columns, across the checkered strip and onto the pointed flag platform. You can drop to the orange court from here. Use the side ramps by the rear columns to climb back up.
-- **Take the middle.** Follow the yellow chevrons on either side of the divider. Climb the purple ramp and steer around the low diamond. Cut between the two tall striped walls or circle around their ends.
+- **Take the middle.** Follow the yellow chevrons on either side of the divider. Use the low passages along either side for a shortcut across the courts, or climb the purple ramp and steer around the low diamond. Cut between the two tall striped walls or circle around their ends.
 - **Flank.** At the circular lightning crest, turn out onto the raised bridge. The halfway junction leads toward the middle. Continuing across takes you behind the opposite triangular cover.
 - **Return with the flag.** The climb back onto your deck is beside the striped pillars. Drive to your flag ring while your own flag is home.
 
@@ -37,20 +37,36 @@ One kart width is 2.72 world units, measured across the outside of the rear tire
 
 The server advances two 60 Hz movement steps per tick. The client sends sequenced controls, predicts each step and reconciles unacknowledged commands against its own snapshot. The server ignores client position reports. After 250 ms without fresh controls the kart coasts.
 
-Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and camera fit. In the local model, holding W for 1.25 seconds covers 18.13 units. Coasting for another two seconds brings the total to 40.96. The recordings do not establish the original game's exact acceleration.
+Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and camera fit. In the local model, holding W for 1.25 seconds covers 24.18 units. Coasting for another two seconds brings the total to 54.61. The recordings do not establish the original game's exact acceleration.
+
+## Combat and movement
+
+The Sky Arena Showdown CTF recording shows a near-range cannon volley at 0:27.5–0:28, the flag replacing the pickup at 0:28.5, a carrier with a drop control at 3:56, and another volley while the driver turns at 10:18–10:19. Compare the camera approaching the crossing at 0:08–0:10 and 10:16–10:19. The ramps have solid sides, with low paths beneath the ends of the crossing. The deck has a checker strip above the side banks, visible at 0:20–0:23.
+
+| Charged cannon | Both flags in play |
+| --- | --- |
+| ![Mounted cannon and full-power arc](cannon.png) | ![Carrier names, opponent marker and drop control](carriers.png) |
+
+These browser previews use staged player positions and inventory to show the controls.
+
+In Showdown, forward and reverse reach 32 units/s, about 11.8 outside tire spans per second. The motor accelerates at 40 units/s². Spiky raises those values to 40 and 50 for six seconds. Stormspire keeps its 24-unit/s cap and jump-pad tuning. The footage gives approximate travel times between landmarks. The two maps use different scales.
+
+[CrazyGames](https://www.crazygames.com/game/smash-karts) describes the core pickup effects, including the four cannonballs, lethal spinning spikes and the three-second freeze. [NamuWiki's weapon section](https://namu.moe/w/Smash%20Karts) gives community estimates for rockets, bullets, Spiky and the Machine Gun. A [player guide](https://teletype.in/%40mcntshblog/smashkartsguide) reports 40 damage per cannonball, and [Game Attomix](https://gameattomix-vg.blogspot.com/2021/02/smashkarts-tips-and-tricks-you-need-to.html) describes steering during a volley. The [CTF guide](https://igre.games/en/smash-karts-weapons-power-ups/) describes the pickup restriction for flag carriers. The [earlier input log](fire-log.csv) shows a long grenade press starting at 97.031 s with an empty slot by 97.83 s.
+
+The [pickup table](../../README.md#pickups) lists the values used by this server. The recording determines the selected ten-item pool. Damage, speed, range, charge curves, hit radii, knockback, drop lockout and effect durations are local tuning choices. No official physics constants were available.
+
+| Attack | Local travel on level ground | Blast radius |
+| --- | --- | --- |
+| Cannonballs and Lob-Grenuke | About 10–78 units from the kart center depending on charge | 7.6 and 12 |
+| Rockets | 82 units/s for up to 5 s | 4.5 |
+| Nuke | 55 units/s for up to 7 s | 10 |
+| Bullets | 100 units/s for up to 1.25 s | None |
+| Snowball Blaster | 66 units/s for up to 0.55 s | None |
+| Machine Gun | 35 units with line of sight | None |
+| Mines | Drop 2.8 units behind the kart | 5 |
 
 ## Repeatable checks
 
-Run `npm test` for ramp crossings, pillar gaps, both directions of the bot graph, delayed input replay, combat and capture checks. The two drivers in the combat tests use scripted inputs on one server clock. Browser latency and real-player balance still need a live session.
+Run `npm test` for the ramp sides, reversing after slipping off an edge, passage clearance, direct hits, blast cover, timed effects, flag handoffs and client prediction. Run `ARENA=stormspire npm test` for the alternate map. Use `node docs/showdown/check-scale.mjs` to measure movement and camera framing.
 
-| Local behavior | Result |
-| --- | --- |
-| Driving | Forward and reverse both reach 24 units/s. Spiky raises the cap to 30 units/s and acceleration from 30 to 37.5 units/s² for six seconds. The 25% multiplier is a tuning estimate. |
-| Frost Fan | Three-second freeze. A full-speed ram deals 70 damage once across 40 tested contact timings. |
-| Drone Turret | A continuously visible target takes 27 hits of 5 over 10 seconds, including a 600 ms startup. Cover blocks fire. |
-| Shield | Blocks damage and knockback for six seconds. |
-| Pickups | Tests check every interval of the weighted pool and a restricted Frost Fan / Drone Turret pool. |
-
-Use `PRESET=showdown ITEMS=frost,sentry npm start` to repeat the combat checks with two people on opposite teams. Both players should join the same server. Wait for spawn protection to expire before firing. Damage, durations and item weights are local tuning choices.
-
-For 10-minute bot matches, run `SEED=11 npm run simtest -- 600` and repeat with seeds 22 and 33. All three Showdown runs used all 12 pickup types. The runs produced 3, 6 and 4 captures, with zero falls. With `ARENA=stormspire` the same seeds produced 41, 45 and 48 falls. The two arenas have different rail coverage and routes, so these counts cannot isolate the effect of weapon knockback.
+For manual checks, run `PRESET=showdown ITEMS=cannon npm start`, open two browser tabs and join opposite teams. Wait for spawn protection to expire. Try a stationary tap, then a long hold, then turn during release. For a bot match, run `SEED=11 npm run simtest -- 600`. The simulation uses a high capture limit so it can run the full ten minutes.

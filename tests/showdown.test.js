@@ -17,7 +17,7 @@ import {
 import { W } from '../shared/showdown.js';
 import { newKart, stepKart } from '../shared/physics.js';
 import { lineClear } from '../server/bots.js';
-import { buildShowdown } from '../public/js/showdown.js';
+import { buildShowdown, railChains } from '../public/js/showdown.js';
 
 const arena = ARENA === 'showdown' ? test : test.skip;
 
@@ -114,5 +114,82 @@ arena('the lower flag platform meets the deck through a smooth incline on both s
     assert.equal(height(64) > height(62), true);
     assert.ok(Math.abs(height(66) - 2.35) < 1e-6);
     for (let x = 60; x <= 66; x += 0.05) assert.ok(Math.abs(height(x) - height(x + 0.05)) < 0.01);
+  }
+});
+
+arena('rails join into continuous barriers', () => {
+  const rails = walls.filter((w) => w.kind === 'rail');
+  assert.ok(rails.every((w) => w.line));
+  const chains = railChains(walls);
+  assert.equal(chains.reduce((n, c) => n + c.length - 1, 0), rails.length);
+  const ends = chains.flatMap((c) => [c[0], c.at(-1)]).map((v) => v.map((n) => n.toFixed(2)).join());
+  assert.equal(new Set(ends).size, ends.length, 'no two chains stop at the same corner');
+});
+
+arena('floor markings never overlap at the same height', () => {
+  const scene = new Scene();
+  buildShowdown(scene, platforms, walls);
+  const { position, normal, color } = scene.getObjectByName('Markings').geometry.attributes;
+  const tris = [];
+  for (let i = 0; i < position.count; i += 3) {
+    if (normal.getY(i) < 0.99) continue;
+    const pts = [0, 1, 2].map((j) => [position.getX(i + j), position.getZ(i + j)]);
+    tris.push({
+      pts,
+      y: position.getY(i),
+      tint: [color.getX(i), color.getY(i), color.getZ(i)].join(),
+      x0: Math.min(...pts.map((p) => p[0])),
+      x1: Math.max(...pts.map((p) => p[0])),
+    });
+  }
+  // Separating axis test with a small tolerance for shared edges
+  const apart = (a, b) =>
+    [a, b].some(({ pts }) =>
+      pts.some((p, i) => {
+        const q = pts[(i + 1) % 3],
+          d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        const n = [(q[1] - p[1]) / d, (p[0] - q[0]) / d];
+        const span = (t) => t.pts.map((v) => v[0] * n[0] + v[1] * n[1]);
+        const A = span(a),
+          B = span(b);
+        return Math.max(...A) < Math.min(...B) + 0.01 || Math.max(...B) < Math.min(...A) + 0.01;
+      }),
+    );
+  tris.sort((a, b) => a.x0 - b.x0);
+  const hits = [];
+  tris.forEach((a, i) => {
+    for (let j = i + 1; j < tris.length && tris[j].x0 < a.x1; j++) {
+      const b = tris[j];
+      if (a.tint !== b.tint && Math.abs(a.y - b.y) < 0.02 && !apart(a, b)) hits.push([a, b].map((t) => t.pts.map((p) => p.map((n) => +(n / W).toFixed(2)))));
+    }
+  });
+  assert.ok(tris.length > 1000);
+  assert.deepEqual(hits.slice(0, 12), []);
+});
+
+arena('sliding off either side of a ramp and reversing never puts a kart inside the wall', () => {
+  for (const s of [-1, 1]) for (const d of [-1, 1]) {
+    for (const [x,z,yaw] of [[19,13.95,0], [23,13.95,0], [65.05,22,-Math.PI/2], [79.95,24,Math.PI/2]]) {
+      const k = newKart(s*x*W,groundAt(s*x*W,d*z*W,100),d*z*W,Math.atan2(s*Math.sin(yaw),d*Math.cos(yaw)));
+      for (let i=0; i<125; i++) {
+        stepKart(k,{throttle:i<9?1:-1,steer:0},1/60);
+        assert.ok(!blocked(k.x,k.z,k.y),JSON.stringify(k));
+        assert.ok(!solidAt(k.x,k.y+1,k.z));
+      }
+      assert.equal(k.y,0);
+    }
+  }
+});
+
+arena('lower side passages have clearance below the podium and solid ramp flanks', () => {
+  for (const d of [-1,1]) {
+    assert.ok(lineClear(-22*W,0,d*18*W,22*W,d*18*W));
+    assert.equal(groundAt(0,d*18*W,100),3*W);
+    for (const s of [-1,1]) {
+      const k = newKart(s*18*W,0,d*20*W,d>0 ? Math.PI : 0);
+      for (let i=0;i<120;i++) stepKart(k,{throttle:1,steer:0},1/60);
+      assert.ok(d*k.z > 14*W+1.29);
+      assert.equal(k.y,0);
+    }
   }
 });

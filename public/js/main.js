@@ -1,13 +1,14 @@
+import { Vector3 } from 'three';
 import { Prediction } from './prediction.js';
 import { World } from './world.js';
 import { Sfx } from './audio.js';
 import { newKart, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, CHARGE_MAX, chargePower, lobPath } from '/shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, chargePower, lobPath } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
-const HOW_ICON = { fell: '☁️', reset: '♻️', ram: '🧊' };
-for (const w of WEAPON_LIST) HOW_ICON[w] = WEAPONS[w].icon;
+const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
+for (const w of WEAPON_LIST) HOW_LABEL[w] = WEAPONS[w].label;
 
 const $ = (id) => document.getElementById(id);
 const sfx = new Sfx();
@@ -16,7 +17,7 @@ let myId = 0, myTeam = 'red';
 const roster = new Map();
 const remote = new Map();     // id -> { buf, fl, hp, w, am, rs, pose }
 let kart = null, meAlive = false, prediction = null;
-let me = { hp: 100, weapon: null, ammo: 0, respawnIn: 0, fl: 0, pid: 0 };
+let me = { hp: MAX_HP, weapon: null, ammo: 0, respawnIn: 0, fl: 0, pid: 0 };
 let offset = null, phase = 'p', winner = null, timeLeft = 0, score = [0, 0], flags = null;
 let lastCarryTeam = {};
 const keys = new Set();
@@ -82,9 +83,9 @@ window.addEventListener('blur', () => { keys.clear(); if (fireSources.size) { fi
 function firePress(src) {
   const first = fireSources.size === 0;
   fireSources.add(src);
-  if (!first || !meAlive || !me.weapon || phase !== 'p') return;
+  if (!first || !meAlive || (!me.weapon && !(me.fl & 8)) || (me.fl & 16) || phase !== 'p') return;
   firePid = me.pid;
-  chargeT0 = WEAPONS[me.weapon].family === 'lob' ? performance.now() : 0;
+  chargeT0 = !(me.fl & (8 | 128)) && WEAPONS[me.weapon]?.family === 'lob' ? performance.now() : 0;
   send({ t: 'fire', d: 1, s: ++fireSeq, w: firePid });
 }
 
@@ -114,7 +115,9 @@ function onMsg(m) {
   switch (m.t) {
     case 'welcome':
       if (m.arena !== ARENA) { ws.close(); return; }
-      myId = m.id; myTeam = m.team; break;
+      myId = m.id; myTeam = m.team;
+      world.myTeamIndex = myTeam === 'red' ? 0 : 1;
+      break;
     case 'roster': updateRoster(m.list); break;
     case 'respawn':
       kart = newKart(m.x, m.y, m.z, m.yaw);
@@ -131,10 +134,9 @@ function onMsg(m) {
         world.addShake(0.7);
       }
       break;
-    case 'boost': if (kart) kart.boostT = m.d; sfx.play('boost'); break;
     case 'freeze':
       frozenUntil = performance.now() + m.d;
-      if (m.d && kart) { kart.boostT = kart.speed = 0; kart.vx *= 0.2; kart.vz *= 0.2; }
+      if (m.d && kart) { kart.boostT = kart.speed = 0; kart.vx = kart.vz = chargeT0 = 0; }
       break;
     case 's': onSnap(m); break;
   }
@@ -144,6 +146,7 @@ function updateRoster(list) {
   const ids = new Set();
   for (const p of list) {
     ids.add(p.id);
+    p.flag = lastCarryTeam[p.id];
     roster.set(p.id, p);
     world.ensureKart(p.id, p.team, p.name, p.id === myId);
     if (p.id === myId) myTeam = p.team;
@@ -165,9 +168,10 @@ function onSnap(m) {
     let r = remote.get(id);
     if (!r) { r = { buf: [] }; remote.set(id, r); }
     Object.assign(r, { fl, hp, w, am, rs, ox, oxT: now });
+    world.setEquipment(id, WEAPON_NAMES[w], hp, fl);
     if (id === myId) {
       me = { hp, weapon: WEAPON_NAMES[w], ammo: am, respawnIn: rs, fl, pid };
-      if (chargeT0 && (pid !== firePid || !w)) chargeT0 = 0;
+      if (chargeT0 && (pid !== firePid || !w || (fl & 16))) chargeT0 = 0;
       if (!(fl & 1) && meAlive) meAlive = false;
     } else {
       r.buf.push({ t: m.st, x, y, z, yaw });
@@ -186,10 +190,14 @@ function onSnap(m) {
   ['red', 'blue'].forEach((t, i) => { if (m.f[i][0] === 1) lastCarryTeam[m.f[i][4]] = t; });
 
   world.setFlags(m.f);
+  let boardChanged = false;
+  for (const [id, player] of roster) {
+    if (player.flag !== lastCarryTeam[id]) { player.flag = lastCarryTeam[id]; boardChanged = true; }
+  }
+  if (boardChanged) renderScoreboard();
   world.setBoxes(m.b);
   world.syncProjectiles(m.r, now);
   world.syncMines(m.m);
-  world.syncSentries(m.y);
   for (const e of m.e) handleEvent(e);
 }
 
@@ -208,9 +216,9 @@ function handleEvent(e) {
     case 'kill': {
       world.explosion(e.x, e.y + 0.5, e.z, 4);
       sfx.play('explode', volAt(e.x, e.z));
-      feed(e.a ? `<span class="${teamOf(e.a)[0]}">${esc(nameOf(e.a))}</span> ${HOW_ICON[e.how] || '💥'} <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span>`
-        : `${HOW_ICON[e.how] || '💥'} <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span> ${e.how === 'fell' ? 'fell off' : 'wrecked'}`);
-      if (e.v === myId) { meAlive = false; announce(e.a ? `Wrecked by ${nameOf(e.a)}` : e.how === 'fell' ? 'Into the clouds!' : 'Wrecked!', '#ffd23f', 1800); }
+      feed(e.a ? `<span class="${teamOf(e.a)[0]}">${esc(nameOf(e.a))}</span> ${HOW_LABEL[e.how] || '💥'} <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span>`
+        : `${HOW_LABEL[e.how] || '💥'} <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span> ${e.how === 'fell' ? 'fell off' : 'wrecked'}`);
+      if (e.v === myId) { meAlive = false; announce(e.a ? `${nameOf(e.a)} · ${HOW_LABEL[e.how] || "Wrecked"}` : e.how === 'fell' ? 'Into the clouds!' : 'Wrecked!', '#ffd23f', 1800); }
       else if (e.a === myId) { sfx.play('kill'); announce(`You wrecked ${nameOf(e.v)}!`, '#fff', 1400); }
       break;
     }
@@ -219,15 +227,16 @@ function handleEvent(e) {
       sfx.play('explode', volAt(e.x, e.z) * (e.r > 2 ? 1 : 0.4));
       break;
     case 'tracer':
+      world.aimGun(e.p, e.a, e.b);
       world.tracer(e.a, e.b);
       sfx.play('gun', volAt(e.a[0], e.a[2]));
       break;
     case 'shoot': {
       const v = e.p === myId ? 1 : volAt(e.x, e.z);
       if (e.p === myId && WEAPONS[e.w]?.family === 'lob') chargeT0 = 0;
-      const snd = { rocket: 'rocket', heavy: 'heavy', mine: 'mine', shield: 'shield', frost: 'frost', burst: 'gun', orbit: 'saw', sticky: 'lob', cannon: 'lob', sentry: 'lob' }[e.w];
+      if (e.w === 'cannon') world.recoil(e.p);
+      const snd = { rocket: 'rocket', heavy: 'heavy', mine: 'mine', shield: 'shield', frost: 'frost', burst: 'gun', orbit: 'saw', sticky: 'lob', cannon: 'lob' }[e.w];
       if (snd) sfx.play(snd, v);
-      else if (e.w === 'boost' && e.p !== myId) sfx.play('boost', v * 0.6);
       break;
     }
     case 'charge': if (e.p === myId) sfx.play('charge'); break;
@@ -238,7 +247,6 @@ function handleEvent(e) {
       break;
     case 'shatter': world.shatter(e.x, e.y, e.z); sfx.play('shatter', volAt(e.x, e.z)); break;
     case 'stick': sfx.play('mine', volAt(e.x, e.z) * 0.6); break;
-    case 'deploy': sfx.play('deploy', volAt(e.x, e.z)); break;
     case 'hit':
       world.flashKart(e.v);
       if (e.v === myId) { flashDamage(); sfx.play('hit'); world.addShake(0.4); }
@@ -311,41 +319,90 @@ function flashDamage() {
   dmgT = setTimeout(() => { $('dmg').style.opacity = 0; }, 150);
 }
 
-const FLAG_ICONS = ['🏠', '🏃', '⚠️'];
+const FLAG_ICONS = ['⚑', '➜', '↓'];
+const marker = new Vector3();
+function updateMarkers(poses) {
+  if (!flags) return;
+  let previous;
+  for (const [i, team] of ['red','blue'].entries()) {
+    const [state,x,y,z,carrier] = flags[i];
+    const el = $('marker-' + team);
+    const own = team === myTeam;
+    const home = own && !!(me.fl & 8) && state === 0;
+    el.hidden = !meAlive || carrier === myId || (!state && !home);
+    if (el.hidden) continue;
+    const pose = carrier && poses.get(carrier);
+    marker.set(pose ? pose.x : x, (pose ? pose.y : y) + (carrier ? 6.4 : 5.4), pose ? pose.z : z);
+    marker.applyMatrix4(world.camera.matrixWorldInverse);
+    const behind = marker.z >= 0;
+    if (behind) marker.z = -0.1;
+    marker.applyMatrix4(world.camera.projectionMatrix);
+    const left = (1 + marker.x) * innerWidth / 2;
+    const top = (1 - marker.y) * innerHeight / 2;
+    const side = behind || left < 75 || left > innerWidth - 75;
+    const mx = Math.max(75,Math.min(innerWidth - 75,left));
+    let my = side ? innerHeight * 0.48 : Math.max(143,Math.min(innerHeight-100,top));
+    if (previous && Math.abs(previous.x - mx) < 140 && Math.abs(previous.y - my) < 60) {
+      my = previous.y + (previous.y > innerHeight / 2 ? -64 : 64);
+    }
+    previous = { x: mx, y: my };
+    el.style.left = mx + 'px';
+    el.style.top = my + 'px';
+    const verb = home ? 'Home' : state === 2 ? (own ? 'Return' : 'Pick up') : own ? 'Stop' : 'Guard';
+    el.firstElementChild.textContent = side ? (marker.x < 0 ? '◀' : '▶') : state === 1 ? (own ? '⚔' : '◆') : '⚑';
+    el.lastElementChild.textContent = carrier ? verb + ' ' + nameOf(carrier) : verb;
+  }
+}
+// Rewriting identical text still forces a page layout, so skip it
+function setText(id, text) {
+  const el = $(id);
+  text = String(text);
+  if (el.textContent !== text) el.textContent = text;
+}
 function updateHud() {
-  $('sc-red').textContent = score[0];
-  $('sc-blue').textContent = score[1];
+  setText('sc-red', score[0]);
+  setText('sc-blue', score[1]);
   const t = Math.max(0, timeLeft);
-  $('timer').textContent = phase === 'p' ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : `Next ${t}`;
+  setText('timer', phase === 'p' ? `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}` : `Next ${t}`);
   if (flags) {
-    $('fs-red').textContent = FLAG_ICONS[flags[0][0]];
-    $('fs-blue').textContent = FLAG_ICONS[flags[1][0]];
+    for (const [i,team] of ['red','blue'].entries()) {
+      const [state,,,,carrier] = flags[i];
+      setText('fs-' + team, FLAG_ICONS[state] + (carrier ? ' ' + nameOf(carrier) : state === 2 ? ' Down' : ''));
+    }
   }
   const hp = Math.max(0, me.hp);
-  $('hp-fill').style.width = hp + '%';
+  $('hp-fill').style.width = hp / MAX_HP * 100 + '%';
   $('hp-fill').classList.toggle('low', hp <= 35);
-  $('hp-text').textContent = hp;
-  const w = me.weapon;
-  $('weapon').classList.toggle('has', !!w);
-  const def = w && WEAPONS[w];
-  $('weapon').classList.toggle('busy', !!(me.fl & 128));
-  $('w-icon').textContent = def ? def.icon : '❔';
-  $('w-name').textContent = def ? def.label : 'No item';
-  let txt = 'Drive through a ? box';
-  if (def && chargeT0) txt = `Power ${Math.round(chargePower((performance.now() - chargeT0) / 1000) * 100)}% · release to throw`;
-  else if (def) txt = def.count > 1 ? `${me.ammo} ${def.unit}` : def.unit;
-  $('w-ammo').textContent = txt;
-  $('w-count').textContent = def && def.count > 1 ? me.ammo : '';
-  $('carry').classList.toggle('hidden', !(me.fl & 8) || !meAlive);
+  setText('hp-text', hp);
+  const carrying = !!(me.fl & 8) && meAlive;
+  const w = carrying ? 'flag' : me.weapon;
+  const def = WEAPONS[w];
+  const slot = $('weapon');
+  slot.classList.toggle('has', !!w);
+  slot.classList.toggle('busy', !!(me.fl & 128) && !carrying);
+  if (slot.dataset.item !== (w || '')) {
+    slot.dataset.item = w || '';
+    $('w-icon').replaceChildren(world.icons[w] || (carrying ? '⚑↘' : ''));
+  }
+  setText('w-name', carrying ? 'Drop flag' : def?.label || 'No item');
+  let txt = carrying ? 'Space or click' : def?.unit || 'Drive through a ? box';
+  if (def && chargeT0) {
+    const percent = Math.round(chargePower((performance.now() - chargeT0) / 1000, w) * 100);
+    txt = percent + (def.autoAt ? '% · auto at full power' : '% · release to fire');
+  }
+  setText('w-ammo', txt);
+  setText('w-count', def && def.count > 1 ? me.ammo : '');
+  $('carry').classList.toggle('hidden', !carrying);
+  if (carrying) setText('carry', flags[myTeam === 'red' ? 0 : 1][0] === 0 ? 'Bring the flag home' : 'Your flag must return first');
   const dead = !meAlive && phase === 'p' && myId;
   $('respawn').classList.toggle('hidden', !dead);
-  if (dead) $('respawn-t').textContent = me.respawnIn > 0 ? `Respawning in ${me.respawnIn}` : 'Respawning…';
+  if (dead) setText('respawn-t', me.respawnIn > 0 ? `Respawning in ${me.respawnIn}` : 'Respawning…');
   const board = showBoard || phase === 'e';
   $('scoreboard').classList.toggle('hidden', !board);
   if (board) {
-    $('sb-title').textContent = phase === 'e' ? (winner === 'draw' ? 'Draw!' : `${teamName(winner)} Team Wins!`) : 'Scoreboard';
+    setText('sb-title', phase === 'e' ? (winner === 'draw' ? 'Draw!' : `${teamName(winner)} Team Wins!`) : 'Scoreboard');
     $('sb-title').style.color = phase === 'e' && winner !== 'draw' ? (winner === 'red' ? '#ff8a83' : '#8fbaff') : '#fff';
-    $('sb-foot').textContent = phase === 'e' ? `Next match in ${t}s` : `Red ${score[0]} : ${score[1]} Blue`;
+    setText('sb-foot', phase === 'e' ? `Next match in ${t}s` : `Red ${score[0]} : ${score[1]} Blue`);
   }
 }
 
@@ -354,7 +411,7 @@ function renderScoreboard() {
   boardRendered = performance.now();
   for (const team of ['red', 'blue']) {
     const rows = [...roster.values()].filter((p) => p.team === team).sort((a, b) => b.c - a.c || b.k - a.k);
-    $('sb-' + team).innerHTML = rows.map((p) => `<tr class="${p.id === myId ? 'me' : ''}"><td>${esc(p.name)}${p.bot ? '<span class="bot">BOT</span>' : ''}</td><td>${p.c}</td><td>${p.k}</td><td>${p.d}</td></tr>`).join('');
+    $('sb-' + team).innerHTML = rows.map((p) => `<tr class="${p.id === myId ? 'me' : ''}"><td>${p.flag ? "⚑ " : ""}${esc(p.name)}${p.bot ? '<span class="bot">BOT</span>' : ''}</td><td>${p.c}</td><td>${p.k}</td><td>${p.d}</td></tr>`).join('');
   }
 }
 
@@ -442,10 +499,11 @@ function sample(buf, rt) {
 
 // ---------- main loop ----------
 
-let last = performance.now(), acc = 0, deathPos = null;
+let last = performance.now(), acc = 0, deathPos = null, minimapT = 0;
 function loop(t) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.1, (t - last) / 1000);
+  world.adaptResolution(t - last);
   last = t;
   const inp = readInput();
   const rt = t + (offset || 0) - 110;
@@ -478,8 +536,8 @@ function loop(t) {
 
   // Lob preview uses the same launch and gravity as the server
   if (chargeT0 && kart && meAlive) {
-    const held = Math.min(CHARGE_MAX, (performance.now() - chargeT0) / 1000);
-    world.setAimArc(lobPath(kart, chargePower(held)));
+    const held = (performance.now() - chargeT0) / 1000;
+    world.setAimArc(lobPath(kart, chargePower(held, me.weapon)));
   } else world.setAimArc(null);
 
   const myFl = (me.fl & ~1) | (meAlive ? 1 : 0) | (kart && kart.boostT > 0 ? 4 : 0);
@@ -497,7 +555,8 @@ function loop(t) {
   sfx.engine(kart ? Math.hypot(kart.vx, kart.vz) : 0, kart && meAlive);
 
   updateHud();
-  drawMinimap(poses);
+  updateMarkers(poses);
+  if (t - minimapT > 32) { minimapT = t; drawMinimap(poses); }
   if (showBoard && performance.now() - boardRendered > 500) renderScoreboard();
 }
 

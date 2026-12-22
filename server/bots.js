@@ -1,7 +1,7 @@
 // CTF bot brains: goal selection (attack / defend / chase carrier / escort / return flag),
 // waypoint-graph navigation with lane preference, edge safety, and weapon use.
 import { waypoints, wpEdges, groundAt, blocked, flagBases } from '../shared/map.js';
-import { WEAPONS, LOB_GRAVITY, CHARGE_FULL } from '../shared/weapons.js';
+import { WEAPONS, lobRange, CHARGE_FULL, SEQ } from '../shared/weapons.js';
 
 const N = waypoints.length;
 const adj = Array.from({ length: N }, () => []);
@@ -17,15 +17,14 @@ const LANES = ['N', 'M', 'S'];
 const HUNT = new Set(['heavy', 'rocket', 'frost', 'burst', 'minigun', 'orbit']);
 
 // Hold time that lands a lob roughly d units ahead on flat ground (same launch as lobLaunch).
-function lobHold(d) {
-  let best = 0.15, err = Infinity;
-  for (let p = 0.15; p <= 1.001; p += 0.025) {
-    const h = 14 + 26 * p, vy = 9 + 7 * p;
-    const t = (vy + Math.sqrt(vy * vy + 2 * LOB_GRAVITY * 1.6)) / LOB_GRAVITY;
-    const e = Math.abs(1.8 + h * t - d);
+function lobHold(d, speed, w) {
+  const charge = WEAPONS[w].autoAt ?? CHARGE_FULL;
+  let best = 0, err = Infinity;
+  for (let p = 0; p <= 1.001; p += 0.025) {
+    const e = Math.abs(lobRange(p) + speed * charge * p - d);
     if (e < err) { err = e; best = p; }
   }
-  return best * CHARGE_FULL * 1000;
+  return best * charge * 1000;
 }
 
 // Can a kart drive straight from (x0,y0,z0) to (x1,z1) without falling or hitting walls?
@@ -340,7 +339,7 @@ export class BotBrain {
       if (now >= this.releaseAt) g.release(p);
       return;
     }
-    if (!w || p.action || now < p.cdUntil) return;
+    if (p.carrying || !w || p.action || now < p.cdUntil) return;
     const e = this.nearestEnemy(60);
     let d = Infinity, ang = Math.PI, dy = 99;
     if (e) {
@@ -356,24 +355,20 @@ export class BotBrain {
       case 'rocket': fire = ahead(42, 0.12) && Math.random() < this.skill; break;
       case 'frost': fire = ahead(36, 0.1); break;
       case 'burst': fire = ahead(30, 0.15); break;
-      case 'minigun': fire = ahead(34, 0.45); break;
+      case 'minigun': fire = d < SEQ.minigunRange; break;
       case 'orbit': fire = e && d < 12 && dy < 2; break;
       case 'mine': {
         const nearOwnFlag = Math.hypot(flagBases[p.team].x - k.x, flagBases[p.team].z - k.z) < 14;
-        fire = (e && d < 20 && ang > 2.3) || (nearOwnFlag && Math.random() < 0.01) || (p.carrying && e && d < 28 && ang > 2);
+        fire = (e && d < 20 && ang > 2.3) || (nearOwnFlag && Math.random() < 0.01);
         break;
       }
-      case 'sticky': case 'cannon': case 'sentry':
-        if (ahead(w === 'sentry' ? 30 : 45, 0.2) && d > 8) {
+      case 'sticky': case 'cannon':
+        if (e && d < lobRange(1) && ang < aimTol + 0.2) {
           g.press(p);
-          this.releaseAt = now + lobHold(d) * (0.9 + Math.random() * 0.2);
-        } else if (w === 'sentry' && p.carrying && Math.random() < 0.02) {
-          g.press(p);
-          this.releaseAt = now + 200;
+          this.releaseAt = now + lobHold(d, k.speed, w);
         }
         return;
-      case 'boost': fire = k.grounded && Math.abs(inp.steer) < 0.15 && this.direct && Math.random() < (p.carrying ? 0.2 : 0.03); break;
-      case 'shield': fire = (p.hp < 60 && e && d < 25) || (p.carrying && e && d < 18); break;
+      case 'shield': fire = d < 20; break;
     }
     if (fire && WEAPONS[w]) g.press(p);
   }

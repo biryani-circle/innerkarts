@@ -1,10 +1,12 @@
-import { createRacer } from './kart.js';
-import { buildShowdown } from './showdown.js';
+import { equipment, equipmentIcons } from './equipment.js';
+import { createRacer, parts } from './kart.js';
+import { buildShowdown, MESAS } from './showdown.js';
+import { bakeArenaLight } from './arena-lighting.js';
 import * as THREE from 'three';
 import { referenceCamera } from './reference-camera.js';
 import { MAX_SPEED } from '/shared/physics.js';
 import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, solidAt } from '/shared/map.js';
-import { PROJ, PROJ_KINDS, SEQ, orbitBall } from '/shared/weapons.js';
+import { PROJ, PROJ_KINDS, MAX_HP, WEAPON_LIST, SEQ, orbitBall } from '/shared/weapons.js';
 
 export const TEAM_COLORS = { red: 0xff4d43, blue: 0x3d8bff };
 
@@ -20,6 +22,12 @@ function canvasTex(w, h, draw, repeat = true) {
   t.anisotropy = 4;
   return t;
 }
+
+const HORIZON = ARENA === 'showdown' ? 0xffe3d2 : 0xd6ecff;
+const CLOUD_LEVEL = -47;
+// Retina screens gain little above this, while the pixel cost grows with its square
+const MAX_PIXEL_RATIO = 1.5;
+const MIN_PIXEL_RATIO = 0.7;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -59,17 +67,25 @@ const TEX = {
     g.strokeStyle = '#7a4f24'; g.lineWidth = 6; g.strokeRect(3, 3, w - 6, h - 6);
     g.beginPath(); g.moveTo(4, 4); g.lineTo(w - 4, h - 4); g.stroke();
   }),
-  box: canvasTex(128, 128, (g, w, h) => {
-    const grd = g.createLinearGradient(0, 0, w, h);
-    grd.addColorStop(0, '#ffd479'); grd.addColorStop(.48, '#ff8544'); grd.addColorStop(1, '#e72e65');
-    g.fillStyle = grd; g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#fff6c9'; g.lineWidth = 8; g.strokeRect(6, 6, w - 12, h - 12);
-    g.beginPath(); g.arc(64,64,47,0,Math.PI*2);
-    g.fillStyle = '#225bd6'; g.fill();
-    g.strokeStyle = '#5efafa'; g.lineWidth = 5; g.stroke();
-    g.font = 'bold 92px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#34205c'; g.fillText('?', w / 2 + 4, h / 2 + 8);
-    g.fillStyle = '#fff'; g.fillText('?', w / 2, h / 2 + 4);
+  box: canvasTex(128, 128, (g) => {
+    g.fillStyle = '#f55436'; g.fillRect(0,0,128,128);
+    g.fillStyle = '#ff8560'; g.fillRect(0,0,128,12);
+    g.fillStyle = '#bc3537'; g.fillRect(0,116,128,12);
+    g.fillStyle = '#1872dc'; g.fillRect(20,20,88,88);
+    g.fillStyle = '#23c7ff';
+    for (const i of [20,64]) g.fillRect(i,i,44,44);
+    g.font = '1000 94px sans-serif'; g.textAlign = 'center';
+    g.fillStyle = '#69244b'; g.fillText('?',67,104);
+    g.fillStyle = '#ffef32'; g.fillText('?',64,98);
+    g.fillStyle = '#ffb37c';
+    for (const x of [11,117]) for (const y of [11,117]) g.fillRect(x-4,y-4,8,8);
+  }, false),
+  lid: canvasTex(128,128,(g) => {
+    g.fillStyle = '#ff7856'; g.fillRect(0,0,128,128);
+    g.fillStyle = '#e4573e';
+    g.fillRect(48,0,32,128); g.fillRect(0,48,128,32);
+    g.fillStyle = '#ffa276';
+    for (const x of [12,116]) for (const y of [12,116]) g.fillRect(x-5,y-5,10,10);
   }, false),
   contact: canvasTex(64, 64, (g) => {
     const radial = g.createRadialGradient(32,32,0,32,32,32);
@@ -119,7 +135,6 @@ const MAT = {
   stoneSide: toonMat({ color: 0x8e9bc9 }),
   rail: toonMat({ color: 0xffd23f }),
   crate: toonMat({ map: TEX.crate }),
-  cloud: toonMat({ color: 0xffffff, emissive: 0x9fb8d8, emissiveIntensity: 0.35 }),
   leaf: toonMat({ color: 0x3fbf8a }),
   trunk: toonMat({ color: 0x8a5a3c }),
 };
@@ -166,8 +181,8 @@ function labelSprite(text, color) {
   const tex = canvasTex(256, 64, (g, w, h) => {
     g.font = 'bold 34px Nunito, sans-serif';
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.strokeText(text, w / 2, h / 2);
-    g.fillStyle = color; g.fillText(text, w / 2, h / 2);
+    g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.strokeText(text, w / 2, h / 2, w-10);
+    g.fillStyle = color; g.fillText(text, w / 2, h / 2, w-10);
   }, false);
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false, transparent: true }));
   s.scale.set(4.4, 1.1, 1);
@@ -177,6 +192,8 @@ function labelSprite(text, color) {
 function makeClothFlag(color, w = 2.6, h = 1.6) {
   const geo = new THREE.PlaneGeometry(w, h, 12, 6);
   geo.translate(w / 2, 0, 0);
+  const pos = geo.attributes.position;
+  for (let i=0; i<pos.count; i++) pos.setY(i, pos.getY(i) * (1 - pos.getX(i) / w));
   const mat = toonMat({ color, side: THREE.DoubleSide });
   const cloth = new THREE.Mesh(geo, mat);
   cloth.userData.base = Float32Array.from(geo.attributes.position.array);
@@ -198,40 +215,78 @@ function waveCloth(cloth, t, amp = 0.22) {
   cloth.geometry.computeVertexNormals();
 }
 
+const FLASH = new THREE.SphereGeometry(1, 16, 12);
+const TRACER = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)]);
+
 // ---------- particles ----------
 
+// Every puff is one instance of a camera-facing quad, so smoke costs a single draw.
 class Particles {
   constructor(scene, n = 400) {
-    this.pool = [];
+    this.pool = Array.from({ length: n }, () => ({ life: 0, color: new THREE.Color() }));
     this.i = 0;
-    for (let k = 0; k < n; k++) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.puff, transparent: true, depthWrite: false }));
-      s.visible = false;
-      scene.add(s);
-      this.pool.push({ s, life: 0, max: 1, vx: 0, vy: 0, vz: 0, s0: 1, s1: 1, grav: 0 });
-    }
+    this.live = [];
+    const geo = new THREE.InstancedBufferGeometry();
+    const quad = new THREE.PlaneGeometry(1, 1);
+    geo.setIndex(quad.index);
+    geo.setAttribute('position', quad.attributes.position);
+    geo.setAttribute('uv', quad.attributes.uv);
+    this.puff = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage);
+    this.tint = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('puff', this.puff);
+    geo.setAttribute('tint', this.tint);
+    geo.instanceCount = 0;
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, fog: true,
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: TEX.puff } },
+      vertexShader: `attribute vec4 puff; attribute vec4 tint; varying vec2 vUv; varying vec4 vTint;
+        #include <fog_pars_vertex>
+        void main() {
+          vUv = uv; vTint = tint;
+          vec4 mvPosition = viewMatrix * vec4( puff.xyz, 1.0 );
+          mvPosition.xy += position.xy * puff.w;
+          gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
+        #include <fog_pars_fragment>
+        void main() {
+          gl_FragColor = texture2D( map, vUv ) * vTint;
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }`,
+    });
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.frustumCulled = false;
+    scene.add(this.mesh);
   }
   emit(x, y, z, vx, vy, vz, life, s0, s1, color, grav = 0, opacity = 1) {
     const p = this.pool[this.i];
     this.i = (this.i + 1) % this.pool.length;
-    p.s.position.set(x, y, z);
-    p.s.material.color.setHex(color);
-    p.s.material.opacity = opacity;
-    p.s.visible = true;
-    Object.assign(p, { life: life, max: life, vx, vy, vz, s0, s1, grav, op: opacity });
+    p.color.setHex(color);
+    Object.assign(p, { x, y, z, life, max: life, vx, vy, vz, s0, s1, grav, op: opacity });
   }
-  update(dt) {
+  update(dt, eye) {
+    const { live } = this;
+    live.length = 0;
     for (const p of this.pool) {
       if (p.life <= 0) continue;
       p.life -= dt;
-      if (p.life <= 0) { p.s.visible = false; continue; }
+      if (p.life <= 0) continue;
       p.vy -= p.grav * dt;
-      p.s.position.x += p.vx * dt; p.s.position.y += p.vy * dt; p.s.position.z += p.vz * dt;
-      const f = 1 - p.life / p.max;
-      const sc = p.s0 + (p.s1 - p.s0) * f;
-      p.s.scale.set(sc, sc, sc);
-      p.s.material.opacity = p.op * (1 - f);
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      p.d = (p.x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (p.z - eye.z) ** 2;
+      live.push(p);
     }
+    live.sort((a, b) => b.d - a.d); // far to near, for blending
+    live.forEach((p, i) => {
+      const f = 1 - p.life / p.max;
+      this.puff.setXYZW(i, p.x, p.y, p.z, p.s0 + (p.s1 - p.s0) * f);
+      this.tint.setXYZW(i, p.color.r, p.color.g, p.color.b, p.op * (1 - f));
+    });
+    this.mesh.geometry.instanceCount = live.length;
+    this.puff.needsUpdate = this.tint.needsUpdate = live.length > 0;
   }
 }
 
@@ -245,12 +300,12 @@ function buildKart(team) {
 
   // Carried flag
   const carry = new THREE.Group();
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.6, 6), chrome);
-  pole.position.y = 1.3; carry.add(pole);
-  const cloth = makeClothFlag(0xffffff, 1.5, 0.95);
-  cloth.position.set(0, 2.15, 0); carry.add(cloth);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.7, 6), chrome);
+  pole.position.y = 1.85; carry.add(pole);
+  const cloth = makeClothFlag(0xffffff, 2.35, 1.65);
+  cloth.position.set(0, 2.86, 0); carry.add(cloth);
   carry.position.set(0, 1.1, -1.4);
-  carry.rotation.y = Math.PI / 2;
+  carry.rotation.y = Math.PI / 4;
   carry.visible = false;
   body.add(carry);
 
@@ -290,17 +345,15 @@ function buildKart(team) {
   const orbit = new THREE.Group();
   const sawGeo = new THREE.IcosahedronGeometry(0.55, 1);
   const sawMat = toonMat({ color: 0x22223a });
-  const spikeGeo = new THREE.ConeGeometry(0.16, 0.5, 5);
+  const spikes = parts();
+  for (const [ax, ay, az] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+    spikes.tube(0xffffff, [ax * 0.35, ay * 0.35, az * 0.35], [ax * 0.85, ay * 0.85, az * 0.85], 0.16, 0, 5);
+  }
+  const spikeGeo = spikes.finish();
   const spikeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.16, roughness: 0.3 });
   for (let i = 0; i < SEQ.orbitBalls; i++) {
     const saw = new THREE.Mesh(sawGeo, sawMat);
-    for (const [ax, ay, az] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
-      const sp = new THREE.Mesh(spikeGeo, spikeMat);
-      sp.position.set(ax * 0.6, ay * 0.6, az * 0.6);
-      sp.lookAt(ax * 2, ay * 2, az * 2);
-      sp.rotateX(Math.PI / 2);
-      saw.add(sp);
-    }
+    saw.add(new THREE.Mesh(spikeGeo, spikeMat));
     orbit.add(saw);
   }
   orbit.visible = false;
@@ -313,17 +366,18 @@ function buildKart(team) {
 
 export class World {
   constructor(canvas) {
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }));
-    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' }));
+    r.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
+    this.pace = { ms: 0, n: 0, before: 0, from: 0, done: false };
     r.setSize(window.innerWidth, window.innerHeight);
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.05;
+    r.toneMapping = THREE.CustomToneMapping; // PBR Neutral, see arena-lighting.js
+    r.toneMappingExposure = 1;
 
     this.scene = new THREE.Scene();
     this.view = 0;
-    this.scene.fog = ARENA === 'showdown' ? new THREE.Fog(0xfffaff, 310, 780) : new THREE.Fog(0xcfe9ff, 160, 520);
+    this.scene.fog = ARENA === 'showdown' ? new THREE.Fog(HORIZON, 260, 820) : new THREE.Fog(HORIZON, 160, 520);
     this.referenceView = new URLSearchParams(location.search).get('camera') !== 'classic';
     this.cameraSpeed = 0;
     this.camera = new THREE.PerspectiveCamera(this.referenceView ? 60 : 70, window.innerWidth / window.innerHeight, 0.1, 1500);
@@ -338,7 +392,7 @@ export class World {
     this.buildLights();
     this.buildClouds();
     if (ARENA === 'showdown') {
-      buildShowdown(this.scene, platforms, walls);
+      bakeArenaLight(r, buildShowdown(this.scene, platforms, walls), BOUNDS);
     } else {
       this.buildMap();
       this.buildDecor();
@@ -348,7 +402,7 @@ export class World {
     this.karts = new Map();
     this.projs = new Map();
     this.mines = new Map();
-    this.sentries = new Map();
+    this.icons = equipmentIcons(r, WEAPON_LIST);
     this.aimDots = [];
     const dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false });
     for (let i = 0; i < 48; i++) {
@@ -373,6 +427,12 @@ export class World {
     this._sq = new THREE.Quaternion();
     this.flashes = [];
     this.tracers = [];
+    this.freeFlashes = [];
+    this.freeTracers = [];
+    this.models = new Map();
+    this.warmUp();
+    r.shadowMap.autoUpdate = false;
+    this.shadowAge = 1;
 
     window.addEventListener('resize', () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -382,70 +442,137 @@ export class World {
   }
 
   buildSky() {
+    this.sunDir = new THREE.Vector3(60, 100, 48).normalize();
     const mat = new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, fog: false,
+      side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
       uniforms: {
-        top: { value: new THREE.Color(0x3d8cf0) },
-        mid: { value: new THREE.Color(ARENA === 'showdown' ? 0xd9f2ff : 0xa8d8ff) },
-        bot: { value: new THREE.Color(0xf3f9ff) },
+        top: { value: new THREE.Color(0x1f6fe0) },
+        mid: { value: new THREE.Color(0x86c8ff) },
+        bot: { value: new THREE.Color(HORIZON) },
+        sun: { value: this.sunDir },
       },
-      vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vP;
-        void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(mid, top, pow(h, 0.55)) : mix(mid, bot, pow(-h, 0.45));
+      vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bot; uniform vec3 sun; varying vec3 vP;
+        void main(){ vec3 d = normalize(vP); float h = max(d.y, 0.0);
+        vec3 c = mix(bot, mid, smoothstep(0.0, 0.16, h)); c = mix(c, top, smoothstep(0.08, 0.75, h));
+        float s = max(dot(d, sun), 0.0);
+        c += vec3(1.0, 0.78, 0.5) * (pow(s, 8.0) * 0.16 + pow(s, 90.0) * 0.4);
+        c = mix(c, vec3(1.0, 0.98, 0.9), smoothstep(0.9988, 0.9993, s));
         gl_FragColor = vec4(c, 1.0);
         #include <colorspace_fragment>
         }`,
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 32, 16), mat);
-    this.sky.renderOrder = -1;
+    this.sky.renderOrder = 2; // after the arena, so covered sky is never shaded
     this.scene.add(this.sky);
 
-    const sun = new THREE.Mesh(new THREE.SphereGeometry(30, 20, 12), new THREE.MeshBasicMaterial({ color: 0xfff5cc, fog: false }));
-    sun.position.set(380, 520, 260);
-    this.sunDisc = sun;
-    this.scene.add(sun);
+    // The sky doubles as the reflection and fill-light source
+    const env = new THREE.Scene();
+    env.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), mat));
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(env, 0.02).texture;
+    pmrem.dispose();
   }
 
   buildLights() {
-    this.scene.add(new THREE.HemisphereLight(0xd8eeff, 0x6b5a3a, 1.25));
-    const sun = (this.sun = new THREE.DirectionalLight(0xfff1d6, 2.4));
+    const showdown = ARENA === 'showdown';
+    this.scene.add(new THREE.HemisphereLight(showdown ? 0xf6e6ff : 0xd8eeff, 0xffb48a, showdown ? 1.75 : 1.3));
+    const sun = (this.sun = new THREE.DirectionalLight(0xfff0d4, showdown ? 2.15 : 2.3));
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    const c = sun.shadow.camera;
-    c.left = -70; c.right = 70; c.top = 70; c.bottom = -70; c.near = 1; c.far = 260;
-    sun.shadow.bias = -0.0006;
-    sun.shadow.normalBias = 0.04;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.06;
+    sun.shadow.radius = 2.5;
     this.scene.add(sun);
     this.scene.add(sun.target);
-    this.sunOffset = new THREE.Vector3(60, 110, 45);
+    // Light-space axes, used to move the shadow map in whole texels
+    this.sunRight = new THREE.Vector3(0, 1, 0).cross(this.sunDir).normalize();
+    this.sunUp = this.sunDir.clone().cross(this.sunRight);
+    this.shadowRange = 0;
+    this.aimSun(0, 0, 0, 80);
+  }
+
+  // Snapping to texels stops shadow edges from crawling while the camera moves
+  aimSun(x, y, z, range) {
+    const { shadow, target, position } = this.sun;
+    if (range !== this.shadowRange) {
+      this.shadowRange = range;
+      Object.assign(shadow.camera, { left: -range, right: range, top: range, bottom: -range, near: 1, far: 620 });
+      shadow.camera.updateProjectionMatrix();
+      const size = Math.min(range > 100 ? 4096 : 2048, this.renderer.capabilities.maxTextureSize);
+      if (shadow.mapSize.x !== size) {
+        shadow.mapSize.set(size, size);
+        shadow.map?.dispose();
+        shadow.map = null;
+      }
+    }
+    const texel = (2 * range) / shadow.mapSize.x;
+    target.position.set(x, y, z);
+    for (const axis of [this.sunRight, this.sunUp]) {
+      const d = target.position.dot(axis);
+      target.position.addScaledVector(axis, Math.round(d / texel) * texel - d);
+    }
+    position.copy(target.position).addScaledVector(this.sunDir, 300);
   }
 
   buildClouds() {
-    const geo = new THREE.SphereGeometry(1, 10, 8);
-    const count = 520;
-    const inst = new THREE.InstancedMesh(geo, MAT.cloud, count);
+    // A soft sea hides the bases of the towers, so nothing ends in mid-air
+    const sea = new THREE.Mesh(
+      new THREE.CircleGeometry(990, 64).rotateX(-Math.PI / 2),
+      new THREE.ShaderMaterial({
+        fog: false, toneMapped: false,
+        uniforms: { haze: { value: new THREE.Color(HORIZON) }, t: { value: 0 } },
+        vertexShader: 'varying vec3 w; void main(){ vec4 p = modelMatrix * vec4(position, 1.0); w = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }',
+        fragmentShader: `varying vec3 w; uniform vec3 haze; uniform float t;
+          float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+          float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+            return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+          float fbm(vec2 p){ return noise(p)*0.55 + noise(p*2.1+7.0)*0.3 + noise(p*4.3+3.0)*0.15; }
+          void main(){
+            vec2 p = w.xz * 0.014 + t * 0.01;
+            float a = fbm(p), lit = clamp((a - fbm(p + vec2(0.16, 0.13))) * 2.2 + 0.5, 0.0, 1.0);
+            vec3 c = mix(vec3(0.47, 0.6, 0.88), vec3(1.0, 0.95, 0.92), smoothstep(0.15, 0.75, a) * 0.65 + lit * 0.35);
+            c = mix(c, haze, smoothstep(180.0, 760.0, distance(w, cameraPosition)));
+            gl_FragColor = vec4(c, 1.0);
+            #include <colorspace_fragment>
+          }`,
+      }),
+    );
+    sea.position.y = CLOUD_LEVEL;
+    sea.renderOrder = 1;
+    this.cloudSea = sea;
+    this.scene.add(sea);
+
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, emissive: 0x9fb6e6, emissiveIntensity: 0.22 });
+    const inst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 3), mat, 420);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+    // Fixed seed: every player sees the same sky, and spacing can be checked once
+    let seed = 7;
+    const rnd = (a, b) => { seed = (seed * 16807) % 2147483647; return a + (seed / 2147483647) * (b - a); };
+    const placed = ARENA === 'showdown' ? MESAS.map(({ x, z, r }) => ({ x, z, r: r * 1.25 })) : [];
     let n = 0;
     const cluster = (cx, cy, cz, size) => {
-      const puffs = 5 + Math.floor(Math.random() * 4);
-      for (let i = 0; i < puffs && n < count; i++) {
-        const r = size * rand(0.5, 1);
-        p.set(cx + rand(-1.6, 1.6) * size, cy + rand(-0.2, 0.4) * size, cz + rand(-1, 1) * size);
-        s.set(r * 1.3, r * 0.75, r);
-        m.compose(p, q, s);
-        inst.setMatrixAt(n++, m);
+      const puffs = 6 + Math.floor(rnd(0, 3));
+      for (let i = 0; i < puffs && n < 420; i++) {
+        const f = (i / (puffs - 1)) * 2 - 1, r = size * (1 - 0.55 * f * f) * rnd(0.75, 1);
+        p.set(cx + f * size * 1.7, cy + r * 0.3, cz + rnd(-0.35, 0.35) * size);
+        s.set(r * 1.15, r * 0.78, r);
+        inst.setMatrixAt(n++, m.compose(p, q, s));
       }
     };
-    // Sea of clouds below the arena
-    for (let i = 0; i < 55; i++) {
-      const a = Math.random() * Math.PI * 2, d = rand(20, 460);
-      cluster(Math.cos(a) * d, rand(-48, -34), Math.sin(a) * d, rand(10, 22));
-    }
-    // Distant high clouds
-    for (let i = 0; i < 22; i++) {
-      const a = Math.random() * Math.PI * 2, d = rand(ARENA === 'showdown' ? 330 : 220, 520);
-      cluster(Math.cos(a) * d, rand(10, 90), Math.sin(a) * d, rand(8, 18));
-    }
+    // Banks stay outside the arena footprint and clear of each other and the towers
+    const scatter = (count, near, far, low, high, small, large) => {
+      for (let tries = 0; count && tries < 900; tries++) {
+        const a = rnd(0, Math.PI * 2), d = rnd(near, far), size = rnd(small, large);
+        const x = Math.cos(a) * d, z = Math.sin(a) * d * 0.85, r = size * 2.9;
+        if (Math.abs(x) < BOUNDS.x1 + r && Math.abs(z) < BOUNDS.z1 + r) continue;
+        if (placed.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r)) continue;
+        placed.push({ x, z, r });
+        cluster(x, rnd(low, high), z, size);
+        count--;
+      }
+    };
+    scatter(18, 210, 470, CLOUD_LEVEL - 2, CLOUD_LEVEL + 3, 9, 17);
+    scatter(16, 400, 640, 60, 135, 9, 17);
     inst.count = n;
     inst.instanceMatrix.needsUpdate = true;
     this.clouds = inst;
@@ -631,28 +758,39 @@ export class World {
     for (const team of ['red', 'blue']) {
       const b = flagBases[team];
       const color = TEAM_COLORS[team];
-      const ring = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.6, 0.25, 36),
-        toonMat({ color, emissive: color, emissiveIntensity: 0.35 }));
-      ring.position.set(b.x, b.y + 0.06, b.z);
-      ring.receiveShadow = true;
-      this.scene.add(ring);
-      const inner = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.28, 36), toonMat({ color: 0xffffff }));
-      inner.position.copy(ring.position);
-      this.scene.add(inner);
+      if (ARENA !== 'showdown') {
+        const ring = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.6, 0.25, 36),
+          toonMat({ color, emissive: color, emissiveIntensity: 0.35 }));
+        ring.position.set(b.x, b.y + 0.06, b.z);
+        ring.receiveShadow = true;
+        this.scene.add(ring);
+        const inner = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.28, 36), toonMat({ color: 0xffffff }));
+        inner.position.copy(ring.position);
+        this.scene.add(inner);
+      } else {
+        const light = new THREE.Mesh(new THREE.CircleGeometry(6.6,64).rotateX(-Math.PI/2),
+          new THREE.MeshBasicMaterial({ color: 0xf6efff, transparent: true, opacity: 0.28, depthWrite: false }));
+        light.position.set(b.x,b.y+0.025,b.z);
+        this.scene.add(light);
+      }
 
       const flag = new THREE.Group();
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 4.4, 8), new THREE.MeshStandardMaterial({ color: 0xeeeeee, metalness: 0.7, roughness: 0.3 }));
       pole.position.y = 2.2;
       pole.castShadow = true;
       flag.add(pole);
-      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffd23f, metalness: 0.6, roughness: 0.3 }));
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 8), new THREE.MeshStandardMaterial({ color, metalness: 0.6, roughness: 0.3 }));
       ball.position.y = 4.5;
       flag.add(ball);
       const cloth = makeClothFlag(color);
       cloth.position.y = 3.5;
+      cloth.rotation.y = team === 'red' ? Math.PI / 2 : -Math.PI / 2;
       flag.add(cloth);
-      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 60, 12, 1, true),
-        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+      const column = new THREE.CylinderGeometry(0.7, 0.7, 60, 20, 1, true);
+      const fade = Array.from(column.attributes.position.array).map((_, i, a) => (a[i - (i % 3) + 1] > 0 ? 0 : 1));
+      column.setAttribute('color', new THREE.Float32BufferAttribute(fade, 3));
+      const beam = new THREE.Mesh(column,
+        new THREE.MeshBasicMaterial({ color, vertexColors: true, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
       beam.position.y = 30;
       beam.visible = false;
       flag.add(beam);
@@ -661,14 +799,39 @@ export class World {
       this.flagObjs[team] = { flag, cloth, beam };
     }
 
-    this.boxObjs = boxSpots.map((b) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 1.6),
-        new THREE.MeshBasicMaterial({ map: TEX.box, toneMapped:false }));
-      m.position.set(b.x, b.y + 1.3, b.z);
-      m.castShadow = true;
+    const face = new THREE.MeshStandardMaterial({ map: TEX.box, emissiveMap: TEX.box, emissive: 0xffffff, emissiveIntensity: 0.22 });
+    const lid = new THREE.MeshStandardMaterial({ map: TEX.lid });
+    const cube = new THREE.BoxGeometry(1.95, 1.95, 1.95);
+    // Sides first, then lids: two material groups instead of six
+    const ix = Array.from(cube.index.array);
+    cube.setIndex([...ix.slice(0, 12), ...ix.slice(24), ...ix.slice(12, 24)]);
+    cube.clearGroups();
+    cube.addGroup(0, 24, 0);
+    cube.addGroup(24, 12, 1);
+    this.boxObjs = boxSpots.map((b) => ({ x: b.x, y: b.y + 0.07, z: b.z, visible: true }));
+    this.boxCubes = new THREE.InstancedMesh(cube, [face, lid], boxSpots.length);
+    this.boxCubes.castShadow = true;
+    this.boxShades = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.8, 2.8).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: TEX.contact, transparent: true, depthWrite: false }), boxSpots.length);
+    for (const m of [this.boxCubes, this.boxShades]) {
+      m.frustumCulled = false;
       this.scene.add(m);
-      return m;
+    }
+  }
+
+  updateBoxes(t) {
+    const m = new THREE.Matrix4();
+    let n = 0;
+    this.boxObjs.forEach((b, i) => {
+      if (!b.visible) return;
+      m.makeRotationY(t * 0.85 + i).setPosition(b.x, b.y + 1.46 + Math.sin(t * 2 + i) * 0.15, b.z);
+      this.boxCubes.setMatrixAt(n, m);
+      this.boxShades.setMatrixAt(n++, m.makeTranslation(b.x, b.y, b.z));
     });
+    for (const mesh of [this.boxCubes, this.boxShades]) {
+      mesh.count = n;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   // ---------- dynamic objects ----------
@@ -681,7 +844,16 @@ export class World {
     k.team = team;
     if (!isMe) {
       k.label = labelSprite(name, team === 'red' ? '#ffb0aa' : '#b5d2ff');
-      k.label.position.y = 3.3;
+      k.label.position.y = 3.8;
+      k.health = new THREE.Sprite(new THREE.SpriteMaterial({ color: TEAM_COLORS[team], depthWrite: false }));
+      k.health.center.x = 0;
+      k.health.position.set(-1.45,3.18,0);
+      const track = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x25244a, depthWrite: false }));
+      k.track = track;
+      track.scale.set(3,0.29,1);
+      track.position.y = 3.18;
+      k.health.renderOrder = 2;
+      k.root.add(track, k.health);
       k.root.add(k.label);
     }
     k.root.visible = false;
@@ -695,7 +867,40 @@ export class World {
     if (!k) return;
     this.scene.remove(k.root);
     k.paint.dispose();
+    k.label?.material.map.dispose();
+    k.label?.material.dispose();
+    k.track?.material.dispose();
+    k.health?.material.dispose();
     this.karts.delete(id);
+  }
+
+  setEquipment(id, weapon, hp, fl) {
+    const k = this.karts.get(id);
+    if (!k) return;
+    if (k.health) k.health.scale.set(2.9 * hp / MAX_HP, 0.18, 1);
+    k.star = weapon === 'shield' && !!(fl & 128);
+    if ((fl & 8) || (fl & 32) || k.star) weapon = null;
+    if (k.equipped === weapon) return;
+    k.equipped = weapon;
+    if (k.mount) k.body.remove(k.mount);
+    k.mount = null;
+    if (!weapon) return;
+    k.mount = equipment(weapon);
+    const rear = weapon === 'mine' || weapon === 'orbit' || weapon === 'shield';
+    k.mount.position.set(0, rear ? 1.72 : 1.48, rear ? -1.46 : 1.52);
+    k.body.add(k.mount);
+  }
+
+  recoil(id) {
+    const k = this.karts.get(id);
+    if (k?.equipped === 'cannon') k.mount.position.z = 1.19;
+  }
+
+  aimGun(id, from, to) {
+    const k = this.karts.get(id);
+    if (k?.equipped === 'minigun') {
+      k.mount.rotation.y = Math.atan2(to[0]-from[0], to[2]-from[2]) - k.root.rotation.y;
+    }
   }
 
   // pose: {x,y,z,yaw}; fl: alive|shield|boost|carry bits; carryTeam: which flag is carried
@@ -707,6 +912,7 @@ export class World {
     if (!alive || !pose) return;
     k.root.position.set(pose.x, pose.y, pose.z);
     k.root.rotation.y = pose.yaw;
+    if (k.equipped === 'cannon') k.mount.position.z = Math.min(1.52,k.mount.position.z + dt * 3);
 
     // Terrain pitch
     const fx = Math.sin(pose.yaw), fz = Math.cos(pose.yaw);
@@ -730,9 +936,12 @@ export class World {
     const slip = Math.abs(mvx * fz - mvz * fx);
     const onGround = gf > -Infinity && Math.abs(pose.y - gf) < 0.4;
     if (onGround && slip > 4 && slip < 60) {
+      // One mark per 0.8 units along the slide, so overlaps never build up to black
+      const gap = Math.hypot(pose.x - k.skidX, pose.z - k.skidZ), lay = !(gap <= 0.8);
+      if (lay) { k.skidX = pose.x; k.skidZ = pose.z; }
       for (const side of [0.95, -0.95]) {
         const wx = pose.x - fx * 1.1 + fz * side, wz = pose.z - fz * 1.1 - fx * side;
-        this.addSkid(wx, pose.y + 0.03, wz, pose.yaw);
+        if (lay) this.addSkid(wx, pose.y + 0.05, wz, Math.atan2(mvx, mvz), gap < 3 ? gap / 0.9 : 1);
         if (Math.random() < 0.35) this.particles.emit(wx, pose.y + 0.3, wz, rand(-1, 1), rand(0.5, 1.5), rand(-1, 1), 0.6, 0.5, 1.8, 0xe8ecf5, 0, 0.7);
       }
     }
@@ -746,7 +955,14 @@ export class World {
     for (const f of k.fronts) f.rotation.y += (-steer * 0.45 - f.rotation.y) * Math.min(1, dt * 10);
 
     k.shield.visible = !!(fl & 2);
-    if (k.shield.visible) { k.shield.rotation.y += dt * 2; k.shield.material.opacity = 0.22 + Math.sin(this.time * 8) * 0.06; }
+    if (k.shield.visible) {
+      if (k.star) {
+        k.shield.material.color.setHSL((this.time * 0.7) % 1, 1, 0.58);
+        if (Math.random() < 0.65) this.particles.emit(pose.x+rand(-2,2), pose.y+rand(0,3), pose.z+rand(-2,2), 0,1,0,0.38,0.8,0,0xffe429);
+      } else k.shield.material.color.setHex(0x7ff6ff);
+      k.shield.rotation.y += dt * 2;
+      k.shield.material.opacity = 0.22 + Math.sin(this.time * 8) * 0.06;
+    }
     const boosting = !!(fl & 4) || (!!(fl & 32) && moved / Math.max(dt,.001) > MAX_SPEED);
     k.flames.visible = boosting;
     if (boosting) {
@@ -769,6 +985,7 @@ export class World {
     }
     k.carry.visible = !!(fl & 8);
     if (k.carry.visible && carryTeam) {
+      k.carry.rotation.y = Math.PI * 0.28 + Math.sin(this.time * 4) * 0.16;
       k.carryCloth.material.color.setHex(TEAM_COLORS[carryTeam]);
       waveCloth(k.carryCloth, this.time + k.lastX * 0.01, 0.18);
     }
@@ -779,9 +996,9 @@ export class World {
     }
   }
 
-  addSkid(x, y, z, yaw) {
+  addSkid(x, y, z, yaw, length = 1) {
     this._sq.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-    this._sm.compose(new THREE.Vector3(x, y, z), this._sq, new THREE.Vector3(1, 1, 1));
+    this._sm.compose(new THREE.Vector3(x, y, z), this._sq, new THREE.Vector3(1, 1, length));
     this.skids.setMatrixAt(this.skidI, this._sm);
     this.skidI = (this.skidI + 1) % 900;
     this.skids.count = Math.min(900, this.skids.count + 1);
@@ -805,17 +1022,36 @@ export class World {
   }
 
   setBoxes(bits) {
-    for (let i = 0; i < this.boxObjs.length; i++) this.boxObjs[i].visible = bits[i] === '1';
+    this.boxObjs.forEach((box, i) => {
+      const visible = bits[i] === '1';
+      if (box.visible && !visible && this.time > 0) {
+        const { x,y,z } = box;
+        this.spark(x,y+1,z,false);
+      }
+      box.visible = visible;
+    });
+  }
+
+  // Clones share geometry and materials, so a shot allocates nothing on the GPU
+  spawnModel(key, build) {
+    if (!this.models.has(key)) this.models.set(key, build());
+    const g = this.models.get(key).clone();
+    this.scene.add(g);
+    return g;
   }
 
   makeProj(kind, team) {
+    return this.spawnModel(`${kind}:${team === this.myTeamIndex}`, () => this.buildProj(kind, team));
+  }
+
+  buildProj(kind, team) {
     const g = new THREE.Group();
     const std = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, ...o });
     const glow = (c, r) => new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), new THREE.MeshBasicMaterial({ color: c }));
-    const teamCol = team === 0 ? TEAM_COLORS.red : TEAM_COLORS.blue;
+    const teamCol = team === this.myTeamIndex ? 0x64ff48 : 0xff2323;
     if (kind === 'rocket' || kind === 'heavy') {
       const s = kind === 'heavy' ? 2.1 : 1;
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * s, 0.22 * s, 1.2 * s, 8), std(kind === 'heavy' ? 0x3b4252 : 0xeeeeee, { metalness: 0.4 }));
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * s, 0.22 * s, 1.2 * s, 8), std(kind === 'heavy' ? 0x8cca32 : 0xeeeeee, { metalness: 0.4 }));
       body.rotation.x = Math.PI / 2;
       g.add(body);
       const nose = new THREE.Mesh(new THREE.ConeGeometry(0.22 * s, 0.5 * s, 8), std(kind === 'heavy' ? 0xffd23f : 0xff3b2f));
@@ -832,18 +1068,15 @@ export class World {
     } else if (kind === 'frost') {
       g.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 0), std(0xd8f6ff, { emissive: 0x4fc3ff, emissiveIntensity: 0.6 })));
     } else if (kind === 'shell') {
-      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 8), std(0x1f232b, { metalness: 0.6 })));
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.57, 12, 8), std(0x405761, { metalness: 0.6 })));
     } else if (kind === 'sticky') {
-      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 8), std(0x7a3cff)));
+      g.add(equipment('sticky'));
       const light = glow(teamCol, 0.18);
       light.position.y = 0.55;
       light.name = 'light';
       g.add(light);
-    } else if (kind === 'drone') {
-      g.add(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.9), std(0x55606f)));
     }
     g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-    this.scene.add(g);
     return g;
   }
 
@@ -860,33 +1093,6 @@ export class World {
       Object.assign(r, { x, y, z, vx, vy, vz, stuck, t: recvT });
     }
     for (const [id, r] of this.projs) if (!seen.has(id)) { this.scene.remove(r.g); this.projs.delete(id); }
-  }
-
-  syncSentries(list) {
-    const seen = new Set();
-    for (const [id, x, y, z, yaw, team] of list || []) {
-      seen.add(id);
-      let s = this.sentries.get(id);
-      if (!s) {
-        const g = new THREE.Group();
-        const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, 0.6, 10), toonMat({ color: team === 0 ? TEAM_COLORS.red : TEAM_COLORS.blue }));
-        g.add(hull);
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.2, 6), new THREE.MeshStandardMaterial({ color: 0x2b2f38 }));
-        barrel.rotation.x = Math.PI / 2;
-        barrel.position.set(0, 0, 0.7);
-        g.add(barrel);
-        const rotor = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.05, 0.18), new THREE.MeshStandardMaterial({ color: 0xdddddd }));
-        rotor.position.y = 0.45;
-        g.add(rotor);
-        g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-        this.scene.add(g);
-        s = { g, rotor };
-        this.sentries.set(id, s);
-      }
-      s.g.position.set(x, y, z);
-      s.yaw = yaw;
-    }
-    for (const [id, s] of this.sentries) if (!seen.has(id)) { this.scene.remove(s.g); this.sentries.delete(id); }
   }
 
   // Dotted throw preview; points come from the shared lob simulation
@@ -917,23 +1123,28 @@ export class World {
     }
   }
 
+  makeMine(team) {
+    const mine = team === this.myTeamIndex;
+    return this.spawnModel(`mine:${mine}`, () => {
+      const g = new THREE.Group();
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.9, 0.35, 14), new THREE.MeshStandardMaterial({ color: mine ? 0x42bb50 : 0xe53529, roughness: 0.6 }));
+      base.position.y = 0.18;
+      base.castShadow = true;
+      const light = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: mine ? 0xaaff60 : 0xff4225 }));
+      light.position.y = 0.42;
+      return g.add(base, light);
+    });
+  }
+
   syncMines(list) {
     const seen = new Set();
     for (const [id, x, y, z, team, armed] of list) {
       seen.add(id);
       let m = this.mines.get(id);
       if (!m) {
-        const g = new THREE.Group();
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.9, 0.35, 14), new THREE.MeshStandardMaterial({ color: 0x2b2f38, roughness: 0.6 }));
-        base.position.y = 0.18;
-        base.castShadow = true;
-        g.add(base);
-        const light = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: team === 0 ? TEAM_COLORS.red : TEAM_COLORS.blue }));
-        light.position.y = 0.42;
-        g.add(light);
+        const g = this.makeMine(team);
         g.position.set(x, y, z);
-        this.scene.add(g);
-        m = { g, light };
+        m = { g, light: g.children[1] };
         this.mines.set(id, m);
       }
       m.armed = armed;
@@ -942,8 +1153,9 @@ export class World {
   }
 
   explosion(x, y, z, r = 5) {
-    const flash = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12),
+    const flash = this.freeFlashes.pop() || new THREE.Mesh(FLASH,
       new THREE.MeshBasicMaterial({ color: 0xffb03a, transparent: true, opacity: 0.9, depthWrite: false }));
+    flash.scale.setScalar(r * 0.3);
     flash.position.set(x, y, z);
     this.scene.add(flash);
     this.flashes.push({ m: flash, t: 0, r });
@@ -960,8 +1172,11 @@ export class World {
   }
 
   tracer(a, b) {
-    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]);
-    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xfff27a, transparent: true, opacity: 1 }));
+    const line = this.freeTracers.pop() || new THREE.Line(TRACER, new THREE.LineBasicMaterial({ color: 0xfff27a, transparent: true, opacity: 1 }));
+    line.position.set(...a);
+    line.lookAt(...b);
+    line.scale.z = Math.max(0.01, Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
+    line.material.opacity = 1;
     this.scene.add(line);
     this.tracers.push({ line, t: 0.09 });
     this.particles.emit(b[0], b[1], b[2], 0, 1, 0, 0.15, 0.4, 1.0, 0xfff27a, 0, 1);
@@ -975,6 +1190,66 @@ export class World {
     this.camReady = false;
   }
 
+  // Draw one of everything while the match loads. Otherwise the first rocket, mine
+  // or shield compiles its shader mid-race and freezes the game.
+  warmUp() {
+    const temp = [];
+    for (const [id, team] of [[-1, 'red'], [-2, 'blue']]) {
+      const k = this.ensureKart(id, team, '', false);
+      temp.push(k.root);
+      this.karts.delete(id);
+    }
+    for (const kind of WEAPON_LIST) {
+      const m = equipment(kind);
+      this.scene.add(m);
+      temp.push(m);
+    }
+    for (const team of [this.myTeamIndex, -1]) {
+      for (const kind of PROJ_KINDS) temp.push(this.makeProj(kind, team));
+      temp.push(this.makeMine(team));
+    }
+    this.explosion(0, 0, 0, 1);
+    this.tracer([0, 0, 0], [0, 1, 1]);
+    temp.push(this.flashes[0].m, this.tracers[0].line, this.aimRing, this.aimDots[0]);
+    for (const { flag } of Object.values(this.flagObjs)) temp.push(flag);
+    const undo = [];
+    for (const root of temp) root.traverse((o) => {
+      undo.push([o, o.visible, o.frustumCulled]);
+      o.visible = true;
+      o.frustumCulled = false;
+    });
+    this.updateBoxes(0);
+    this.particles.update(0, this.camera.position);
+    this.renderer.render(this.scene, this.camera);
+    for (const [o, visible, culled] of undo) { o.visible = visible; o.frustumCulled = culled; }
+    const keep = new Set([this.aimRing, this.aimDots[0], ...Object.values(this.flagObjs).map((f) => f.flag)]);
+    for (const root of temp) if (!keep.has(root)) this.scene.remove(root);
+    this.freeFlashes.push(this.flashes.pop().m);
+    this.freeTracers.push(this.tracers.pop().line);
+    for (const p of this.particles.pool) p.life = 0;
+  }
+
+  // Lower the resolution in steps while frames run slow. If a step does not help,
+  // the GPU is not the limit, so restore it and stop.
+  adaptResolution(ms) {
+    const p = this.pace, r = this.renderer;
+    if (p.done || this.time < 2 || ms > 250) return;
+    p.ms += ms;
+    if (++p.n < 60) return;
+    const avg = p.ms / p.n, ratio = r.getPixelRatio();
+    p.ms = p.n = 0;
+    if (p.from) {
+      if (avg > p.before * 0.93) { r.setPixelRatio(p.from); p.done = true; return; }
+      p.from = 0;
+    }
+    if (avg < 19) return; // about 53 fps
+    p.slow = true;
+    if (ratio <= MIN_PIXEL_RATIO) { p.done = true; return; }
+    p.before = avg;
+    p.from = ratio;
+    r.setPixelRatio(Math.max(MIN_PIXEL_RATIO, ratio * 0.8));
+  }
+
   // ---------- frame ----------
 
   update(dt, focus, speedFrac) {
@@ -984,13 +1259,9 @@ export class World {
 
     waveCloth(this.flagObjs.red.cloth, t);
     waveCloth(this.flagObjs.blue.cloth, t + 1.3);
-    for (const [i, b] of this.boxObjs.entries()) {
-      b.rotation.y = t * 1.4 + i;
-      b.rotation.x = Math.sin(t * 0.9 + i) * 0.25;
-      b.position.y = boxSpots[i].y + 1.3 + Math.sin(t * 2 + i) * 0.2;
-    }
+    this.updateBoxes(t);
     if (this.boostPads) for (const m of this.boostPads) m.material.opacity = 0.75 + Math.sin(t * 6) * 0.2;
-    this.clouds.rotation.y = t * 0.004;
+    this.cloudSea.material.uniforms.t.value = t;
     if (this.crystal) this.crystal.rotation.y = t * 0.2;
 
     const now = performance.now();
@@ -1014,28 +1285,23 @@ export class World {
         this.particles.emit(x, y, z, 0, 0.4, 0, 0.4, 0.3, 0.8, 0xbbbbbb, 0, 0.5);
       }
     }
-    for (const s of this.sentries.values()) {
-      s.rotor.rotation.y += dt * 30;
-      s.g.rotation.y += (Math.atan2(Math.sin(s.yaw - s.g.rotation.y), Math.cos(s.yaw - s.g.rotation.y))) * Math.min(1, dt * 10);
-      s.g.position.y += Math.sin(t * 3 + s.g.position.x) * 0.004;
-    }
     for (const m of this.mines.values()) m.light.visible = !m.armed || Math.sin(t * 10) > 0;
 
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       const f = this.flashes[i];
       f.t += dt;
       const k = f.t / 0.4;
-      if (k >= 1) { this.scene.remove(f.m); this.flashes.splice(i, 1); continue; }
+      if (k >= 1) { this.scene.remove(f.m); this.freeFlashes.push(f.m); this.flashes.splice(i, 1); continue; }
       f.m.scale.setScalar(f.r * (0.3 + k * 0.9));
       f.m.material.opacity = 0.9 * (1 - k);
     }
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tr = this.tracers[i];
       tr.t -= dt;
-      if (tr.t <= 0) { this.scene.remove(tr.line); tr.line.geometry.dispose(); this.tracers.splice(i, 1); continue; }
+      if (tr.t <= 0) { this.scene.remove(tr.line); this.freeTracers.push(tr.line); this.tracers.splice(i, 1); continue; }
       tr.line.material.opacity = tr.t / 0.09;
     }
-    this.particles.update(dt);
+    this.particles.update(dt, this.camera.position);
 
     // Chase camera
     const cam = this.camera;
@@ -1053,8 +1319,7 @@ export class World {
       cam.near = 1;
       cam.fov = 60;
       cam.updateProjectionMatrix();
-      this.sun.position.copy(this.sunOffset);
-      this.sun.target.position.set(0,0,0);
+      this.aimSun(0, 0, 0, 260);
       this.camReady = false;
     } else if (focus) {
       if (cam.near !== .25) { cam.near = .25; cam.updateProjectionMatrix(); }
@@ -1087,16 +1352,23 @@ export class World {
       cam.lookAt(look);
       const fov = reference?.fov ?? (70 + Math.max(0, speedFrac) * 10);
       if (Math.abs(cam.fov - fov) > 0.05) { cam.fov += (fov - cam.fov) * Math.min(1, dt * 4); cam.updateProjectionMatrix(); }
-      this.sun.position.set(focus.x + this.sunOffset.x, focus.y + this.sunOffset.y, focus.z + this.sunOffset.z);
-      this.sun.target.position.set(focus.x, focus.y, focus.z);
+      // Center the shadow map ahead of the camera, where the player is looking
+      this.aimSun(focus.x + Math.sin(this.camYaw) * 45, 0, focus.z + Math.cos(this.camYaw) * 45, 90);
     } else {
       const a = t * 0.08;
       cam.position.set(Math.cos(a) * 140, 60, Math.sin(a) * 100);
       cam.lookAt(0, 0, 0);
     }
-    this.scene.fog.near = this.view === 3 ? cam.position.y + 80 : (ARENA === 'showdown' ? 310 : 160);
-    this.scene.fog.far = this.view === 3 ? cam.position.y + 320 : (ARENA === 'showdown' ? 780 : 520);
+    this.scene.fog.near = this.view === 3 ? cam.position.y + 80 : (ARENA === 'showdown' ? 260 : 160);
+    this.scene.fog.far = this.view === 3 ? cam.position.y + 320 : (ARENA === 'showdown' ? 820 : 520);
     this.sky.position.copy(cam.position);
+    // Shadows redraw the whole arena: 60 Hz is plenty, 30 Hz once the GPU struggles.
+    // The shadow matrix only moves with the map, so skipped frames stay aligned.
+    this.shadowAge += dt;
+    if (this.shadowAge > (this.pace.slow ? 1 / 32 : 1 / 65)) {
+      this.shadowAge = 0;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.renderer.render(this.scene, cam);
   }
 }

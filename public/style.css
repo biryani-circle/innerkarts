@@ -41,7 +41,7 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 #scorebar .red { background: var(--red); border-radius: 14px 0 0 14px; }
 #scorebar .blue { background: var(--blue); border-radius: 0 14px 14px 0; }
 #timer { background: var(--ink); padding: 6px 14px; font: 400 26px 'Lilita One', sans-serif; display: flex; align-items: center; min-width: 86px; justify-content: center; }
-.flagstate { font-size: 20px; min-width: 24px; text-align: center; }
+.flagstate { font: 800 15px system-ui; max-width: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 24px; text-align: center; }
 #minimap { position: absolute; top: 12px; right: 12px; width: 216px; height: 132px; border-radius: 12px; background: rgba(12, 30, 60, 0.45); border: 2px solid rgba(255, 255, 255, 0.5); }
 #feed { position: absolute; top: 156px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .feed-item { background: var(--panel); padding: 4px 10px; border-radius: 8px; font-weight: 800; font-size: 14px; animation: fadein 0.2s; }
@@ -49,22 +49,31 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 #announce { position: absolute; top: 22%; left: 0; right: 0; text-align: center; font: 400 40px 'Lilita One', sans-serif; text-shadow: 0 4px 0 rgba(0, 0, 0, 0.45); opacity: 0; transition: opacity 0.25s; padding: 0 16px; }
 #announce.show { opacity: 1; }
 #carry { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); background: var(--gold); color: var(--ink); font: 400 20px 'Lilita One', sans-serif; padding: 6px 16px; border-radius: 10px; animation: pulse 0.8s infinite alternate; white-space: nowrap; }
-#bottom { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 12px; align-items: flex-end; }
-#health { position: relative; width: 240px; height: 30px; border-radius: 10px; background: rgba(0, 0, 0, 0.5); border: 3px solid #fff; overflow: hidden; }
-#hp-fill { position: absolute; inset: 0; width: 100%; background: linear-gradient(#7dff6b, #2fc22a); transition: width 0.15s; }
+#health { position: absolute; left: 30px; top: 20px; width: clamp(120px,16vw,222px); height: 30px;
+  border-radius: 20px; background: #124998; border: 3px solid #1285ee; box-shadow: 0 3px 0 #10327755; }
+#health::before { content: '♥'; position:absolute; top: -14px; left: -20px; font: 900 42px/1.2 system-ui;
+  color: white; -webkit-text-stroke: 2px #138aff; z-index:1; }
+#hp-fill { height: 100%; background: linear-gradient(white,#b9edff); border-radius: 18px; transition: width 0.15s; }
 #hp-fill.low { background: linear-gradient(#ff8a6b, #e0352a); }
-#hp-text { position: absolute; inset: 0; display: grid; place-items: center; font: 400 20px 'Lilita One', sans-serif; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.5); }
-#weapon { display: flex; align-items: center; gap: 10px; background: var(--panel); padding: 8px 14px 8px 8px; border-radius: 14px; border: 3px solid rgba(255, 255, 255, 0.6); }
-#weapon.has { border-color: var(--gold); }
-#w-icon { width: 52px; height: 52px; border-radius: 10px; background: rgba(255, 255, 255, 0.15); display: grid; place-items: center; font-size: 32px; }
-#w-slot { position: relative; }
-#w-count { position: absolute; right: -6px; bottom: -6px; min-width: 22px; padding: 0 5px; border-radius: 11px; background: var(--gold); color: var(--ink); font: 400 15px/22px 'Lilita One', sans-serif; text-align: center; }
-#w-count:empty { display: none; }
-#weapon.busy #w-icon { animation: busy 0.5s infinite alternate; }
-@keyframes busy { to { background: rgba(255, 210, 63, 0.45); } }
-#w-text { display: flex; flex-direction: column; }
-#w-name { font: 400 20px 'Lilita One', sans-serif; }
-#w-ammo { font-size: 13px; font-weight: 800; opacity: 0.85; }
+#hp-text { position: absolute; inset:0; display:grid; place-items:center; font: 900 16px system-ui; text-shadow: 0 1px 3px #103277, 0 0 4px #103277; }
+#weapon { position:absolute; right: 22px; bottom: 22px; display:flex; flex-direction:row-reverse; gap:18px; align-items:center; }
+#w-slot { position:relative; width:clamp(90px,17vh,148px); aspect-ratio:1; display:grid; place-items:center; border-radius:50%;
+  background:linear-gradient(#7bb7ffaa,#2450a8bb); border:4px solid #a2daff; box-shadow:0 3px 0 #19367788,inset 0 3px 4px #16447f66; }
+#w-icon { width:92%; height:92%; display:grid; place-items:center; font:900 38px system-ui; filter:drop-shadow(0 4px 1px #16255566); }
+#w-icon canvas { width:100%; height:100%; }
+#w-count { position:absolute; left:-7px; bottom:-3px; min-width:38px; padding:0 7px; border-radius:20px; border:2px solid #8eddff;
+  background:#0974d9; font:900 17px/34px system-ui; text-align:center; }
+#w-count:empty { display:none; }
+#weapon.busy #w-slot { border-color:var(--gold); }
+#w-text { display:flex; flex-direction:column; align-items:flex-end; text-shadow:0 2px 3px #1d2350, 0 0 7px #1d2350; }
+#w-name { font:900 22px system-ui; }
+#w-ammo { font-size:13px; font-weight:800; }
+.marker { position:absolute; transform:translate(-50%,-50%); text-align:center; }
+.marker b { display:inline-grid; place-items:center; width:34px; height:34px; border-radius:50%; border:2px solid white; font:900 21px system-ui; box-shadow:0 2px 0 #17234566; }
+#marker-red b { background:#e32546; }
+#marker-blue b { background:#057dde; }
+.marker span { display:block; max-width:146px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font:900 13px system-ui;
+  padding:3px 8px; margin-top:2px; border-radius:10px; background:var(--panel); }
 #respawn { position: absolute; top: 40%; left: 0; right: 0; text-align: center; font: 400 64px 'Lilita One', sans-serif; color: var(--gold); text-shadow: 0 5px 0 var(--ink); }
 #respawn span { display: block; font-size: 26px; color: #fff; }
 #dmg { position: absolute; inset: 0; box-shadow: inset 0 0 120px 30px rgba(255, 0, 0, 0.7); opacity: 0; transition: opacity 0.3s; }
@@ -84,7 +93,21 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 @media (max-width: 700px) {
   #minimap { width: 144px; height: 88px; }
   #feed { top: 108px; }
-  #health { width: 150px; }
+  #health { top: 68px; width: 110px; }
+  #weapon { right: 12px; bottom: 12px; gap: 12px; }
+  #w-name { font-size: 17px; }
+  #w-ammo { max-width: 150px; text-align: right; }
+  .flagstate { max-width: 30px; }
   #announce { font-size: 28px; }
   #scorebar .team { font-size: 28px; padding: 2px 10px; }
+}
+
+@media (max-width: 940px) {
+  #minimap { width: 124px; height: 76px; top: 68px; }
+  #feed { top: 148px; }
+  #carry { top: auto; bottom: 130px; font-size: 15px; }
+}
+@media (max-width: 510px) {
+  #feed { display:none; }
+  #minimap { width: 98px; height: 60px; }
 }

@@ -2,7 +2,7 @@ import { ARENA } from '../shared/map.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { WEAPONS, CHARGE_MAX, lobPath, chargePower } from '../shared/weapons.js';
+import { WEAPONS, lobRange, CHARGE_FULL, lobPath, chargePower } from '../shared/weapons.js';
 
 // Drive the game on a fake clock at 30 Hz.
 function setup() {
@@ -65,13 +65,15 @@ test('lobs charge on press, throw on release, and a late release cannot spend th
   t.restore();
 });
 
-test('a held charge throws itself at the cap and death cancels a charge', () => {
+test('holding at full range waits for release and death cancels aiming', () => {
   const t = setup();
-  t.give('sentry');
+  t.give('cannon');
   t.fire(1);
-  t.run(CHARGE_MAX * 1000 + 100);
-  assert.equal(t.p.weapon, null);
-  assert.deepEqual(t.spawned, ['drone']);
+  t.run(CHARGE_FULL * 1000 + 1200);
+  assert.ok(t.p.charge);
+  assert.deepEqual(t.spawned, []);
+  t.fire(0, { c: 1 });
+  assert.equal(t.p.charge,null);
   t.give('sticky');
   t.fire(1);
   t.game.kill(t.p, null, 'reset');
@@ -79,7 +81,26 @@ test('a held charge throws itself at the cap and death cancels a charge', () => 
   t.restore();
 });
 
-test('gatling counter drains 175 rounds at 50 per second', () => {
+test('tap fires four cannonballs in sequence with no jitter, steering redirects later balls', () => {
+  const t = setup();
+  t.give('cannon');
+  t.fire(1); t.fire(0);
+  t.run(190);
+  const [first, second] = t.game.projectiles;
+  assert.equal(first.vx,second.vx);
+  assert.equal(first.vz,second.vz);
+  assert.ok(first.x < second.x);
+  t.p.kart.yaw = 0;
+  t.run(305);
+  assert.deepEqual(t.spawned,Array(4).fill('shell'));
+  assert.ok(t.game.projectiles.at(-1).vz > 0);
+  assert.equal(t.p.weapon, null);
+  assert.ok(lobRange(0) < 11 && lobRange(1) > 75);
+  assert.equal(chargePower(9),1);
+  t.restore();
+});
+
+test('Machine Gun counter drains 175 rounds at 50 per second', () => {
   const t = setup();
   t.give('minigun');
   t.fire(1); t.fire(0);
@@ -97,7 +118,7 @@ test('the aim preview ends where the thrown bomb sticks', () => {
   t.fire(1);
   t.run(600);
   const held = (t.now - t.p.charge.t0) / 1000;
-  const preview = lobPath(k, chargePower(held));
+  const preview = lobPath(k, chargePower(held, 'sticky'));
   t.fire(0);
   t.run(3000);
   const stuck = t.game.projectiles.find((pr) => pr.kind === 'sticky' && pr.stuck)
@@ -113,4 +134,15 @@ test('every pickup has a family the server handles', () => {
     assert.ok(['shot', 'seq', 'lob', 'self'].includes(w.family), name);
     assert.ok(w.count >= 1 && w.weight > 0, name);
   }
+});
+
+test('the Lob-Grenuke auto-launches once at full charge', () => {
+  const t = setup();
+  t.give('sticky');
+  t.fire(1);
+  t.run(900);
+  assert.equal(t.p.weapon, null);
+  t.fire(0);
+  assert.deepEqual(t.spawned, ['sticky']);
+  t.restore();
 });

@@ -98,7 +98,6 @@ export class Sfx {
       case 'saw': this.tone(90, 0.5, 'sawtooth', 0.1 * vol, 220); break;
       case 'lob': this.tone(220, 0.18, 'sine', 0.2 * vol, 110); this.noise(0.12, 900, 0.15 * vol); break;
       case 'charge': this.tone(300, 1.2, 'triangle', 0.06 * vol, 900); break;
-      case 'deploy': this.tone(500, 0.1, 'square', 0.1 * vol); this.tone(750, 0.15, 'square', 0.1 * vol, 0, 0.1); break;
     }
   }
 }

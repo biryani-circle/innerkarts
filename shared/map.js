@@ -11,7 +11,7 @@ export const KILL_Y = -30;
 export const TEAMS = ['red', 'blue'];
 export const { platforms, walls, pads, flagBases, spawns, boxSpots, waypoints, wpEdges, BOUNDS } =
   ARENA === 'stormspire' ? stormspire() : showdown();
-export const { groundAt, blocked, solidAt } = surfaceQueries(platforms, walls);
+export const { groundAt, blocked, solidAt, separateKart } = surfaceQueries(platforms, walls);
 
 export function padAt(x, z, y) {
   for (const p of pads) {

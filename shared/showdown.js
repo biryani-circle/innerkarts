@@ -271,7 +271,8 @@ export function showdown() {
       if (!hasApproach(s, d)) continue;
       route('', deck, n(' deck', 74, 15), n(' bank', 74, 29), disc);
       route(lane, disc, n(' elbow', 56, 47.5), n(' span', 19, 47.5), node(lane + ' junction', 0, d * 47.5));
-      for (const [x,z] of [[56,29], [29,47.5], [74,23]]) boxSpots.push(spot(s * x, d * z));
+      // No box on the bank, the ramp from the court up to the spawn deck
+      for (const [x,z] of [[56,29], [29,47.5]]) boxSpots.push(spot(s * x, d * z));
     }
   }
   for (const d of signs) {

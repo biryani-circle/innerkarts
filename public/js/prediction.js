@@ -20,7 +20,7 @@ export class Prediction {
     if (this.partial) {
       const cmd = { t: 'input', q: this.q, s: ++this.sequence, ...this.partial };
       this.pending.push(cmd);
-      if (this.pending.length > 30) this.pending.shift();
+      if (this.pending.length > 45) this.pending.shift();
       this.send(cmd);
       this.partial = null;
     } else this.partial = input;
@@ -48,6 +48,12 @@ export class Prediction {
       this.offset[key] = smooth ? this.offset[key] + kart[key] - corrected[key] : 0;
     }
     Object.assign(kart, corrected);
+  }
+
+  // How far this kart runs ahead of the server's clock on screen, in ms.
+  // age: time since the newest snapshot, by that same clock.
+  lead(age) {
+    return Math.max(0, this.pending.length * 1000 / 30 + (this.partial ? 1000 / 60 : 0) - age);
   }
 
   pose(kart, dt) {

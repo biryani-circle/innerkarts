@@ -239,7 +239,7 @@ for (const [kind, hits] of [['rocket',2], ['shell',1], ['bullet',15], ['heavy',1
     for (let i=0; i<hits; i++) {
       assert.ok(blue.alive);
       const k = blue.kart;
-      game.spawnProj(red,kind,k.x-PROJ[kind].r-0.1,k.y+1,k.z,25,0,0,true);
+      game.spawnProj(red,kind,k.x-PROJ[kind].r-0.1,k.y+1,k.z,25,0,0);
       game.updateProjectiles(1/30,now());
       assert.equal(blue.hp,Math.max(0,100 - PROJ[kind].dmg * (i+1)));
     }
@@ -260,10 +260,11 @@ test('a tapped cannon wrecks a stationary kart in front', (t) => {
 test('splash falls off and cannot pass through a divider', {skip: ARENA !== 'showdown'}, (t) => {
   const { game, red, blue } = match(t);
   Object.assign(blue.kart, {x: 92, y: 0, z: 5.5});
-  game.explode(92,1,-4,red.id,red.team,PROJ.heavy,'heavy');
+  const wide = { ...PROJ.heavy, blast: 14 }; // reaches across the divider if nothing stops it
+  game.explode(92,1,-4,red.id,red.team,wide,'heavy');
   assert.equal(blue.hp,100);
   game.explode(92,1,10,red.id,red.team,PROJ.heavy,'heavy');
-  assert.ok(blue.hp>50 && blue.hp<100);
+  assert.ok(blue.hp>20 && blue.hp<50, String(blue.hp));
   assert.ok(blue.kart.vz<0);
 });
 
@@ -439,17 +440,43 @@ test('stars pass through a Fake Loot Box and snowballs knock Spiky off', (t) => 
   assert.equal(blue.kart.orbitT, 0);
 });
 
-test('a Lob-Grenuke sounds a short alarm before it goes off, then caps splash at 80', (t) => {
+test('a Lob-Grenuke ticks for 1.2 seconds after landing, whoever is near', (t) => {
   const { game, red, blue, tick, now } = match(t);
   const k = blue.kart;
-  game.projectiles = [{ id: 1, kind: 'sticky', owner: red.id, team: 'red', how: 'sticky', x: k.x + 4, y: k.y + 0.6, z: k.z,
-    vx: 0, vy: 0, vz: 0, life: 4, stuck: true, armAt: now(), fuseAt: now() + 3000 }];
-  tick(2);
-  assert.equal(game.projectiles[0].alarm, true);
-  assert.equal(blue.hp, 100);
-  tick(10);
-  assert.equal(game.projectiles.length, 0);
-  assert.ok(blue.alive && blue.hp >= 20 && blue.hp < 50, String(blue.hp));
+  game.spawnProj(red, 'sticky', k.x + 5, k.y + 1, k.z, 0, 0, 0);
+  while (!game.projectiles[0].stuck) tick();
+  const landed = now();
+  while (game.projectiles.length) { assert.equal(blue.hp, 100); tick(); }
+  assert.ok(Math.abs(now() - landed - 1200) < 40, String(now() - landed));
+  assert.ok(blue.alive && blue.hp < 100);
+});
+
+test('Nuke, dynamite and cannon share a blast: lethal in the middle, a fifth of the health at the edge', (t) => {
+  const { game, red, blue } = match(t);
+  Object.assign(blue.kart, { x: 40, y: 40, z: 0, yaw: Math.PI / 2 });
+  const hurt = (kind, gap) => {
+    Object.assign(blue, { alive: true, hp: 100 });
+    Object.assign(blue.kart, { x: 40, y: 40, z: 0, vx: 0, vy: 0, vz: 0 });
+    game.explode(40, 40.6, 1.3 + gap, red.id, 'red', PROJ[kind], kind); // gap from the kart's side
+    return 100 - blue.hp;
+  };
+  for (const kind of ['heavy', 'sticky', 'shell']) {
+    assert.ok(Math.abs(PROJ[kind].blast / 4.42 - 1.4) < 0.01);
+    assert.equal(hurt(kind, 0.9), 100);
+    assert.ok(Math.abs(hurt(kind, PROJ[kind].blast - 0.01) - 20) < 0.5);
+    assert.ok(hurt(kind, 2) > hurt(kind, 4));
+    assert.equal(hurt(kind, PROJ[kind].blast + 0.05), 0);
+  }
+});
+
+test('a late command is skipped once its time was already covered, so input delay cannot build up', (t) => {
+  const { red, tick, input } = match(t);
+  input(red, 1); tick();
+  tick(3); // three commands are late
+  for (const s of [2, 3, 4, 5]) input(red, s);
+  tick();
+  assert.equal(red.ack, 5);
+  assert.equal(red.controls.length, 0);
 });
 
 test('a kart wrecked by a Nuke takes a teammate beside it along', (t) => {
@@ -497,7 +524,7 @@ test('shots hit the nose and tail, and are judged against the kart the shooter s
     Object.assign(blue.kart, { x: 40, y: 40, z: 0, yaw: Math.PI / 2 });
     blue.hp = 100;
     game.projectiles = [];
-    game.spawnProj(red, 'bullet', 40 + offset, 40.6, -8, 0, 0, 1);
+    game.spawnProj(red, 'bullet', 40 + offset, 40.6, -8, 0, 0, PROJ.bullet.speed);
     for (let i = 0; i < 6; i++) game.updateProjectiles(1 / 30, now());
     return blue.hp < 100;
   };
@@ -505,7 +532,7 @@ test('shots hit the nose and tail, and are judged against the kart the shooter s
   blue.trail = [];
   assert.ok(shoot(2) && shoot(-2), 'the whole body counts');
   assert.ok(!shoot(3) && !shoot(-3), 'a clear miss stays a miss');
-  // Driving along +x at full speed: 80 ms ago it was 1.9 units back.
+  // Driving along +x at full speed: 66 ms ago it was 1.6 units back.
   blue.trail = [4, 3, 2, 1, 0].map((n) => ({ t: now() - n * 1000 / 30, x: 40 - n * 0.8, y: 40, z: 0, yaw: Math.PI / 2 }));
   assert.ok(shoot(-3.5), 'hits where the shooter saw it');
   red.bot = true;

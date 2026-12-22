@@ -70,6 +70,7 @@ Carrying the flag replaces the held pickup and blocks new pickups. Active effect
 | --- | --- |
 | Accelerate, brake or reverse | **W** / **S** or **↑** / **↓** |
 | Steer | **A** / **D** or **←** / **→** |
+| Drift | Hold **Shift** while accelerating and steering |
 | Use a pickup | **Space**, **E**, **J**, or left click |
 | Aim and throw | Hold the pickup button to preview the arc, then release |
 | Show scoreboard | Hold **Tab** |
@@ -79,7 +80,7 @@ Carrying the flag replaces the held pickup and blocks new pickups. Active effect
 | Toggle sound | **M** |
 | Settings | **Esc** |
 
-Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Steering slides the kart on its own, with no drift key. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) about two kart lengths across.
+Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Steering slides the kart on its own. Hold **Shift** in a turn to drift: the kart swings into a wide diagonal slide and gives up about a sixth of its speed, far less than a tight turn costs. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) about two kart lengths across.
 
 Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its key on the number row (**1** to **=**), from "Khel khatam!" to "GG!". It appears above your kart for 2.5 seconds. You can send another when it disappears.
 
@@ -125,22 +126,32 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 
 | Pickup | Item ID | Effect |
 | --- | --- | --- |
-| Nuke | `heavy` | One direct hit kills. Splash deals up to 50 damage. The wrecked kart explodes and takes nearby teammates with it. |
+| Nuke | `heavy` | One direct hit kills. Uses the [shared blast](#blasts). The wrecked kart explodes and takes nearby teammates with it. |
 | Rockets | `rocket` | Three rockets that spread out over distance. Two direct hits at 50 each kill. Splash deals 10 to 25. |
 | Snowball Blaster | `frost` | Three shots, 7 damage each, reaching about 70 units. Touch a frozen opponent within three seconds to shatter them. Also knocks an active Spiky-Go-Round off. |
 | Bullets | `burst` | Nine groups of three, 7 damage per bullet. Fifteen hits kill. Steer between groups. |
-| Machine Gun | `minigun` | Tracks the nearest visible enemy within 35 units. Fires 175 rounds at 50 per second. 100 hits kill. |
+| Machine Gun | `minigun` | Tracks the nearest visible enemy within 40 units. Drive out of range to break the lock. Fires 175 rounds at 50 per second. 100 hits kill. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
 | Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 25% speed and acceleration and reduces nonlethal base damage by 10%. |
-| Lob-Grenuke | `sticky` | Sticks to walls or floors. Reaches under half as far as the cannon. Auto-launches after 0.8 seconds of aiming. Direct hits kill and splash deals up to 80. A nearby enemy sets off a quarter-second alarm, then it explodes. Otherwise the fuse runs three seconds. |
-| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart. One direct hit kills. Splash deals up to 45. Tap for a close shot or hold up to 1.2 seconds for maximum range, then release. Steer through the volley to spread the impacts. Once a ball wrecks its target, the rest burst in the air. |
+| Lob-Grenuke | `sticky` | Sticks to walls or floors. Reaches under half as far as the cannon. Auto-launches after 0.8 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks faster and faster and goes off 1.2 seconds after landing. Uses the [shared blast](#blasts). |
+| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart. One direct hit kills. Uses the [shared blast](#blasts). Tap for a close shot or hold up to 1.2 seconds for maximum range, then release. Steer through the volley to spread the impacts. Once a ball wrecks its target, the rest burst in the air. |
 | Invincibility | `shield` | For five seconds, adds 45% speed, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy within 30 units at 30 damage per second. Friendly sentries are green, enemy ones red. |
 
+### Blasts
+
+The Nuke, Lob-Grenuke and Cannonballs share one blast. It reaches 6.2 units, 1.4 kart lengths, measured from the kart's body. Anything within 1 unit of the center dies. Damage then falls evenly to 20 at the edge.
+
+Shots keep the speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
+
 Common pickups are Bullets, Rockets, Cannonballs and the Machine Gun. Uncommon are Nuke, Snowball Blaster, Mines and Lob-Grenuke. Rare are Spiky-Go-Round and Lob Sentry. Invincibility and the Fake Loot Box are the rarest.
 
 See the [Showdown tuning notes](docs/showdown/arena.md#combat-and-movement) for ranges, video timings and estimates.
+
+## Playing over a slow connection
+
+Your browser moves your kart and launches your shots at once. The server then catches each shot up by the time the message took, at most 0.3 seconds, and judges it against the karts you saw. Impacts are drawn on contact. Health and wrecks are always decided by the server, so they can follow a moment later when you are the one being hit. A server closer to the players shortens that wait.
 
 ## Server settings
 

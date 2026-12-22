@@ -246,7 +246,6 @@ const DOME_OPACITY = 0.5;
 // Shots are drawn larger than life so they read at a distance. Hit sizes are in PROJ.
 const SHOT_SCALE = { bullet: 1.15, rocket: 1.65, heavy: 1.6, frost: 1.7 };
 const SHOT_LIFT = { rocket: 0.35, heavy: 0.55, frost: 0.25 };
-const TRACER = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)]);
 
 // ---------- particles ----------
 
@@ -321,6 +320,34 @@ class Particles {
   }
 }
 
+// ---------- shared effect models ----------
+
+const STAR_BUBBLE = new THREE.SphereGeometry(3.05, 32, 22);
+const STAR_MATERIAL = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, toneMapped: false, // additive light would wash out on the bright court
+  uniforms: { t: { value: 0 } },
+  vertexShader: `varying vec3 vN; varying vec3 vV; varying vec3 vP;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4( position, 1.0 );
+      vN = normalize( normalMatrix * normal ); vV = normalize( -mv.xyz ); vP = position;
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `uniform float t; varying vec3 vN; varying vec3 vV; varying vec3 vP;
+    void main() {
+      float rim = pow( 1.0 - abs( dot( normalize( vN ), normalize( vV ) ) ), 2.2 );
+      float hue = vP.y * 0.16 + atan( vP.x, vP.z ) * 0.159155 - t * 0.9;
+      vec3 rainbow = clamp( abs( mod( hue * 6.0 + vec3( 0.0, 4.0, 2.0 ), 6.0 ) - 3.0 ) - 1.0, 0.0, 1.0 );
+      float shine = pow( 0.5 + 0.5 * sin( vP.y * 2.6 + t * 9.0 ), 8.0 );
+      gl_FragColor = vec4( mix( rainbow, vec3( 1.0 ), shine * 0.35 ), min( 0.92, 0.3 + rim * 0.9 + shine * 0.12 ) );
+    }`,
+});
+const BULLET = new THREE.BoxGeometry(0.24, 0.24, 3.2);
+const BULLET_MATERIAL = new THREE.MeshBasicMaterial({ color: 0xffffe0, toneMapped: false });
+const RING = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
+const MUZZLE = new THREE.ConeGeometry(0.6, 1.9, 7, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.95);
+const BULLET_SPEED = 170;
+const ROUND_GAP = 0.032; // seconds between drawn rounds
+
 // ---------- kart model ----------
 
 function buildKart(team, look) {
@@ -347,6 +374,12 @@ function buildKart(team, look) {
   shield.visible = false;
   root.add(shield);
 
+  // Invincibility: a rainbow bubble around everything, brightest at its rim
+  const star = new THREE.Mesh(STAR_BUBBLE, STAR_MATERIAL);
+  star.position.y = 1;
+  star.visible = false;
+  root.add(star);
+
   // Boost flames
   const flameMat = new THREE.MeshBasicMaterial({ color: 0xffa52a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
   const flames = new THREE.Group();
@@ -359,7 +392,7 @@ function buildKart(team, look) {
   flames.visible = false;
   body.add(flames);
 
-  root.traverse((o) => { if (o.isMesh && o !== shield && !flames.children.includes(o)) o.castShadow = true; });
+  root.traverse((o) => { if (o.isMesh && o !== shield && o !== star && !flames.children.includes(o)) o.castShadow = true; });
 
   const contact = new THREE.Mesh(new THREE.PlaneGeometry(4.25,5.2).rotateX(-Math.PI/2),
     new THREE.MeshBasicMaterial({map:TEX.contact,transparent:true,depthWrite:false,toneMapped:false}));
@@ -378,7 +411,7 @@ function buildKart(team, look) {
   orbit.visible = false;
   root.add(orbit);
 
-  return { root, body, paint, dispose, wheels, fronts, head, contact, carry, carryCloth: cloth, shield, flames, ice, orbit, pitch: 0, spin: 0, lastX: 0, lastZ: 0, flash: 0, label: null };
+  return { root, body, paint, dispose, wheels, fronts, head, contact, carry, carryCloth: cloth, shield, star: false, starBubble: star, gunT: 0, flames, ice, orbit, pitch: 0, spin: 0, lastX: 0, lastZ: 0, flash: 0, label: null };
 }
 
 // ---------- world ----------
@@ -422,7 +455,13 @@ export class World {
     this.buildObjectives();
 
     this.karts = new Map();
-    this.projs = new Map();
+    this.shots = new Map(); // projectile -> its model
+    this.bullets = [];
+    this.freeBullets = [];
+    this.muzzles = [];
+    this.freeMuzzles = [];
+    this.rings = [];
+    this.freeRings = [];
     this.mines = new Map();
     this.sentries = new Map();
     this.aimDots = [];
@@ -458,9 +497,7 @@ export class World {
     this.skids.frustumCulled = false;
     this.scene.add(this.skids);
     this.flashes = [];
-    this.tracers = [];
     this.freeFlashes = [];
-    this.freeTracers = [];
     this.models = new Map();
     this.warmUp();
     r.shadowMap.autoUpdate = false;
@@ -978,6 +1015,80 @@ export class World {
     }
   }
 
+  // One batch of rounds from a kart or sentry, drawn from its barrel as it is on screen now
+  fireAt(id, victim, a, b) {
+    this.aimGun(id, a, b);
+    const target = this.karts.get(victim), k = this.karts.get(id);
+    const goal = target?.root.visible ? target.root.position.clone().setY(target.root.position.y + 0.9) : new THREE.Vector3(...b);
+    if (k?.equipped === 'minigun') { k.gunGoal = goal; k.gunVictim = victim; k.gunHold = 0.12; return; }
+    const from = new THREE.Vector3(...a), dir = goal.clone().sub(from).normalize();
+    this.shootRound(from.addScaledVector(dir, 0.9), goal, 0.7);
+  }
+
+  shootRound(from, to, size = 1) {
+    const far = from.distanceTo(to);
+    if (far < 0.5) return;
+    const m = this.freeBullets.pop() || new THREE.Mesh(BULLET, BULLET_MATERIAL);
+    m.position.copy(from);
+    m.lookAt(to);
+    this.scene.add(m);
+    this.bullets.push({ m, dir: to.clone().sub(from).divideScalar(far), left: far, to: to.clone() });
+    const f = this.freeMuzzles.pop() || new THREE.Mesh(MUZZLE, new THREE.MeshBasicMaterial({ color: 0xffa200, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+    f.position.copy(from);
+    f.quaternion.copy(m.quaternion);
+    f.rotateZ(Math.random() * 6);
+    f.scale.set(size, size, size * rand(0.7, 1.3));
+    this.scene.add(f);
+    this.muzzles.push({ m: f, t: 0.05 });
+    this.particles.emit(from.x, from.y, from.z, 0, 0.3, 0, 0.09, 2.4 * size, 1.2 * size, 0xfff3a0, 0, 1);
+  }
+
+  // The gun keeps firing for as long as it has rounds: at its target, or straight ahead
+  updateGun(k, dt, firing) {
+    k.gunHold = (k.gunHold || 0) - dt;
+    k.gunAge = firing ? (k.gunAge || 0) + dt : 0;
+    if (!firing || k.gunAge < SEQ.minigunStartup / 1000) return;
+    const mount = k.mount, tracking = k.gunHold > 0 && k.gunGoal;
+    if (tracking) {
+      const target = this.karts.get(k.gunVictim);
+      if (target?.root.visible) k.gunGoal.copy(target.root.position).y += 0.9;
+      mount.rotation.y = Math.atan2(k.gunGoal.x - k.root.position.x, k.gunGoal.z - k.root.position.z) - k.root.rotation.y;
+    } else mount.rotation.y *= Math.exp(-dt * 8);
+    mount.position.z = 1.52 - Math.random() * 0.13; // rattle
+    mount.rotation.z = rand(-0.05, 0.05);
+    for (k.gunT -= dt; k.gunT <= 0; k.gunT += ROUND_GAP) {
+      mount.updateWorldMatrix(true, false);
+      const from = mount.localToWorld(new THREE.Vector3(rand(-0.2, 0.2), rand(-0.2, 0.2), 1.7));
+      const to = tracking ? k.gunGoal.clone() : mount.localToWorld(new THREE.Vector3(0, 0, SEQ.minigunRange));
+      to.x += rand(-0.5, 0.5); to.y += rand(-0.3, 0.4); to.z += rand(-0.5, 0.5);
+      this.shootRound(from, to);
+      // Spent shell
+      if (Math.random() < 0.5) this.particles.emit(from.x, from.y + 0.2, from.z, rand(-3, 3), rand(2, 4), rand(-3, 3), 0.35, 0.22, 0.16, 0xffc94a, 16, 1);
+      if (Math.random() < 0.5) this.gunSound?.(from, tracking);
+    }
+  }
+
+  updateGunfire(dt) {
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i], step = BULLET_SPEED * dt;
+      b.left -= step;
+      b.m.position.addScaledVector(b.dir, step);
+      const { x, y, z } = b.m.position;
+      if (b.left > 0 && !solidAt(x, y, z)) continue;
+      if (Math.random() < 0.6) this.particles.emit(x, y, z, rand(-2, 2), rand(1, 3), rand(-2, 2), 0.16, 0.5, 1, 0xfff27a, 0, 1);
+      this.scene.remove(b.m);
+      this.freeBullets.push(b.m);
+      this.bullets.splice(i, 1);
+    }
+    for (let i = this.muzzles.length - 1; i >= 0; i--) {
+      const f = this.muzzles[i];
+      if ((f.t -= dt) > 0) continue;
+      this.scene.remove(f.m);
+      this.freeMuzzles.push(f.m);
+      this.muzzles.splice(i, 1);
+    }
+  }
+
   // pose: {x,y,z,yaw}; fl: alive|shield|boost|carry bits; carryTeam: which flag is carried
   setKartPose(id, pose, fl, carryTeam, dt, steer = 0, orbitMs = 0) {
     const k = this.karts.get(id);
@@ -1044,12 +1155,23 @@ export class World {
     for (const w of k.wheels) w.rotation.x = k.spin;
     for (const f of k.fronts) f.rotation.y += (-steer * 0.45 - f.rotation.y) * Math.min(1, dt * 10);
 
-    k.shield.visible = !!(fl & 2);
+    const star = k.star && !!(fl & 2);
+    if (star) {
+      // The bubble breathes and the paint runs through the same rainbow
+      const hue = (this.time * 0.9) % 1;
+      k.starBubble.scale.setScalar(1 + Math.sin(this.time * 11) * 0.035);
+      k.paint.emissive.setHSL(hue, 1, 0.5);
+      k.paint.emissiveIntensity = 0.75;
+      if (Math.random() < dt * 45) {
+        const a = Math.random() * 6.28;
+        this.particles.emit(pose.x + Math.sin(a) * 2.4, pose.y + rand(0, 2.6), pose.z + Math.cos(a) * 2.4, 0, 1.4, 0, 0.5, 0.75, 0,
+          new THREE.Color().setHSL(Math.random(), 1, 0.62).getHex());
+      }
+    } else if (k.starBubble.visible) k.paint.emissiveIntensity = 0;
+    k.starBubble.visible = star;
+    this.updateGun(k, dt, k.equipped === 'minigun' && !!(fl & 128));
+    k.shield.visible = !!(fl & 2) && !star;
     if (k.shield.visible) {
-      if (k.star) {
-        k.shield.material.color.setHSL((this.time * 0.7) % 1, 1, 0.58);
-        if (Math.random() < 0.65) this.particles.emit(pose.x+rand(-2,2), pose.y+rand(0,3), pose.z+rand(-2,2), 0,1,0,0.38,0.8,0,0xffe429);
-      } else k.shield.material.color.setHex(0x7ff6ff);
       k.shield.rotation.y += dt * 2;
       k.shield.material.opacity = 0.22 + Math.sin(this.time * 8) * 0.06;
     }
@@ -1079,7 +1201,7 @@ export class World {
       k.carryCloth.material.color.setHex(TEAM_COLORS[carryTeam]);
       waveCloth(k.carryCloth, this.time + k.lastX * 0.01, 0.18);
     }
-    if (k.flash > 0) {
+    if (k.flash > 0 && !star) {
       k.flash -= dt;
       k.paint.emissive.setHex(k.flash > 0 ? 0xffffff : 0x000000);
       k.paint.emissiveIntensity = Math.max(0, k.flash * 6);
@@ -1174,20 +1296,16 @@ export class World {
     return g;
   }
 
-  syncProjectiles(list, recvT) {
-    const seen = new Set();
-    for (const [id, ki, x, y, z, vx, vy, vz, stuck, team] of list) {
-      seen.add(id);
-      const kind = PROJ_KINDS[ki];
-      let r = this.projs.get(id);
-      if (!r) {
-        r = { g: this.makeProj(kind, team), kind, grav: PROJ[kind].grav };
-        r.g.scale.setScalar(SHOT_SCALE[kind] || 1);
-        this.projs.set(id, r);
-      }
-      Object.assign(r, { x, y, z, vx, vy, vz, stuck, t: recvT });
+  // list: projectiles from shots.js, each with the position to draw this frame
+  drawShots(list) {
+    const seen = new Set(list);
+    for (const s of list) {
+      if (this.shots.has(s)) continue;
+      const g = this.makeProj(s.kind, s.team);
+      g.scale.setScalar(SHOT_SCALE[s.kind] || 1);
+      this.shots.set(s, g);
     }
-    for (const [id, r] of this.projs) if (!seen.has(id)) { this.scene.remove(r.g); this.projs.delete(id); }
+    for (const [s, g] of this.shots) if (!seen.has(s)) { this.scene.remove(g); this.shots.delete(s); }
   }
 
   // Dotted throw preview; points come from the shared lob simulation
@@ -1304,18 +1422,39 @@ export class World {
   }
 
   // Translucent dome that grows to the blast radius
-  dome(x, y, z, r, color) {
+  dome(x, y, z, r, color, opacity = DOME_OPACITY) {
     const flash = this.freeFlashes.pop() || new THREE.Mesh(FLASH, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
     flash.material.color.setHex(color);
-    flash.material.opacity = DOME_OPACITY;
+    flash.material.opacity = opacity;
     flash.scale.setScalar(r * 0.3);
     flash.position.set(x, y, z);
     this.scene.add(flash);
-    this.flashes.push({ m: flash, t: 0, r });
+    this.flashes.push({ m: flash, t: 0, r, opacity });
   }
 
-  explosion(x, y, z, r = 5) {
+  // big: the Nuke and the dynamite, with a flash, a shockwave and a rising cloud
+  explosion(x, y, z, r = 5, big = false) {
     this.dome(x, y, z, r, 0xffcf14);
+    if (r > 3) this.shockwave(x, y, z, r, big ? 0xffffff : 0xffe9b0);
+    if (big) {
+      // Solid fire in the lethal middle
+      this.dome(x, y, z, r * 0.62, 0xff5a10, 0.95);
+      this.dome(x, y, z, r * 0.4, 0xffe45c, 1);
+      this.particles.emit(x, y + 0.6, z, 0, 0, 0, 0.16, r * 1.5, r * 2.1, 0xfffbe6, 0, 1);
+      for (let i = 0; i < 16; i++) { // burning debris
+        const a = Math.random() * 6.28, s = rand(6, 15);
+        this.particles.emit(x, y + 0.4, z, Math.cos(a) * s, rand(6, 15), Math.sin(a) * s, rand(0.5, 0.9), 0.55, 0.1, i % 2 ? 0xff7a1a : 0xffd84a, 26, 1);
+      }
+      for (let i = 0; i < 14; i++) { // fireball
+        const a = i * 0.9, out = i % 2 ? 4.5 : 2;
+        this.particles.emit(x + Math.cos(a) * 0.8, y + rand(0.4, 1.6), z + Math.sin(a) * 0.8, Math.cos(a) * out, rand(1.5, 5), Math.sin(a) * out,
+          rand(0.4, 0.7), 2.6, 4.6, [0xffe14a, 0xff9d1c, 0xff5a12][i % 3], 0, 1);
+      }
+      for (let i = 0; i < 6; i++) { // smoke that is left rising once the fire fades
+        const a = i * 1.05;
+        this.particles.emit(x + Math.cos(a), y + 1, z + Math.sin(a), Math.cos(a) * 1.2, rand(4, 6), Math.sin(a) * 1.2, rand(1, 1.4), 0.6, 4, 0x75665a, 2, 0.6);
+      }
+    }
     // Puffs burn from yellow to orange, with a little smoke
     const n = Math.round(8 + r * 2.5);
     for (let i = 0; i < n; i++) {
@@ -1329,15 +1468,15 @@ export class World {
     }
   }
 
-  tracer(a, b) {
-    const line = this.freeTracers.pop() || new THREE.Line(TRACER, new THREE.LineBasicMaterial({ color: 0xfff27a, transparent: true, opacity: 1 }));
-    line.position.set(...a);
-    line.lookAt(...b);
-    line.scale.z = Math.max(0.01, Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
-    line.material.opacity = 1;
-    this.scene.add(line);
-    this.tracers.push({ line, t: 0.09 });
-    this.particles.emit(b[0], b[1], b[2], 0, 1, 0, 0.15, 0.4, 1.0, 0xfff27a, 0, 1);
+  // Ring along the ground that ends at the real edge of the blast
+  shockwave(x, y, z, r, color) {
+    const m = this.freeRings.pop() || new THREE.Mesh(RING, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+    const g = groundAt(x, z, y + 0.5);
+    m.material.color.setHex(color);
+    m.position.set(x, (g > y - 3 ? g : y) + 0.16, z);
+    m.scale.setScalar(0.1);
+    this.scene.add(m);
+    this.rings.push({ m, t: 0, r });
   }
 
   // Throw a smashed kart into the air. The driver respawns on time; this is only the husk.
@@ -1429,9 +1568,9 @@ export class World {
       for (const kind of PROJ_KINDS) temp.push(this.makeProj(kind, team));
       temp.push(this.makeMine(team), this.makeSentry(team), this.makeDecoy(team));
     }
-    this.explosion(0, 0, 0, 1);
-    this.tracer([0, 0, 0], [0, 1, 1]);
-    temp.push(this.flashes[0].m, this.tracers[0].line, this.aimRing, this.aimDots[0]);
+    this.explosion(0, 0, 0, 4, true);
+    this.shootRound(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 5));
+    temp.push(this.bullets[0].m, this.muzzles[0].m, this.rings[0].m, this.flashes[0].m, this.aimRing, this.aimDots[0]);
     for (const { flag } of Object.values(this.flagObjs)) temp.push(flag);
     const undo = [];
     for (const root of temp) root.traverse((o) => {
@@ -1445,8 +1584,10 @@ export class World {
     for (const [o, visible, culled] of undo) { o.visible = visible; o.frustumCulled = culled; }
     const keep = new Set([this.aimRing, this.aimDots[0], ...Object.values(this.flagObjs).map((f) => f.flag)]);
     for (const root of temp) if (!keep.has(root)) this.scene.remove(root);
-    this.freeFlashes.push(this.flashes.pop().m);
-    this.freeTracers.push(this.tracers.pop().line);
+    while (this.flashes.length) this.freeFlashes.push(this.flashes.pop().m);
+    this.freeBullets.push(this.bullets.pop().m);
+    this.freeMuzzles.push(this.muzzles.pop().m);
+    this.freeRings.push(this.rings.pop().m);
     this.wrecks.length = 0; // not disposed, so the fading shader stays compiled
     for (const p of this.particles.pool) p.life = 0;
   }
@@ -1493,33 +1634,29 @@ export class World {
     this.cloudSea.material.uniforms.t.value = t;
     if (this.crystal) this.crystal.rotation.y = t * 0.2;
 
-    const now = performance.now();
-    for (const r of this.projs.values()) {
+    for (const [r, g] of this.shots) {
+      const { x, y, z } = r.draw;
       if (r.stuck) {
-        r.g.position.set(r.x, r.y, r.z);
-        const light = r.g.getObjectByName('light');
-        if (light) light.visible = Math.sin(t * (r.stuck > 1 ? 60 : 16)) > 0;
+        // Dynamite: swell and light up on every tick
+        const pulse = r.pulse ?? 0;
+        g.position.set(x, y, z);
+        g.scale.setScalar((SHOT_SCALE[r.kind] || 1) * (1 + 0.28 * pulse));
+        g.rotation.z = Math.sin(t * 45) * 0.06 * pulse;
+        const light = g.getObjectByName('light');
+        if (light) { light.visible = pulse > 0.4; light.scale.setScalar(1 + pulse * 1.4); }
+        if (Math.random() < dt * 40) this.particles.emit(x, y + 0.9, z, rand(-1.5, 1.5), rand(1, 3), rand(-1.5, 1.5), 0.22, 0.3, 0.05, 0xffd75a, 6, 1); // fuse
         continue;
       }
-      const e = Math.min(0.15, (now - r.t) / 1000);
-      // Draw ahead of the last update, but never past the wall it is about to hit
-      let x = r.x, y = r.y, z = r.z;
-      const steps = Math.ceil(Math.hypot(r.vx, r.vy, r.vz) * e / 0.4);
-      for (let i = 1; i <= steps; i++) {
-        const a = e * i / steps, nx = r.x + r.vx * a, ny = r.y + r.vy * a - 0.5 * r.grav * a * a, nz = r.z + r.vz * a;
-        if (solidAt(nx, ny, nz)) break;
-        x = nx; y = ny; z = nz;
-      }
-      r.g.position.set(x, y + (SHOT_LIFT[r.kind] || 0), z);
-      r.g.rotation.y = Math.atan2(r.vx, r.vz);
+      g.position.set(x, y + (SHOT_LIFT[r.kind] || 0), z);
+      g.rotation.y = Math.atan2(r.vx, r.vz);
       if (r.kind === 'rocket' || r.kind === 'heavy') {
         if (Math.random() < 0.9) this.particles.emit(x, y, z, rand(-0.5, 0.5), rand(0.3, 1.2), rand(-0.5, 0.5), 0.6, r.kind === 'heavy' ? 1 : 0.4, r.kind === 'heavy' ? 3 : 1.6, 0xb9b4b8, 0, 0.7);
         // Orange at the nozzle, then the grey smoke above lingers
         this.particles.emit(x - r.vx * 0.02, y, z - r.vz * 0.02, 0, 0.3, 0, 0.22, r.kind === 'heavy' ? 1.1 : 0.5, 0.4, 0xff8a26, 0, 0.9);
       } else if (r.kind === 'frost') {
-        r.g.rotation.x += dt * 9;
+        g.rotation.x += dt * 9;
         if (Math.random() < 0.8) this.particles.emit(x, y, z, rand(-0.4, 0.4), rand(-0.2, 0.6), rand(-0.4, 0.4), 0.45, 0.4, 1.1, 0xcff4ff, 0, 0.8);
-      } else if (r.grav && Math.random() < 0.4) {
+      } else if (PROJ[r.kind].grav && Math.random() < 0.4) {
         this.particles.emit(x, y, z, 0, 0.4, 0, 0.4, 0.3, 0.8, 0xbbbbbb, 0, 0.5);
       }
     }
@@ -1531,6 +1668,14 @@ export class World {
       } else m.light.visible = !!m.armed && m.enemy && Math.sin(t * 10) > 0; // only a threat blinks
     }
     this.updateSentries(dt, t);
+    this.updateGunfire(dt);
+    STAR_MATERIAL.uniforms.t.value = t;
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const f = this.rings[i], k = (f.t += dt) / 0.42;
+      if (k >= 1) { this.scene.remove(f.m); this.freeRings.push(f.m); this.rings.splice(i, 1); continue; }
+      f.m.scale.setScalar(f.r * (1 - (1 - k) ** 3));
+      f.m.material.opacity = 1 - k * k;
+    }
 
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       const f = this.flashes[i];
@@ -1538,13 +1683,7 @@ export class World {
       const k = f.t / 0.55;
       if (k >= 1) { this.scene.remove(f.m); this.freeFlashes.push(f.m); this.flashes.splice(i, 1); continue; }
       f.m.scale.setScalar(f.r * (1 - 0.7 * (1 - k) ** 3));
-      f.m.material.opacity = DOME_OPACITY * (1 - k);
-    }
-    for (let i = this.tracers.length - 1; i >= 0; i--) {
-      const tr = this.tracers[i];
-      tr.t -= dt;
-      if (tr.t <= 0) { this.scene.remove(tr.line); this.freeTracers.push(tr.line); this.tracers.splice(i, 1); continue; }
-      tr.line.material.opacity = tr.t / 0.09;
+      f.m.material.opacity = f.opacity * (1 - k);
     }
     this.updateWrecks(dt);
     this.particles.update(dt, this.camera.position);

@@ -27,8 +27,47 @@ export class Sfx {
 
     const len = ctx.sampleRate;
     this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    this.starAt = 0;
+    this.starStep = 0;
     const d = this.noiseBuf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+
+    // Tire squeal while drifting
+    const tires = ctx.createBufferSource(), band = ctx.createBiquadFilter();
+    tires.buffer = this.noiseBuf;
+    tires.loop = true;
+    band.type = 'bandpass';
+    band.frequency.value = 1500;
+    band.Q.value = 5;
+    this.skidG = ctx.createGain();
+    this.skidG.gain.value = 0;
+    tires.connect(band).connect(this.skidG).connect(this.master);
+    tires.start();
+  }
+
+  skid(amount) {
+    if (this.ctx) this.skidG.gain.setTargetAtTime(amount * 0.3, this.ctx.currentTime, 0.05);
+  }
+
+  // A bright, racing arpeggio for as long as someone nearby is invincible
+  star(vol) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (vol <= 0.03) {
+      if (this.starOn) { this.tone(1175, 0.12, 'triangle', 0.12, 880); this.tone(784, 0.25, 'triangle', 0.12, 392, 0.1); }
+      this.starOn = false;
+      return;
+    }
+    if (!this.starOn) { this.starOn = true; this.starAt = now; this.starStep = 0; }
+    this.starAt = Math.max(this.starAt, now - 0.05); // skip what a hidden tab missed
+    while (this.starAt < now + 0.12) {
+      const root = [349, 392, 440, 523][(this.starStep >> 3) % 4], n = this.starStep++ % 8;
+      const f = root * [1, 1.5, 2, 2.5, 3, 2.5, 2, 1.5][n], at = Math.max(0, this.starAt - now);
+      this.tone(f, 0.09, 'square', 0.055 * vol, 0, at);
+      this.tone(f * 2, 0.07, 'triangle', 0.06 * vol, 0, at + 0.02);
+      if (n % 4 === 0) this.tone(root / 2, 0.14, 'triangle', 0.14 * vol, 0, at);
+      this.starAt += 0.075;
+    }
   }
 
   // 70% matches the original loudness
@@ -108,7 +147,8 @@ export class Sfx {
       case 'frost': this.tone(1800, 0.25, 'sine', 0.12 * vol, 900); this.noise(0.2, 6000, 0.08 * vol); break;
       case 'shatter': this.noise(0.35, 7000, 0.3 * vol); [2200, 1700, 2600].forEach((f, i) => this.tone(f, 0.12, 'triangle', 0.08 * vol, 0, i * 0.04)); break;
       case 'saw': this.tone(90, 0.5, 'sawtooth', 0.1 * vol, 220); break;
-      case 'beep': [0, 0.08, 0.16].forEach((at) => this.tone(1500, 0.05, 'square', 0.12 * vol, 0, at)); break;
+      case 'tick': this.tone(1900, 0.035, 'square', 0.16 * vol, 1300); this.noise(0.02, 7000, 0.12 * vol); break;
+      case 'boom': this.noise(1.1, 1300, 0.8 * vol); this.tone(75, 0.8, 'sine', 0.65 * vol, 24); this.noise(0.12, 6000, 0.35 * vol); break;
       case 'lob': this.tone(220, 0.18, 'sine', 0.2 * vol, 110); this.noise(0.12, 900, 0.15 * vol); break;
       case 'charge': this.tone(300, 1.2, 'triangle', 0.06 * vol, 900); break;
     }

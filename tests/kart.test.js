@@ -163,3 +163,23 @@ test('every pickup has a badge picture, and thrown models are finite', async () 
     for (const attr of Object.values(equipment(name).geometry.attributes)) assert.ok(attr.array.every(Number.isFinite), name);
   }
 });
+
+test('drifting slides the kart diagonally, costs a little speed and ends with the key', () => {
+  const run = (drift) => {
+    const k = newKart(ARENA === 'showdown' ? 95 : 90, 0, ARENA === 'showdown' ? 25 : -6, 0);
+    k.speed = k.vz = MAX_SPEED;
+    let slip = 0;
+    for (let i = 0; i < 70; i++) stepKart(k, { throttle: 1, steer: 1, drift }, 1 / 60);
+    slip = Math.abs(Math.atan2(k.vx * Math.cos(k.yaw) - k.vz * Math.sin(k.yaw), k.vx * Math.sin(k.yaw) + k.vz * Math.cos(k.yaw)));
+    return { k, slip, speed: Math.hypot(k.vx, k.vz) };
+  };
+  const { k, slip, speed } = run(1), turn = run(0);
+  assert.ok(slip > 0.5 && slip < 0.9, 'slip ' + slip);
+  assert.ok(speed > MAX_SPEED * 0.75 && speed < MAX_SPEED * 0.95, 'speed ' + speed);
+  assert.ok(speed > turn.speed * 1.2, 'faster than an ordinary tight turn');
+  for (let i = 0; i < 30; i++) stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+  assert.equal(k.drift, 0);
+  const straight = newKart(k.x, 0, 25, 0), held = { ...straight };
+  for (let i = 0; i < 30; i++) { stepKart(straight, { throttle: 1, steer: 0 }, 1 / 60); stepKart(held, { throttle: 1, steer: 0, drift: 1 }, 1 / 60); }
+  assert.deepEqual(held, straight, 'the key does nothing without steering');
+});

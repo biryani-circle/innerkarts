@@ -1,7 +1,7 @@
 // CTF bot brains. TeamPlan hands out jobs (attack, defend, escort, return, hunt, kill, camp) from the
 // state of the match and each driver's personality. BotBrain drives: waypoint navigation, limited sight, fights, dodging and pickup use.
 import { waypoints, wpEdges, groundAt, blocked, solidAt, flagBases, spawns } from '../shared/map.js';
-import { WEAPONS, PROJ, SENTRY, lobRange, CHARGE_FULL, SEQ } from '../shared/weapons.js';
+import { WEAPONS, PROJ, SENTRY, lobRange, lobTime, CHARGE_FULL, SEQ } from '../shared/weapons.js';
 import { MAX_SPEED } from '../shared/physics.js';
 
 // think: seconds between decisions. react: ms before a newly seen kart or shot registers.
@@ -89,7 +89,7 @@ function lobHold(d, speed, w) {
   const charge = WEAPONS[w].autoAt ?? CHARGE_FULL, reach = WEAPONS[w].reach ?? 1;
   let best = 0, err = Infinity;
   for (let p = 0; p <= 1.001; p += 0.025) {
-    const e = Math.abs(lobRange(p * reach) + speed * charge * p - d);
+    const e = Math.abs(lobRange(p * reach) + speed * (charge * p + lobTime(p * reach)) - d);
     if (e < err) { err = e; best = p; }
   }
   return best * charge * 1000;
@@ -833,7 +833,7 @@ export class BotBrain {
       case 'sticky': case 'cannon': {
         if (!open || off > tol + 0.12) return;
         // Aim at the spot the target reaches after the hold and the flight
-        const t = 1.1 * lv.lead, ahead = Math.hypot(e.kart.x + e.kart.vx * t - k.x, e.kart.z + e.kart.vz * t - k.z);
+        const t = 0.95 * lv.lead, ahead = Math.hypot(e.kart.x + e.kart.vx * t - k.x, e.kart.z + e.kart.vz * t - k.z);
         if (ahead > lobRange(WEAPONS[w].reach ?? 1) || ahead < 5) return;
         g.press(p);
         this.releaseAt = now + lobHold(ahead, k.speed, w) * (1 + this.wobble);

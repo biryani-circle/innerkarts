@@ -124,7 +124,20 @@ wss.on('connection', (ws, req) => {
   ws.on('error', () => {});
 });
 
-setInterval(() => { game.tick(); rooms.tick(); }, 1000 / 30);
+// A plain interval rounds to whole milliseconds and drifts, which slowly starves or
+// floods the input queues. Aim at fixed times, and catch up after a short stall.
+const TICK_MS = 1000 / 30;
+let nextTick = performance.now();
+(function run() {
+  const now = performance.now();
+  for (let i = 0; i < 3 && nextTick <= now; i++) {
+    nextTick += TICK_MS;
+    game.tick();
+    rooms.tick();
+  }
+  if (nextTick <= now) nextTick = now + TICK_MS; // a long stall: start over
+  setTimeout(run, Math.max(1, nextTick - performance.now()));
+})();
 
 // After a restart the previous copy can hold the port for a moment, so try again for a while.
 let tries = 0;

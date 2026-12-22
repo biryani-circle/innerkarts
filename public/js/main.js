@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { bindGarage } from './garage.js';
 import { EMOTES, EMOTE_KEYS, EMOTE_MS, cleanLook } from '/shared/garage.js';
 import { Prediction } from './prediction.js';
+import { Shots, fuseProgress } from './shots.js';
 import { World } from './world.js';
 import { Sfx } from './audio.js';
 import { bindLobby } from './lobby.js';
@@ -9,7 +10,7 @@ import { icons } from './icons.js';
 import { loadSettings, bindSettings } from './settings.js';
 import { newKart, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, chargePower, chargeFraction, lobPath } from '/shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, PROJ, SEQ, chargePower, chargeFraction, lobPath, lobLaunch, shotLaunch } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
 const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
@@ -32,6 +33,11 @@ const keys = new Set();
 let showBoard = false;
 // Fire is sent as press / release edges tagged with a sequence number and the pickup id
 const fireSources = new Set();
+const shots = new Shots();
+let snapT = 0; // server time of the newest snapshot
+let volley = null; // cannonballs or bullets still to come from one press
+let pressSeq = 0, shotN = 0, spentPid = -1, hurtT = 0;
+const serverClock = () => performance.now() + (offset || 0);
 let fireSeq = 0, firePid = -1, chargeT0 = 0, frozenUntil = 0;
 
 // ---------- join ----------
@@ -54,6 +60,8 @@ function start(watch = false) {
   $('join').classList.add('hidden');
   $('hud').classList.remove('hidden');
   world = new World($('game'));
+  // Rounds that find a target already make a sound from the server's event
+  world.gunSound = (at, tracking) => { if (!tracking) sfx.play('gun', volAt(at.x, at.z) * 0.6); };
   for (const key of Object.keys(settings)) applySetting(key);
   buildMinimapBase();
   joinAs = { t: 'join', name, team, look: garage.look };
@@ -230,8 +238,66 @@ function firePress(src) {
   fireSources.add(src);
   if (!first || !meAlive || (!me.weapon && !(me.fl & 8)) || (me.fl & 16) || phase !== 'p') return;
   firePid = me.pid;
-  chargeT0 = !(me.fl & (8 | 128)) && WEAPONS[me.weapon]?.family === 'lob' ? performance.now() : 0;
-  send({ t: 'fire', d: 1, s: ++fireSeq, w: firePid });
+  send({ t: 'fire', d: 1, s: ++fireSeq, w: firePid, ...stamp() });
+  chargeT0 = 0;
+  if (me.fl & (8 | 128) || me.pid === spentPid) return;
+  pressSeq = fireSeq;
+  shotN = 0;
+  const w = me.weapon, family = WEAPONS[w]?.family;
+  if (family === 'lob') { chargeT0 = performance.now(); return; }
+  spentPid = me.pid;
+  if (w !== 'mine') sfx.play(SHOOT_SOUND[w], 1); // each mine clicks as it drops
+  if (w === 'burst') volley = { w, next: performance.now(), i: 0 };
+  else if (PROJ[w]) for (const s of shotLaunch(kart, w)) launch(w, s);
+}
+
+// Lets the server fire from the pose on this screen and make up for the trip
+function stamp() { return { i: prediction?.sequence ?? 0, v: Math.round(serverClock()) }; }
+
+function launch(kind, state) {
+  shots.launch(kind, state, pressSeq * 64 + ++shotN, myTeam === 'red' ? 0 : 1, serverClock());
+}
+
+function throwLob() {
+  const w = me.weapon, power = chargePower((performance.now() - chargeT0) / 1000, w);
+  spentPid = firePid;
+  if (w === 'cannon') { volley = { w, power, next: performance.now(), i: 0 }; return; }
+  sfx.play('lob');
+  launch(w, lobLaunch(kart, power));
+}
+
+// Later rounds leave from wherever the kart has got to by then
+function updateVolley(t) {
+  if (!volley) return;
+  if (!meAlive || !kart || phase !== 'p') { volley = null; return; }
+  const cannon = volley.w === 'cannon';
+  while (volley && t >= volley.next) {
+    if (cannon) { launch('shell', lobLaunch(kart, volley.power)); world.recoil(myId); sfx.play('lob'); }
+    else for (const s of shotLaunch(kart, 'bullet')) launch('bullet', s);
+    if (!cannon && volley.i) sfx.play('gun');
+    volley.next += cannon ? SEQ.cannonGap : SEQ.burstGap;
+    if (++volley.i >= (cannon ? SEQ.cannonBalls : WEAPONS.burst.count)) volley = null;
+  }
+}
+
+// Show a hit the moment it lands on screen. Health follows from the server.
+function showImpact(h) {
+  const d = PROJ[h.kind];
+  if (d.blast) blast(h.x, h.y, h.z, d.blast, h.kind);
+  else world.spark(h.x, h.y, h.z, h.kind === 'frost' ? 1 : 0);
+  if (h.victim === undefined) return;
+  world.flashKart(h.victim);
+  if (h.victim !== myId || me.fl & 2) return;
+  hurtT = performance.now();
+  flashDamage();
+  sfx.play('hit');
+  world.addShake(0.4);
+}
+
+function blast(x, y, z, r, kind) {
+  const big = kind === 'heavy' || kind === 'sticky';
+  world.explosion(x, y, z, r, big);
+  sfx.play(big ? 'boom' : 'explode', volAt(x, z) * (r > 2 ? 1 : 0.4));
 }
 
 function fireRelease(src) {
@@ -241,7 +307,8 @@ function fireRelease(src) {
 
 // Release goes to the pickup that was pressed; the server drops it if that item is already spent
 function endFire(cancel) {
-  if (firePid >= 0) send({ t: 'fire', d: 0, s: ++fireSeq, w: firePid, ...(cancel ? { c: 1 } : {}) });
+  if (firePid >= 0) send({ t: 'fire', d: 0, s: ++fireSeq, w: firePid, ...stamp(), ...(cancel ? { c: 1 } : {}) });
+  if (chargeT0 && !cancel && kart && meAlive && me.pid === firePid) throwLob();
   firePid = -1;
   chargeT0 = 0;
 }
@@ -251,7 +318,7 @@ function readInput() {
   const k = (c) => keys.has(c);
   const throttle = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0);
   const steer = (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0);
-  return { throttle, steer };
+  return { throttle, steer, drift: k('ShiftLeft') || k('ShiftRight') ? 1 : 0 };
 }
 
 // ---------- network messages ----------
@@ -267,13 +334,14 @@ function onMsg(m) {
       kart = prediction = deathPos = watchPos = null;
       meAlive = false;
       watchId = chargeT0 = 0;
-      firePid = -1;
+      firePid = spentPid = -1;
+      volley = null;
+      shots.clear();
       me = { hp: MAX_HP, weapon: null, ammo: 0, respawnIn: 0, fl: 0, pid: 0 };
       world.view = 0;
       world.myTeamIndex = spectating ? -1 : myTeam === 'red' ? 0 : 1;
       world.syncMines([]);
       world.syncSentries([]);
-      world.syncProjectiles([], 0);
       $('hud').classList.toggle('spectating', spectating);
       $('spectate').classList.toggle('hidden', !spectating);
       setText('sp-keys', '← → driver · C camera · Esc settings');
@@ -283,6 +351,7 @@ function onMsg(m) {
     case 'respawn':
       kart = newKart(m.x, m.y, m.z, m.yaw);
       frozenUntil = 0;
+      volley = null;
       prediction = new Prediction(m.seq, send);
       acc = 0;
       meAlive = true;
@@ -319,6 +388,7 @@ function updateRoster(list) {
 function onSnap(m) {
   const now = performance.now();
   const off = m.st - now;
+  snapT = m.st;
   offset = offset === null ? off : offset + (off - offset) * 0.05;
   phase = m.ph; winner = m.w; timeLeft = m.tl; score = m.sc; flags = m.f;
 
@@ -333,6 +403,7 @@ function onSnap(m) {
     if (id === myId) {
       me = { hp, weapon: WEAPON_NAMES[w], ammo: am, respawnIn: rs, fl, pid };
       if (chargeT0 && (pid !== firePid || !w || (fl & 16))) chargeT0 = 0;
+      if (fl & 16 || pid !== spentPid) volley = null;
       if (!(fl & 1) && meAlive) meAlive = false;
     } else {
       r.buf.push({ t: m.st, x, y, z, yaw });
@@ -357,12 +428,13 @@ function onSnap(m) {
   }
   if (boardChanged) renderScoreboard();
   world.setBoxes(m.b);
-  world.syncProjectiles(m.r, now);
+  shots.sync(m.r, m.st, myId, myTeam === 'red' ? 0 : 1);
   world.syncMines(m.m);
   world.syncSentries(m.g);
   for (const e of m.e) handleEvent(e);
 }
 
+const SHOOT_SOUND = { rocket: 'rocket', heavy: 'heavy', mine: 'mine', decoy: 'mine', sentry: 'lob', shield: 'shield', frost: 'frost', burst: 'gun', orbit: 'saw', sticky: 'lob', cannon: 'lob' };
 const nameOf = (id) => roster.get(id)?.name || '???';
 const teamOf = (id) => roster.get(id)?.team || 'red';
 const teamName = (t) => (t === 'red' ? 'Red' : 'Blue');
@@ -387,33 +459,30 @@ function handleEvent(e) {
       break;
     }
     case 'explode':
-      world.explosion(e.x, e.y, e.z, e.r);
-      sfx.play('explode', volAt(e.x, e.z) * (e.r > 2 ? 1 : 0.4));
+      if (!(e.i && shots.ended(e, myId))) blast(e.x, e.y, e.z, e.r, e.w);
       break;
     case 'tracer':
-      world.aimGun(e.p, e.a, e.b);
-      world.tracer(e.a, e.b);
+      world.fireAt(e.p, e.v, e.a, e.b);
       sfx.play('gun', volAt(e.a[0], e.a[2]));
       break;
     case 'shoot': {
       const v = e.p === myId ? 1 : volAt(e.x, e.z);
-      if (e.p === myId && WEAPONS[e.w]?.family === 'lob') chargeT0 = 0;
+      if (e.p === myId && e.w !== 'mine') break; // already seen and heard here
       if (e.w === 'cannon') world.recoil(e.p);
-      const snd = { rocket: 'rocket', heavy: 'heavy', mine: 'mine', decoy: 'mine', sentry: 'lob', shield: 'shield', frost: 'frost', burst: 'gun', orbit: 'saw', sticky: 'lob', cannon: 'lob' }[e.w];
-      if (snd) sfx.play(snd, v);
+      sfx.play(SHOOT_SOUND[e.w], v);
       break;
     }
     case 'charge': if (e.p === myId) sfx.play('charge'); break;
-    case 'spark': world.spark(e.x, e.y, e.z, e.c); break;
+    case 'spark': if (!(e.i && shots.ended(e, myId))) world.spark(e.x, e.y, e.z, e.c); break;
     case 'freeze':
       sfx.play('frost', e.v === myId ? 1 : 0.5);
       if (e.v === myId) announce('Frozen! Watch out for rams', '#bfefff', 1500);
       break;
     case 'shatter': world.shatter(e.x, e.y, e.z); sfx.play('shatter', volAt(e.x, e.z)); break;
-    case 'alarm': sfx.play('beep', volAt(e.x, e.z)); break;
     case 'deploy': world.spark(e.x, e.y + 1, e.z, 0); sfx.play('pickup', volAt(e.x, e.z) * 0.6); break;
     case 'stick': sfx.play('mine', volAt(e.x, e.z) * 0.6); break;
     case 'hit':
+      if (e.v === myId && performance.now() - hurtT < 700) break; // shown on impact
       world.flashKart(e.v);
       if (e.v === myId) { flashDamage(); sfx.play('hit'); world.addShake(0.4); }
       break;
@@ -680,7 +749,21 @@ function sample(buf, rt) {
         vx: (b.x - a.x) / (b.t - a.t) * 1000, vz: (b.z - a.z) / (b.t - a.t) * 1000 };
     }
   }
-  return buf[buf.length - 1];
+  // The next update is late: carry on for a moment instead of freezing in place
+  const b = buf[buf.length - 1], a = buf[buf.length - 2];
+  if (!a || b.t <= a.t || Math.hypot(b.x - a.x, b.z - a.z) > 15) return b;
+  const v = 1 / (b.t - a.t), ms = Math.min(100, rt - b.t);
+  return { ...b, x: b.x + (b.x - a.x) * v * ms, z: b.z + (b.z - a.z) * v * ms, vx: (b.x - a.x) * v * 1000, vz: (b.z - a.z) * v * 1000 };
+}
+
+// Tick faster and faster until the dynamite goes off
+function tickFuses(list, clock) {
+  for (const s of list) {
+    if (s.kind !== 'sticky' || !s.stuck) continue;
+    const beat = Math.floor(8 * fuseProgress(s, clock) ** 1.6);
+    s.pulse = 1 - (8 * fuseProgress(s, clock) ** 1.6 - beat);
+    if (beat !== s.beat) { s.beat = beat; sfx.play('tick', volAt(s.x, s.z)); }
+  }
 }
 
 // ---------- main loop ----------
@@ -692,7 +775,7 @@ function loop(t) {
   world.adaptResolution(t - last);
   last = t;
   const inp = readInput();
-  const rt = t + (offset || 0) - VIEW_DELAY_MS;
+  const clock = t + (offset || 0), rt = clock - VIEW_DELAY_MS;
 
   // Remote karts
   const poses = new Map();
@@ -720,6 +803,10 @@ function loop(t) {
     deathPos = { x: kart.x, y: Math.max(kart.y, -6), z: kart.z, yaw: kart.yaw };
   } else acc = 0;
 
+  updateVolley(t);
+  // The dynamite leaves by itself at full power, on this screen first
+  if (chargeT0 && WEAPONS[me.weapon]?.autoAt && chargeFraction((t - chargeT0) / 1000, me.weapon) >= 1) endFire(false);
+
   // Lob preview uses the same launch and gravity as the server
   if (chargeT0 && kart && meAlive) {
     const held = (performance.now() - chargeT0) / 1000;
@@ -736,8 +823,24 @@ function loop(t) {
   }
 
   const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));
+  // Shots, tested against the karts exactly as they are drawn this frame
+  const mine = meAlive && poses.get(myId), foes = [];
+  for (const [id, p] of poses) if (p && id !== myId && teamOf(id) !== myTeam && remote.get(id)?.fl & 1) foes.push({ ...p, id });
+  const lead = prediction ? prediction.lead(clock - snapT) : 0;
+  for (const h of shots.frame(clock, dt, mine ? { ...mine, id: myId } : null, foes, lead)) showImpact(h);
+  const flying = shots.visible();
+  tickFuses(flying, clock);
+  world.drawShots(flying);
+
   const speedFrac = kart && meAlive ? Math.max(0, (Math.hypot(kart.vx, kart.vz) - MAX_SPEED * 0.6) / (BOOST_SPEED - MAX_SPEED * 0.6)) : 0;
   world.update(dt, focus, speedFrac);
+  let star = 0;
+  for (const [id, r] of remote) if (r.fl & 1 && r.fl & 128 && WEAPON_NAMES[r.w] === 'shield') {
+    const p = poses.get(id);
+    if (p) star = Math.max(star, id === myId ? 1 : volAt(p.x, p.z) ** 2 * 0.6);
+  }
+  sfx.star(star);
+  sfx.skid(kart && meAlive && kart.grounded ? kart.drift * Math.abs(kart.corner) : 0);
   sfx.engine(kart ? Math.hypot(kart.vx, kart.vz) : 0, kart && meAlive);
 
   updateHud();

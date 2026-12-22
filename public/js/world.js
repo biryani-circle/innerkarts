@@ -1,4 +1,5 @@
-import { equipment, equipmentIcons } from './equipment.js';
+import { EMOTES, EMOTE_MS } from '/shared/garage.js';
+import { equipment, addMine, sentryModel } from './equipment.js';
 import { createRacer, parts } from './kart.js';
 import { buildShowdown, MESAS } from './showdown.js';
 import { bakeArenaLight } from './arena-lighting.js';
@@ -6,7 +7,7 @@ import * as THREE from 'three';
 import { referenceCamera } from './reference-camera.js';
 import { MAX_SPEED } from '/shared/physics.js';
 import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, solidAt } from '/shared/map.js';
-import { PROJ, PROJ_KINDS, MAX_HP, WEAPON_LIST, SEQ, orbitBall } from '/shared/weapons.js';
+import { PROJ, PROJ_KINDS, MAX_HP, WEAPON_LIST, SEQ, WEAPONS, orbitBall } from '/shared/weapons.js';
 
 export const TEAM_COLORS = { red: 0xff4d43, blue: 0x3d8bff };
 
@@ -40,6 +41,31 @@ const GRAD = (() => {
 })();
 const toonMat = (o = {}) => new THREE.MeshToonMaterial({ gradientMap: GRAD, ...o });
 
+function crateFace(g, red, light, dark) {
+  g.fillStyle = red; g.fillRect(0,0,128,128);
+  g.fillStyle = light; g.fillRect(0,0,128,12);
+  g.fillStyle = dark; g.fillRect(0,116,128,12);
+  g.fillRect(17,17,94,94);
+  g.fillStyle = '#ffe81f'; g.fillRect(21,21,86,86);
+  g.fillStyle = '#ffd98a';
+  for (const x of [11,117]) for (const y of [11,117]) g.fillRect(x-4,y-4,8,8);
+}
+
+// The skull gives an enemy's fake box away. Your own team's is sulfur green.
+const decoyFace = (red, light, dark) => canvasTex(128, 128, (g) => {
+  crateFace(g, red, light, dark);
+  const shape = (color, ...points) => {
+    g.fillStyle = color; g.beginPath();
+    for (const [x, y] of points) g.lineTo(x, y);
+    g.fill();
+  };
+  shape('#1466e0', [40,30], [86,28], [98,46], [94,68], [80,78], [78,98], [52,98], [49,79], [34,70], [30,46]);
+  shape('#ffe81f', [42,50], [58,54], [54,68], [41,65]);
+  shape('#ffe81f', [70,54], [87,50], [87,65], [74,68]);
+  shape('#ffe81f', [61,72], [68,72], [65,79]);
+  shape('#ffe81f', [54,86], [76,86], [76,89], [54,89]);
+}, false);
+
 const TEX = {
   grass: canvasTex(128, 128, (g, w, h) => {
     g.fillStyle = '#7fe0b4'; g.fillRect(0, 0, w, h);
@@ -68,18 +94,12 @@ const TEX = {
     g.beginPath(); g.moveTo(4, 4); g.lineTo(w - 4, h - 4); g.stroke();
   }),
   box: canvasTex(128, 128, (g) => {
-    g.fillStyle = '#f55436'; g.fillRect(0,0,128,128);
-    g.fillStyle = '#ff8560'; g.fillRect(0,0,128,12);
-    g.fillStyle = '#bc3537'; g.fillRect(0,116,128,12);
-    g.fillStyle = '#1872dc'; g.fillRect(20,20,88,88);
-    g.fillStyle = '#23c7ff';
-    for (const i of [20,64]) g.fillRect(i,i,44,44);
+    crateFace(g, '#f55436', '#ff8560', '#bc3537');
     g.font = '1000 94px sans-serif'; g.textAlign = 'center';
-    g.fillStyle = '#69244b'; g.fillText('?',67,104);
-    g.fillStyle = '#ffef32'; g.fillText('?',64,98);
-    g.fillStyle = '#ffb37c';
-    for (const x of [11,117]) for (const y of [11,117]) g.fillRect(x-4,y-4,8,8);
+    g.fillStyle = '#1466e0'; g.fillText('?',64,98);
   }, false),
+  decoy: decoyFace('#e4402f', '#f0654d', '#a92b31'),
+  friendDecoy: decoyFace('#a9c22c', '#cbe04f', '#7d931d'),
   lid: canvasTex(128,128,(g) => {
     g.fillStyle = '#ff7856'; g.fillRect(0,0,128,128);
     g.fillStyle = '#e4573e';
@@ -215,7 +235,8 @@ function waveCloth(cloth, t, amp = 0.22) {
   cloth.geometry.computeVertexNormals();
 }
 
-const FLASH = new THREE.SphereGeometry(1, 16, 12);
+const FLASH = new THREE.SphereGeometry(1, 24, 16);
+const DOME_OPACITY = 0.5;
 const TRACER = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)]);
 
 // ---------- particles ----------
@@ -292,9 +313,9 @@ class Particles {
 
 // ---------- kart model ----------
 
-function buildKart(team) {
+function buildKart(team, look) {
   const root = new THREE.Group();
-  const {body, paint, wheels, fronts, head} = createRacer(team);
+  const {body, paint, wheels, fronts, head, dispose} = createRacer(team, look);
   const chrome = new THREE.MeshStandardMaterial({color:0xeff6ff,metalness:.25,roughness:.35});
   root.add(body);
 
@@ -359,7 +380,7 @@ function buildKart(team) {
   orbit.visible = false;
   root.add(orbit);
 
-  return { root, body, paint, wheels, fronts, head, contact, carry, carryCloth: cloth, shield, flames, ice, orbit, pitch: 0, spin: 0, lastX: 0, lastZ: 0, flash: 0, label: null };
+  return { root, body, paint, dispose, wheels, fronts, head, contact, carry, carryCloth: cloth, shield, flames, ice, orbit, pitch: 0, spin: 0, lastX: 0, lastZ: 0, flash: 0, label: null };
 }
 
 // ---------- world ----------
@@ -378,7 +399,8 @@ export class World {
     this.scene = new THREE.Scene();
     this.view = 0;
     this.scene.fog = ARENA === 'showdown' ? new THREE.Fog(HORIZON, 260, 820) : new THREE.Fog(HORIZON, 160, 520);
-    this.referenceView = new URLSearchParams(location.search).get('camera') !== 'classic';
+    this.referenceView = true;
+    this.shakeOn = true;
     this.cameraSpeed = 0;
     this.camera = new THREE.PerspectiveCamera(this.referenceView ? 60 : 70, window.innerWidth / window.innerHeight, 0.1, 1500);
     this.camera.position.set(-130, 50, 0);
@@ -402,7 +424,7 @@ export class World {
     this.karts = new Map();
     this.projs = new Map();
     this.mines = new Map();
-    this.icons = equipmentIcons(r, WEAPON_LIST);
+    this.sentries = new Map();
     this.aimDots = [];
     const dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false });
     for (let i = 0; i < 48; i++) {
@@ -417,14 +439,24 @@ export class World {
     this.scene.add(this.aimRing);
     this.armLen = 1;
     this.particles = new Particles(this.scene, 500);
-    this.skids = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.45, 0.9).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x2a2a3a, transparent: true, opacity: 0.32, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), 900);
-    this.skids.count = 0;
+    // Each skid quad starts at the previous tire edge, so both sides of a
+    // turn stay connected even when the outside wheel travels much farther.
+    const tracks = new THREE.BufferGeometry();
+    this.skidVertices = new THREE.BufferAttribute(new Float32Array(900 * 4 * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    tracks.setAttribute('position', this.skidVertices);
+    const triangles = [];
+    for (let i = 0; i < this.skidVertices.count; i += 4) triangles.push(i, i+2, i+1, i+1, i+2, i+3);
+    tracks.setIndex(triangles);
+    tracks.setDrawRange(0, 0);
+    const rubber = new THREE.MeshBasicMaterial({
+      color: 0x29233b, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2,
+    });
+    rubber.forceSinglePass = true;
+    this.skids = new THREE.Mesh(tracks, rubber);
     this.skidI = 0;
     this.skids.frustumCulled = false;
     this.scene.add(this.skids);
-    this._sm = new THREE.Matrix4();
-    this._sq = new THREE.Quaternion();
     this.flashes = [];
     this.tracers = [];
     this.freeFlashes = [];
@@ -809,6 +841,7 @@ export class World {
     cube.addGroup(0, 24, 0);
     cube.addGroup(24, 12, 1);
     this.boxObjs = boxSpots.map((b) => ({ x: b.x, y: b.y + 0.07, z: b.z, visible: true }));
+    this.boxCube = cube;
     this.boxCubes = new THREE.InstancedMesh(cube, [face, lid], boxSpots.length);
     this.boxCubes.castShadow = true;
     this.boxShades = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.8, 2.8).rotateX(-Math.PI / 2),
@@ -836,18 +869,18 @@ export class World {
 
   // ---------- dynamic objects ----------
 
-  ensureKart(id, team, name, isMe) {
+  ensureKart(id, team, name, isMe, look) {
     let k = this.karts.get(id);
     if (k && k.team === team) return k;
     if (k) this.removeKart(id);
-    k = buildKart(team);
+    k = buildKart(team, look);
     k.team = team;
     if (!isMe) {
       k.label = labelSprite(name, team === 'red' ? '#ffb0aa' : '#b5d2ff');
       k.label.position.y = 3.8;
       k.health = new THREE.Sprite(new THREE.SpriteMaterial({ color: TEAM_COLORS[team], depthWrite: false }));
-      k.health.center.x = 0;
-      k.health.position.set(-1.45,3.18,0);
+      k.health.center.x = 0.5;
+      k.health.position.y = 3.18;
       const track = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x25244a, depthWrite: false }));
       k.track = track;
       track.scale.set(3,0.29,1);
@@ -866,7 +899,7 @@ export class World {
     const k = this.karts.get(id);
     if (!k) return;
     this.scene.remove(k.root);
-    k.paint.dispose();
+    k.dispose();
     k.label?.material.map.dispose();
     k.label?.material.dispose();
     k.track?.material.dispose();
@@ -874,20 +907,50 @@ export class World {
     this.karts.delete(id);
   }
 
+  showEmote(id, index) {
+    const k = this.karts.get(id);
+    if (!k || !EMOTES[index]) return;
+    if (k.bubble) k.root.remove(k.bubble);
+    const [icon, word] = EMOTES[index];
+    k.bubble = this.spawnModel('emote:' + index, () => {
+      const map = canvasTex(256,144,(g) => {
+        g.fillStyle = '#132956';
+        g.beginPath(); g.roundRect(0,0,256,121,48); g.fill();
+        g.beginPath(); g.moveTo(102,112); g.lineTo(128,143); g.lineTo(154,112); g.fill();
+        g.fillStyle = 'white';
+        g.beginPath(); g.roundRect(7,7,242,107,42); g.fill();
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.font = '74px system-ui'; g.fillText(icon,62,60);
+        g.fillStyle = '#132956'; g.font = '900 44px system-ui'; g.fillText(word,172,62,122);
+      },false);
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({map,transparent:true,depthWrite:false}));
+      sprite.renderOrder = 3;
+      return sprite;
+    });
+    k.bubble.position.y = 5.65;
+    k.root.add(k.bubble);
+    k.emoteStart = performance.now();
+  }
+
   setEquipment(id, weapon, hp, fl) {
     const k = this.karts.get(id);
     if (!k) return;
-    if (k.health) k.health.scale.set(2.9 * hp / MAX_HP, 0.18, 1);
+    if (k.health) {
+      // Shift the sprite's own anchor, so the left edge lines up from every camera angle
+      const width = Math.max(0.01, 2.9 * hp / MAX_HP);
+      k.health.scale.set(width, 0.18, 1);
+      k.health.center.x = 1.45 / width;
+    }
     k.star = weapon === 'shield' && !!(fl & 128);
-    if ((fl & 8) || (fl & 32) || k.star) weapon = null;
+    // Secret pickups stay off the kart. Only the owner's badge shows them.
+    if ((fl & 8) || WEAPONS[weapon]?.secret) weapon = null;
     if (k.equipped === weapon) return;
     k.equipped = weapon;
     if (k.mount) k.body.remove(k.mount);
     k.mount = null;
     if (!weapon) return;
     k.mount = equipment(weapon);
-    const rear = weapon === 'mine' || weapon === 'orbit' || weapon === 'shield';
-    k.mount.position.set(0, rear ? 1.72 : 1.48, rear ? -1.46 : 1.52);
+    k.mount.position.set(0, 1.48, 1.52);
     k.body.add(k.mount);
   }
 
@@ -897,6 +960,12 @@ export class World {
   }
 
   aimGun(id, from, to) {
+    const sentry = this.sentries.get(id);
+    if (sentry) {
+      sentry.yaw = Math.atan2(to[0] - from[0], to[2] - from[2]);
+      sentry.aimT = 0.4;
+      return;
+    }
     const k = this.karts.get(id);
     if (k?.equipped === 'minigun') {
       k.mount.rotation.y = Math.atan2(to[0]-from[0], to[2]-from[2]) - k.root.rotation.y;
@@ -909,7 +978,18 @@ export class World {
     if (!k) return;
     const alive = !!(fl & 1);
     k.root.visible = alive;
-    if (!alive || !pose) return;
+    if (k.bubble) {
+      const t = (performance.now() - k.emoteStart) / EMOTE_MS;
+      if (t >= 1 || !alive) {
+        k.root.remove(k.bubble);
+        k.bubble = null;
+      } else {
+        const pop = Math.min(1,t*16,(1-t)*9);
+        k.bubble.scale.set(4.6*pop,2.59*pop,1);
+        k.bubble.position.y = (fl & 8 ? 6.4 : 5.55) + 0.24*t;
+      }
+    }
+    if (!alive || !pose) { k.skid = null; return; }
     k.root.position.set(pose.x, pose.y, pose.z);
     k.root.rotation.y = pose.yaw;
     if (k.equipped === 'cannon') k.mount.position.z = Math.min(1.52,k.mount.position.z + dt * 3);
@@ -931,23 +1011,25 @@ export class World {
     k.head.rotation.z += (lean * .21 - k.head.rotation.z) * Math.min(1,dt*10);
     k.head.rotation.y += (-lean * .4 - k.head.rotation.y) * Math.min(1,dt*10);
 
-    // Drift: sideways slip leaves skid marks and smoke under the rear wheels
-    const mvx = (pose.x - k.lastX) / Math.max(dt, 1e-3), mvz = (pose.z - k.lastZ) / Math.max(dt, 1e-3);
-    const slip = Math.abs(mvx * fz - mvz * fx);
-    const onGround = gf > -Infinity && Math.abs(pose.y - gf) < 0.4;
-    if (onGround && slip > 4 && slip < 60) {
-      // One mark per 0.8 units along the slide, so overlaps never build up to black
-      const gap = Math.hypot(pose.x - k.skidX, pose.z - k.skidZ), lay = !(gap <= 0.8);
-      if (lay) { k.skidX = pose.x; k.skidZ = pose.z; }
-      for (const side of [0.95, -0.95]) {
-        const wx = pose.x - fx * 1.1 + fz * side, wz = pose.z - fz * 1.1 - fx * side;
-        if (lay) this.addSkid(wx, pose.y + 0.05, wz, Math.atan2(mvx, mvz), gap < 3 ? gap / 0.9 : 1);
-        if (Math.random() < 0.35) this.particles.emit(wx, pose.y + 0.3, wz, rand(-1, 1), rand(0.5, 1.5), rand(-1, 1), 0.6, 0.5, 1.8, 0xe8ecf5, 0, 0.7);
+    // Use simulation velocity for slip, including frames between physics steps.
+    const moved = Math.hypot(pose.x - k.lastX, pose.z - k.lastZ);
+    const slip = Math.abs((pose.vx || 0) * fz - (pose.vz || 0) * fx);
+    if (k.contact.visible && slip > 1.6 && moved < 4) {
+      const gap = k.skid ? Math.hypot(pose.x - k.skid.x, pose.z - k.skid.z) : Infinity;
+      if (gap > 0.45) {
+        const next = { x: pose.x, z: pose.z, fx, fz, y: ground + 0.055 };
+        for (const side of [-1.15, 1.15]) {
+          if (gap < 4 && Math.abs(next.y - k.skid.y) < 0.9) this.addSkid(k.skid, next, side);
+          if (slip > 4 && Math.random() < 0.4) {
+            this.particles.emit(pose.x - fx * 1.1 + fz * side, pose.y + 0.3, pose.z - fz * 1.1 - fx * side,
+              rand(-1, 1), rand(0.5, 1.5), rand(-1, 1), 0.6, 0.5, 1.8, 0xe8ecf5, 0, 0.7);
+          }
+        }
+        k.skid = next;
       }
-    }
+    } else k.skid = null;
 
     // Wheels
-    const moved = Math.hypot(pose.x - k.lastX, pose.z - k.lastZ);
     const dir = (pose.x - k.lastX) * fx + (pose.z - k.lastZ) * fz >= 0 ? 1 : -1;
     if (moved < 5) k.spin += (moved / 0.46) * dir;
     k.lastX = pose.x; k.lastZ = pose.z;
@@ -996,13 +1078,18 @@ export class World {
     }
   }
 
-  addSkid(x, y, z, yaw, length = 1) {
-    this._sq.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-    this._sm.compose(new THREE.Vector3(x, y, z), this._sq, new THREE.Vector3(1, 1, length));
-    this.skids.setMatrixAt(this.skidI, this._sm);
-    this.skidI = (this.skidI + 1) % 900;
-    this.skids.count = Math.min(900, this.skids.count + 1);
-    this.skids.instanceMatrix.needsUpdate = true;
+  addSkid(from, to, side) {
+    const v = this.skidVertices;
+    let i = this.skidI;
+    for (const p of [from, to]) {
+      for (const offset of [side - 0.19, side + 0.19]) {
+        v.setXYZ(i++, p.x - p.fx * 1.1 + p.fz * offset, p.y, p.z - p.fz * 1.1 - p.fx * offset);
+      }
+    }
+    this.skidI = i % v.count;
+    v.needsUpdate = true;
+    const range = this.skids.geometry.drawRange;
+    range.count = Math.max(range.count, i / 4 * 6);
   }
 
   flashKart(id) {
@@ -1049,26 +1136,38 @@ export class World {
     const std = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, ...o });
     const glow = (c, r) => new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), new THREE.MeshBasicMaterial({ color: c }));
     const teamCol = team === this.myTeamIndex ? 0x64ff48 : 0xff2323;
-    if (kind === 'rocket' || kind === 'heavy') {
-      const s = kind === 'heavy' ? 2.1 : 1;
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * s, 0.22 * s, 1.2 * s, 8), std(kind === 'heavy' ? 0x8cca32 : 0xeeeeee, { metalness: 0.4 }));
-      body.rotation.x = Math.PI / 2;
-      g.add(body);
-      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.22 * s, 0.5 * s, 8), std(kind === 'heavy' ? 0xffd23f : 0xff3b2f));
-      nose.rotation.x = Math.PI / 2;
-      nose.position.z = 0.85 * s;
-      g.add(nose);
-      const tail = glow(0xffc04d, 0.3 * s);
-      tail.position.z = -0.7 * s;
+    if (kind === 'heavy') {
+      g.add(equipment('heavy'));
+      const tail = glow(0xffc04d, 0.5);
+      tail.position.z = -1.2;
+      g.add(tail);
+    } else if (kind === 'sentry') {
+      g.add(equipment('sentry'));
+    } else if (kind === 'rocket') {
+      // Black tip, red and white bands, red-orange base with mid and tail fins
+      const { tube, block, finish } = parts();
+      const orange = 0xff5a26;
+      tube(0x21233c, [0, 0, 0.8], [0, 0, 1.15], 0.22, 0.02);
+      tube(0xff3b2f, [0, 0, 0.45], [0, 0, 0.8], 0.22);
+      tube(0xf4f7ff, [0, 0, 0.05], [0, 0, 0.45], 0.22);
+      tube(0xff3b2f, [0, 0, -0.3], [0, 0, 0.05], 0.22);
+      tube(orange, [0, 0, -0.65], [0, 0, -0.3], 0.25, 0.22);
+      for (const [z, w] of [[0.1, 0.8], [-0.5, 1]]) {
+        block(orange, [0, 0, z], [w, 0.05, 0.28]);
+        block(orange, [0, 0, z], [0.05, w, 0.28]);
+      }
+      g.add(new THREE.Mesh(finish(), std(0xffffff, { vertexColors: true })));
+      const tail = glow(0xffc04d, 0.3);
+      tail.position.z = -0.7;
       g.add(tail);
     } else if (kind === 'bullet') {
       const m = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 5), new THREE.MeshBasicMaterial({ color: 0xffd84d }));
       m.rotation.x = Math.PI / 2;
       g.add(m);
     } else if (kind === 'frost') {
-      g.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 0), std(0xd8f6ff, { emissive: 0x4fc3ff, emissiveIntensity: 0.6 })));
+      g.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), std(0xf4fdff, { emissive: 0x9fe3ff, emissiveIntensity: 0.35 })));
     } else if (kind === 'shell') {
-      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.57, 12, 8), std(0x405761, { metalness: 0.6 })));
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.57, 12, 8), std(0x2c6158, { roughness: 0.7 })));
     } else if (kind === 'sticky') {
       g.add(equipment('sticky'));
       const light = glow(teamCol, 0.18);
@@ -1112,6 +1211,7 @@ export class World {
   }
 
   spark(x, y, z, frost) {
+    if (frost) this.dome(x, y, z, 2.6, 0x8fe3ff);
     for (let i = 0; i < 6; i++) {
       this.particles.emit(x, y, z, rand(-3, 3), rand(1, 4), rand(-3, 3), 0.3, 0.4, 0.9, frost ? 0xbfefff : 0xffe27a, 6, 1);
     }
@@ -1124,27 +1224,85 @@ export class World {
   }
 
   makeMine(team) {
-    const mine = team === this.myTeamIndex;
-    return this.spawnModel(`mine:${mine}`, () => {
-      const g = new THREE.Group();
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.9, 0.35, 14), new THREE.MeshStandardMaterial({ color: mine ? 0x42bb50 : 0xe53529, roughness: 0.6 }));
-      base.position.y = 0.18;
+    const friendly = team === this.myTeamIndex;
+    return this.spawnModel('mine:' + friendly, () => {
+      const { tube, finish } = parts();
+      addMine(tube,0,0,0,1,friendly ? 0x5bc556 : 0xf53531);
+      const base = new THREE.Mesh(finish(), new THREE.MeshStandardMaterial({vertexColors:true, roughness:0.5}));
       base.castShadow = true;
-      const light = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: mine ? 0xaaff60 : 0xff4225 }));
-      light.position.y = 0.42;
-      return g.add(base, light);
+      const light = new THREE.Mesh(new THREE.SphereGeometry(0.145, 8, 6),
+        new THREE.MeshBasicMaterial({color:0xffc6b5, toneMapped:false}));
+      light.position.y = 0.68;
+      return new THREE.Group().add(base, light);
     });
+  }
+
+  makeDecoy(team) {
+    const friendly = team === this.myTeamIndex, map = friendly ? TEX.friendDecoy : TEX.decoy;
+    return this.spawnModel('decoy:' + friendly, () => {
+      const crate = new THREE.Mesh(this.boxCube, [
+        new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.22 }),
+        friendly ? new THREE.MeshStandardMaterial({ color: 0xb4cc38 }) : this.boxCubes.material[1],
+      ]);
+      crate.castShadow = true;
+      const shade = new THREE.Mesh(this.boxShades.geometry, this.boxShades.material);
+      shade.position.y = 0.07;
+      return new THREE.Group().add(crate, shade);
+    });
+  }
+
+  makeSentry(team) {
+    const friendly = team === this.myTeamIndex;
+    return this.spawnModel('drone:' + friendly, () => sentryModel(friendly));
+  }
+
+  syncSentries(list) {
+    const seen = new Set();
+    for (const [id, x, y, z, team] of list) {
+      seen.add(id);
+      if (this.sentries.has(id)) continue;
+      const g = this.makeSentry(team);
+      g.position.set(x, y, z);
+      this.sentries.set(id, { g, y, age: 0, yaw: Math.random() * 6, aimT: 0 });
+    }
+    for (const [id, s] of this.sentries) if (!seen.has(id)) { this.scene.remove(s.g); this.sentries.delete(id); }
+  }
+
+  updateSentries(dt, t) {
+    for (const s of this.sentries.values()) {
+      s.age += dt;
+      s.aimT -= dt;
+      if (s.aimT <= 0) s.yaw += dt * 0.9; // look around while idle
+      const turn = Math.atan2(Math.sin(s.yaw - s.g.rotation.y), Math.cos(s.yaw - s.g.rotation.y));
+      s.g.rotation.y += turn * Math.min(1, dt * 12);
+      // Unfold from the ball, then hover
+      s.g.scale.setScalar(Math.min(1, 0.4 + s.age * 2.4));
+      s.g.position.y = s.y + Math.sin(t * 2.4 + s.yaw * 0.1) * 0.12;
+      s.g.getObjectByName('rotor').rotation.y += dt * 19;
+    }
   }
 
   syncMines(list) {
     const seen = new Set();
-    for (const [id, x, y, z, team, armed] of list) {
+    for (const [id, x, y, z, team, armed, decoy] of list) {
       seen.add(id);
       let m = this.mines.get(id);
+      if (!m && decoy) {
+        m = { g: this.makeDecoy(team), decoy: true, y };
+        m.g.position.set(x, y, z);
+        this.mines.set(id, m);
+      }
       if (!m) {
         const g = this.makeMine(team);
         g.position.set(x, y, z);
-        m = { g, light: g.children[1] };
+        // Match the slope without tilting mines across a platform edge.
+        const slope = (dx,dz) => {
+          const dy = groundAt(x+dx,z+dz,y) - y;
+          return Math.abs(dy) < 0.3 ? dy/0.5 : 0;
+        };
+        g.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),
+          new THREE.Vector3(-slope(0.5,0),1,-slope(0,0.5)).normalize());
+        m = { g, light: g.children[1], enemy: team !== this.myTeamIndex };
         this.mines.set(id, m);
       }
       m.armed = armed;
@@ -1152,18 +1310,25 @@ export class World {
     for (const [id, m] of this.mines) if (!seen.has(id)) { this.scene.remove(m.g); this.mines.delete(id); }
   }
 
-  explosion(x, y, z, r = 5) {
-    const flash = this.freeFlashes.pop() || new THREE.Mesh(FLASH,
-      new THREE.MeshBasicMaterial({ color: 0xffb03a, transparent: true, opacity: 0.9, depthWrite: false }));
+  // Translucent dome that grows to the blast radius
+  dome(x, y, z, r, color) {
+    const flash = this.freeFlashes.pop() || new THREE.Mesh(FLASH, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
+    flash.material.color.setHex(color);
+    flash.material.opacity = DOME_OPACITY;
     flash.scale.setScalar(r * 0.3);
     flash.position.set(x, y, z);
     this.scene.add(flash);
     this.flashes.push({ m: flash, t: 0, r });
-    const n = Math.round(10 + r * 4);
+  }
+
+  explosion(x, y, z, r = 5) {
+    this.dome(x, y, z, r, 0xffcf14);
+    // Puffs burn from yellow to orange, with a little smoke
+    const n = Math.round(8 + r * 2.5);
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, s = rand(3, 10);
-      const col = [0xffd166, 0xff8c42, 0xff5a36, 0x666666][i % 4];
-      this.particles.emit(x, y + 0.5, z, Math.cos(a) * s, rand(2, 10), Math.sin(a) * s, rand(0.5, 1.0), rand(0.8, 1.6), rand(2.5, 4.5), col, 8, 0.95);
+      const a = Math.random() * Math.PI * 2, s = rand(0.5, 1) * r * 0.9;
+      const col = [0xffe21f, 0xffc414, 0xff9a2e, 0x7d6a4c][i % 4];
+      this.particles.emit(x, y + 0.4, z, Math.cos(a) * s, rand(1, 5), Math.sin(a) * s, rand(0.5, 1.0), rand(0.9, 1.6), rand(2.2, 3.8), col, 2, 0.95);
     }
     if (this.focus) {
       const d = Math.hypot(x - this.focus.x, z - this.focus.z);
@@ -1200,13 +1365,14 @@ export class World {
       this.karts.delete(id);
     }
     for (const kind of WEAPON_LIST) {
+      if (WEAPONS[kind].secret) continue;
       const m = equipment(kind);
       this.scene.add(m);
       temp.push(m);
     }
     for (const team of [this.myTeamIndex, -1]) {
       for (const kind of PROJ_KINDS) temp.push(this.makeProj(kind, team));
-      temp.push(this.makeMine(team));
+      temp.push(this.makeMine(team), this.makeSentry(team), this.makeDecoy(team));
     }
     this.explosion(0, 0, 0, 1);
     this.tracer([0, 0, 0], [0, 1, 1]);
@@ -1227,6 +1393,13 @@ export class World {
     this.freeFlashes.push(this.flashes.pop().m);
     this.freeTracers.push(this.tracers.pop().line);
     for (const p of this.particles.pool) p.life = 0;
+  }
+
+  // auto adapts to the machine, high is native resolution, low is for weak GPUs
+  setQuality(quality) {
+    const dpr = window.devicePixelRatio;
+    this.pace = { ms: 0, n: 0, before: 0, from: 0, done: quality !== 'auto', slow: quality === 'low' };
+    this.renderer.setPixelRatio(Math.min(dpr, quality === 'high' ? 2 : quality === 'low' ? 1 : MAX_PIXEL_RATIO));
   }
 
   // Lower the resolution in steps while frames run slow. If a step does not help,
@@ -1269,7 +1442,7 @@ export class World {
       if (r.stuck) {
         r.g.position.set(r.x, r.y, r.z);
         const light = r.g.getObjectByName('light');
-        if (light) light.visible = Math.sin(t * 16) > 0;
+        if (light) light.visible = Math.sin(t * (r.stuck > 1 ? 60 : 16)) > 0;
         continue;
       }
       const e = Math.min(0.15, (now - r.t) / 1000);
@@ -1277,7 +1450,9 @@ export class World {
       r.g.position.set(x, y, z);
       r.g.rotation.y = Math.atan2(r.vx, r.vz);
       if (r.kind === 'rocket' || r.kind === 'heavy') {
-        if (Math.random() < 0.9) this.particles.emit(x, y, z, rand(-0.5, 0.5), rand(0.3, 1.2), rand(-0.5, 0.5), 0.6, r.kind === 'heavy' ? 1 : 0.4, r.kind === 'heavy' ? 3 : 1.6, 0xdddddd, 0, 0.7);
+        if (Math.random() < 0.9) this.particles.emit(x, y, z, rand(-0.5, 0.5), rand(0.3, 1.2), rand(-0.5, 0.5), 0.6, r.kind === 'heavy' ? 1 : 0.4, r.kind === 'heavy' ? 3 : 1.6, 0xb9b4b8, 0, 0.7);
+        // Orange at the nozzle, then the grey smoke above lingers
+        this.particles.emit(x - r.vx * 0.02, y, z - r.vz * 0.02, 0, 0.3, 0, 0.22, r.kind === 'heavy' ? 1.1 : 0.5, 0.4, 0xff8a26, 0, 0.9);
       } else if (r.kind === 'frost') {
         r.g.rotation.x += dt * 9;
         if (Math.random() < 0.8) this.particles.emit(x, y, z, rand(-0.4, 0.4), rand(-0.2, 0.6), rand(-0.4, 0.4), 0.45, 0.4, 1.1, 0xcff4ff, 0, 0.8);
@@ -1285,15 +1460,22 @@ export class World {
         this.particles.emit(x, y, z, 0, 0.4, 0, 0.4, 0.3, 0.8, 0xbbbbbb, 0, 0.5);
       }
     }
-    for (const m of this.mines.values()) m.light.visible = !m.armed || Math.sin(t * 10) > 0;
+    for (const m of this.mines.values()) {
+      if (m.decoy) {
+        const crate = m.g.children[0];
+        crate.position.y = 1.53 + Math.sin(t * 2) * 0.15;
+        crate.rotation.y = t * 0.85;
+      } else m.light.visible = !!m.armed && m.enemy && Math.sin(t * 10) > 0; // only a threat blinks
+    }
+    this.updateSentries(dt, t);
 
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       const f = this.flashes[i];
       f.t += dt;
-      const k = f.t / 0.4;
+      const k = f.t / 0.55;
       if (k >= 1) { this.scene.remove(f.m); this.freeFlashes.push(f.m); this.flashes.splice(i, 1); continue; }
-      f.m.scale.setScalar(f.r * (0.3 + k * 0.9));
-      f.m.material.opacity = 0.9 * (1 - k);
+      f.m.scale.setScalar(f.r * (1 - 0.7 * (1 - k) ** 3));
+      f.m.material.opacity = DOME_OPACITY * (1 - k);
     }
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tr = this.tracers[i];
@@ -1325,7 +1507,7 @@ export class World {
       if (cam.near !== .25) { cam.near = .25; cam.updateProjectionMatrix(); }
       let dy = focus.yaw - this.camYaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      this.camYaw += dy * Math.min(1, dt * 5);
+      this.camYaw += dy * (1 - Math.exp(-dt * 3.9));
       let reference;
       if (this.referenceView) {
         const speed = Math.min(1, Math.hypot(focus.vx || 0, focus.vz || 0) / MAX_SPEED);
@@ -1345,8 +1527,9 @@ export class World {
       else cam.position.lerp(desired, Math.min(1, dt * 8));
       const look = new THREE.Vector3(focus.x + Math.sin(this.camYaw) * 5, focus.y + (reference?.aimHeight ?? 1.4), focus.z + Math.cos(this.camYaw) * 5);
       if (this.shake > 0) {
-        look.x += rand(-1, 1) * this.shake * 0.6;
-        look.y += rand(-1, 1) * this.shake * 0.6;
+        const kick = this.shakeOn ? this.shake * 0.6 : 0;
+        look.x += rand(-1, 1) * kick;
+        look.y += rand(-1, 1) * kick;
         this.shake = Math.max(0, this.shake - dt * 2.5);
       }
       cam.lookAt(look);

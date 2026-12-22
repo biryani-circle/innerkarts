@@ -1,6 +1,6 @@
 import { stepKart, collideKarts } from '../../shared/physics.js';
 
-const neutral = { throttle: 0, steer: 0, drift: false };
+const neutral = { throttle: 0, steer: 0 };
 
 // One 30 Hz command spans two 60 Hz simulation steps. A partial pair stays
 // local until both steps have run. Replaying never repeats audio or fire edges.

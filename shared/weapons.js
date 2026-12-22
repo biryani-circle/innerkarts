@@ -1,38 +1,53 @@
 // Shared by the equipment display, bots and authoritative simulation.
 // count is the number of volleys, rounds, drops or seconds shown in the badge.
+// Opponents cannot see a secret pickup on the kart until it is used.
+// weight follows the wiki's rarity: common 6, uncommon 4, rare 2, very rare 1.
 // A single activation with multiple simultaneous projectiles has no badge.
 import { groundAt, solidAt } from './map.js';
 
 export const WEAPONS = {
-  heavy:   { family: 'shot', count: 1, weight: 2, label: 'Nuke', unit: 'Wide blast' },
-  rocket:  { family: 'shot', count: 1, weight: 3, label: 'Rockets', unit: 'Three in parallel' },
-  frost:   { family: 'shot', count: 1, weight: 2, label: 'Snowball Blaster', unit: 'Freeze, then ram' },
-  burst:   { family: 'seq', count: 9, weight: 3, label: 'Bullets', unit: 'Steer the burst' },
-  minigun: { family: 'seq', count: 175, weight: 2, label: 'Machine Gun', unit: 'Auto-targets nearby karts' },
-  mine:    { family: 'seq', count: 3, weight: 2, label: 'Mines', unit: 'Drop behind you' },
-  orbit:   { family: 'seq', count: 6, weight: 2, label: 'Spiky-Go-Round', unit: 'Ram opponents' },
-  sticky:  { family: 'lob', count: 1, weight: 2, label: 'Lob-Grenuke', unit: 'Hold to aim · auto at full power', autoAt: 0.8 },
-  cannon:  { family: 'lob', count: 1, weight: 2, label: 'Cannonballs', unit: 'Hold for range · steer to spread' },
-  shield:  { family: 'seq', count: 5, weight: 1, label: 'Invincibility', unit: 'Ram opponents' },
+  heavy:   { family: 'shot', count: 1, weight: 4, label: 'Nuke', unit: 'Wide blast' },
+  rocket:  { family: 'shot', count: 1, weight: 6, label: 'Rockets', unit: 'Spread out over distance' },
+  frost:   { family: 'shot', count: 1, weight: 4, label: 'Snowball Blaster', unit: 'Freeze, then ram' },
+  burst:   { family: 'seq', count: 9, weight: 6, label: 'Bullets', unit: 'Steer the burst' },
+  minigun: { family: 'seq', count: 175, weight: 6, label: 'Machine Gun', unit: 'Auto-targets nearby karts' },
+  mine:    { family: 'seq', secret: true, count: 3, weight: 4, label: 'Mines', unit: 'Drop behind you' },
+  orbit:   { family: 'seq', secret: true, count: 6, weight: 2, label: 'Spiky-Go-Round', unit: 'Ram opponents' },
+  sticky:  { family: 'lob', count: 1, weight: 4, label: 'Lob-Grenuke', unit: 'Hold to aim · auto at full power', autoAt: 0.8, reach: 0.52 },
+  cannon:  { family: 'lob', count: 1, weight: 6, label: 'Cannonballs', unit: 'Hold for range · steer to spread' },
+  shield:  { family: 'seq', secret: true, count: 5, weight: 1, label: 'Invincibility', unit: 'Ram opponents' },
+  decoy:   { family: 'shot', secret: true, count: 1, weight: 1, label: 'Fake Loot Box', unit: 'Drop behind you' },
+  sentry:  { family: 'lob', count: 1, weight: 2, label: 'Lob Sentry', unit: 'Hold for range · guards the spot' },
 };
 export const WEAPON_LIST = Object.keys(WEAPONS);
 export const MAX_HP = 100;
 export const LOB_GRAVITY = 36;
 
-// Direct hits and area damage are separate. Speeds and distances use arena units.
+// Direct hits and area damage are separate. splash is [close, at the blast edge].
+// Speeds and distances use arena units.
 export const PROJ = {
   bullet: { speed: 100, grav: 0, life: 1.25, r: 1.5, dmg: 7, blast: 0 },
-  rocket: { speed: 82, grav: 0, life: 5, r: 1.7, dmg: 50, splash: 25, blast: 4.5 },
-  heavy:  { speed: 55, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, splash: 50, blast: 10 },
-  frost:  { speed: 66, grav: 0, life: 0.55, r: 1.9, dmg: 10, blast: 0, freeze: 3000 },
-  shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: 40, splash: 40, blast: 7.6 },
-  sticky: { grav: LOB_GRAVITY, life: 4, r: 1.6, dmg: MAX_HP, splash: MAX_HP, blast: 12, stick: true },
+  rocket: { speed: 82, grav: 0, life: 5, r: 1.7, dmg: 50, splash: [25, 10], blast: 4.5 },
+  heavy:  { speed: 55, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, splash: [50, 10], blast: 10, wreck: true },
+  frost:  { speed: 52, grav: 0, life: 1.4, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
+  shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, splash: [45, 9], blast: 7.6 },
+  sticky: { grav: LOB_GRAVITY, life: 4, r: 1.6, dmg: MAX_HP, splash: [80, 16], blast: 10, stick: true, core: 2.5, wreck: true },
+  sentry: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0 },
 };
-export const MINE = { dmg: MAX_HP, splash: 50, blast: 5 };
+export const MINE = { dmg: MAX_HP, splash: [40, 20], blast: 5 };
+export const DECOY = { dmg: MAX_HP, splash: [5, 2], blast: 5 };
+// A kart wrecked by a Nuke or Lob-Grenuke explodes and takes nearby teammates with it.
+export const WRECK = { dmg: MAX_HP, splash: [MAX_HP, MAX_HP], blast: 4.5, wreck: true };
+export const STICKY = { armMs: 400, fuseMs: 3000, alarmMs: 250, trigger: 4.5 };
+export const TRAP_ARM_MS = 200;
+// Hovers where the ball lands and tracks the nearest visible enemy.
+export const SENTRY = { lifeMs: 10000, startMs: 500, rate: 30, range: 30, height: 2.6 };
 export const PROJ_KINDS = Object.keys(PROJ);
 
 export const CHARGE_FULL = 1.2;
-export const chargePower = (heldS, weapon) => Math.min(1, Math.max(0, heldS / (WEAPONS[weapon]?.autoAt ?? CHARGE_FULL)));
+export const chargeFraction = (heldS, weapon) => Math.min(1, Math.max(0, heldS / (WEAPONS[weapon]?.autoAt ?? CHARGE_FULL)));
+// The Lob-Grenuke has the shortest reach, a little under half the cannon's.
+export const chargePower = (heldS, weapon) => chargeFraction(heldS, weapon) * (WEAPONS[weapon]?.reach ?? 1);
 
 // Same range from a moving or stationary kart. A tap drops the volley close
 // to the muzzle. Each subsequent ball uses the kart's current pose.

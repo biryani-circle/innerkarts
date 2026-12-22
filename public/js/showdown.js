@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { W, FLAG_HEIGHT, DECK_HEIGHT, APRON_JOIN } from '../../shared/showdown.js';
+import { W, FLAG_HEIGHT, DECK_HEIGHT, hasApproach } from '../../shared/showdown.js';
 import { topAt } from '../../shared/surfaces.js';
 import { arenaMaterial } from './arena-lighting.js';
 
@@ -57,23 +57,12 @@ function builder() {
   return { face, geometry };
 }
 
-const joinVertex = ([x]) => Math.abs(Math.abs(x) - APRON_JOIN * W) < 1e-5;
-
-// Offset an outline inward. The flag apron is cut in two at the start of its
-// incline, and offsets there slide along the cut so both halves still meet.
 function inset(p, r) {
-  const path = p.points.map(([x, z], i) => {
+  return p.points.map(([x, z], i) => {
     const a = p.edges.at(i - 1),
       b = p.edges[i];
     const d = r / (1 + a.nx * b.nx + a.nz * b.nz);
     return [x + (a.nx + b.nx) * d, z + (a.nz + b.nz) * d];
-  });
-  if (p.kind !== 'apron' || !r) return path;
-  return path.map(([x, z], i) => {
-    if (!joinVertex(p.points[i])) return [x, z];
-    const [X, Z] = path.at(joinVertex(p.points.at(i - 1)) ? (i + 1) % path.length : i - 1);
-    const seam = p.points[i][0];
-    return [seam, z + ((Z - z) * (seam - x)) / (X - x)];
   });
 }
 
@@ -182,7 +171,6 @@ function drawSolid(solid, paint, p) {
   const slope = topNormal(p);
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % count;
-    if (kind === 'apron' && joinVertex(p.points[i]) && joinVertex(p.points[j])) continue;
     const tilt = (n, a) => (a > 1.57 ? slope : [n[0] * Math.cos(a), Math.sin(a), n[2] * Math.cos(a)]);
     for (let k = 1; k < layers.length; k++) {
       const [A, B] = normals[i],
@@ -240,7 +228,6 @@ function band(paint, p, r, R, tint, y) {
   const inner = inset(p, r),
     outer = inset(p, R);
   inner.forEach(([x, z], i) => {
-    if (p.kind === 'apron' && joinVertex(p.points[i]) && joinVertex(p.points.at(i - 1))) return;
     const [X, Z] = inner.at(i - 1),
       [a, b] = outer[i],
       [c, d] = outer.at(i - 1);
@@ -544,8 +531,8 @@ function drawGroundPaint(paint, platforms) {
         ],
         0.28,
       );
-      for (let x = 13; x < 48; x += 3) track([[x, 44.85], [x + 1.7, 44.85]], 0.24, 0xffeafa, bridgeY);
-      for (let x = 13; x < 60; x += 3) track([[x, 50.15], [x + 1.7, 50.15]], 0.24, 0xffeafa, bridgeY);
+      if (hasApproach(s, d)) for (let x = 5; x < 48; x += 3) track([[x, 44.85], [x + 1.7, 44.85]], 0.24, 0xffeafa, bridgeY);
+      if (hasApproach(s, d)) for (let x = 5; x < 60; x += 3) track([[x, 50.15], [x + 1.7, 50.15]], 0.24, 0xffeafa, bridgeY);
       // Neck arrows lead out to the bridge
       for (const z of [27, 29.4, 31.8])
         poly(
@@ -559,32 +546,14 @@ function drawGroundPaint(paint, platforms) {
           0xc689f6,
         );
       // Checker strip along the full top of each home bank.
-      for (let i = 0; i < 15; i++) for (let j = 0; j < 2; j++) {
+      if (hasApproach(s, d)) for (let i = 0; i < 15; i++) for (let j = 0; j < 2; j++) {
         const u = 65 + i, v = 16 + j;
         poly([[u,v],[u+1,v],[u+1,v+1],[u,v+1]], deckY, (i+j)%2 ? violet : 0xffffff);
       }
       track([[14.5, 14.65], [25, 14.65]], 0.3);
-      // Checkered thresholds fill only the openings between columns
-      for (const [z, n] of [
-        [0, 3],
-        [7.6, 6],
-      ])
-        for (let i = 0; i < n; i++)
-          for (let j = 0; j < 2; j++) {
-            const x = 65.4 + j * 0.8,
-              v = z + i * 0.8;
-            poly(
-              [
-                [x, v],
-                [x + 0.8, v],
-                [x + 0.8, v + 0.8],
-                [x, v + 0.8],
-              ],
-              deckY,
-              (i + j) % 2 ? violet : 0xffffff,
-            );
-          }
-      for (const x of [71, 74.4, 77.8]) chevron(x, 0, deckY, team.light, 3.6);
+      // Pale stripe across the raised lip, with a painted X behind the pillars.
+      poly([[65,0],[65.65,0],[65.65,15.9],[65,15.9]], deckY, team.trim);
+      for (const side of signs) track([[74,0],[74+side*3.8,4]], 1.9, team.light, deckY);
       // Ladder cut between the triangular barriers
       const o = 1.15;
       for (const q of [-o, o])
@@ -608,6 +577,7 @@ function drawGroundPaint(paint, platforms) {
       }
       for (const x of [28.4, 32.2, 36]) for (const side of signs) chevron(x, 8, lift, gold, 3.8, side);
 
+      if (!hasApproach(s, d)) continue;
       // Lightning crest, scaled to clear the wing trim and the outer rail
       const k = 0.85,
         cx = 56 * s * W,

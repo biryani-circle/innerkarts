@@ -3,6 +3,7 @@ export class Sfx {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.volume = 0.7;
   }
 
   init() {
@@ -11,7 +12,7 @@ export class Sfx {
     if (!AC) return;
     const ctx = (this.ctx = new AC());
     this.master = ctx.createGain();
-    this.master.gain.value = 0.5;
+    this.applyVolume();
     this.master.connect(ctx.destination);
 
     this.eng = ctx.createOscillator();
@@ -30,9 +31,20 @@ export class Sfx {
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   }
 
+  // 70% matches the original loudness
+  applyVolume() {
+    if (this.master) this.master.gain.value = this.muted ? 0 : (this.volume * 0.5) / 0.7;
+  }
+
+  setVolume(v) {
+    this.volume = v;
+    this.muted = false;
+    this.applyVolume();
+  }
+
   toggleMute() {
     this.muted = !this.muted;
-    if (this.master) this.master.gain.value = this.muted ? 0 : 0.5;
+    this.applyVolume();
     return this.muted;
   }
 
@@ -92,10 +104,11 @@ export class Sfx {
       case 'alarm': [700, 500, 700, 500].forEach((f, i) => this.tone(f, 0.12, 'square', 0.1 * vol, 0, i * 0.13)); break;
       case 'capture': [523, 659, 784, 1046, 784, 1046].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.2 * vol, 0, i * 0.1)); break;
       case 'land': this.noise(0.12, 500, 0.15 * vol); break;
-      case 'heavy': this.noise(0.7, 1400, 0.45 * vol); this.tone(120, 0.6, 'sawtooth', 0.12 * vol, 50); break;
+      case 'heavy': this.noise(0.5, 700, 0.14 * vol); this.tone(110, 0.4, 'sine', 0.1 * vol, 55); break;
       case 'frost': this.tone(1800, 0.25, 'sine', 0.12 * vol, 900); this.noise(0.2, 6000, 0.08 * vol); break;
       case 'shatter': this.noise(0.35, 7000, 0.3 * vol); [2200, 1700, 2600].forEach((f, i) => this.tone(f, 0.12, 'triangle', 0.08 * vol, 0, i * 0.04)); break;
       case 'saw': this.tone(90, 0.5, 'sawtooth', 0.1 * vol, 220); break;
+      case 'beep': [0, 0.08, 0.16].forEach((at) => this.tone(1500, 0.05, 'square', 0.12 * vol, 0, at)); break;
       case 'lob': this.tone(220, 0.18, 'sine', 0.2 * vol, 110); this.noise(0.12, 900, 0.15 * vol); break;
       case 'charge': this.tone(300, 1.2, 'triangle', 0.06 * vol, 900); break;
     }

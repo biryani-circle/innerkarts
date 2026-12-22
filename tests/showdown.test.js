@@ -14,7 +14,7 @@ import {
   groundAt,
   solidAt,
 } from '../shared/map.js';
-import { W } from '../shared/showdown.js';
+import { W, FLAG_HEIGHT, DECK_HEIGHT } from '../shared/showdown.js';
 import { newKart, stepKart } from '../shared/physics.js';
 import { lineClear } from '../server/bots.js';
 import { buildShowdown, railChains } from '../public/js/showdown.js';
@@ -32,9 +32,22 @@ arena('all spawn points, objectives, pickups and bot waypoints are on playable s
   assert.equal(flagBases.red.y, flagBases.blue.y);
 });
 
-arena('every bot route is connected and safe in both directions', () => {
+arena('all bot waypoints are reachable and one-way drops land on playable ground', () => {
   const adj = waypoints.map(() => []);
-  for (const [a, b] of wpEdges) {
+  for (const [a, b, lane, transition] of wpEdges) {
+    if (transition === 'drop') {
+      const p = waypoints[a], q = waypoints[b];
+      const k = newKart(p.x, p.y, p.z, Math.atan2(q.x - p.x, q.z - p.z));
+      assert.ok(p.y > q.y);
+      for (let i = 0; i < 210 && k.y !== q.y; i++) {
+        stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+        assert.ok(!blocked(k.x, k.z, k.y));
+      }
+      assert.equal(k.y, q.y);
+      assert.ok(k.grounded);
+      adj[a].push(b);
+      continue;
+    }
     for (const [u, v] of [
       [a, b],
       [b, a],
@@ -45,12 +58,14 @@ arena('every bot route is connected and safe in both directions', () => {
       adj[u].push(v);
     }
   }
-  const visited = new Set([0]);
-  for (const id of visited) for (const next of adj[id]) visited.add(next);
-  assert.equal(visited.size, waypoints.length);
+  for (const start of adj.keys()) {
+    const visited = new Set([start]);
+    for (const id of visited) for (const next of adj[id]) visited.add(next);
+    assert.equal(visited.size, waypoints.length);
+  }
 });
 
-arena('drive both ways across every ramp, through each cut and between the front pillars', () => {
+arena('drive both ways across every ramp and through both cuts', () => {
   for (const s of [-1, 1])
     for (const d of [-1, 1]) {
       for (const pair of [
@@ -70,17 +85,14 @@ arena('drive both ways across every ramp, through each cut and between the front
           [62, 19.5],
           [45, 2.5],
         ],
-        [
-          [75, 0],
-          [52, 0],
-        ],
       ]) {
+        if (s === d && pair[0][1] > 28) continue;
         for (const [[x, z], [X, Z]] of [pair, pair.slice().reverse()]) {
           const k = newKart(x * s * W, 100, z * d * W, Math.atan2((X - x) * s, (Z - z) * d));
           k.y = groundAt(k.x, k.z, 100);
           let reached = false;
           for (let i = 0; i < 360; i++) {
-            stepKart(k, { throttle: 1, steer: 0, drift: false }, 1 / 60);
+            stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
             assert.ok(k.grounded, JSON.stringify({ pair, k }));
             if (Math.hypot(X * s * W - k.x, Z * d * W - k.z) < 0.45) {
               reached = true;
@@ -96,9 +108,9 @@ arena('drive both ways across every ramp, through each cut and between the front
 arena('cover, rails and angled lane boundaries have matching collision and render data', () => {
   assert.equal(solidAt(48 * W, 1, 16 * W), true);
   assert.equal(solidAt(48 * W, 1, 6 * W), false);
-  assert.equal(blocked(68 * W, 0, 2.35 * W), false);
-  assert.ok(blocked(68 * W, 5 * W, 2.35 * W));
-  assert.ok(blocked(34 * W, 51 * W, 3 * W));
+  assert.equal(blocked(68 * W, 0, DECK_HEIGHT * W), false);
+  assert.ok(blocked(68 * W, 5 * W, DECK_HEIGHT * W));
+  assert.ok(blocked(-34 * W, 51 * W, 3 * W));
   const mesh = buildShowdown(new Scene(), platforms, walls);
   const { position, color } = mesh.geometry.attributes;
   assert.ok(position.count > 0 && position.count % 3 === 0);
@@ -107,14 +119,49 @@ arena('cover, rails and angled lane boundaries have matching collision and rende
   assert.ok(color.array.every(Number.isFinite));
 });
 
-arena('the lower flag platform meets the deck through a smooth incline on both sides', () => {
-  for (const sign of [-1, 1]) {
-    const height = (x) => groundAt(sign * x * W, 0, 100) / W;
-    assert.ok(Math.abs(height(55) - 1.75) < 1e-6);
-    assert.equal(height(64) > height(62), true);
-    assert.ok(Math.abs(height(66) - 2.35) < 1e-6);
-    for (let x = 60; x <= 66; x += 0.05) assert.ok(Math.abs(height(x) - height(x + 0.05)) < 0.01);
+arena('one bank and purple bridge per base, on opposite sides with the unused openings closed', () => {
+  for (const kind of ['bridge', 'bank', 'access']) assert.equal(platforms.filter(p => p.kind === kind).length, 2);
+  for (const s of [-1, 1]) {
+    assert.equal(groundAt(35*s*W, -47*s*W, 100), 3*W);
+    assert.equal(groundAt(35*s*W, 47*s*W, 100), -Infinity);
+    assert.equal(groundAt(74*s*W, 23*s*W, 100), 0);
+    assert.ok(blocked(56*s*W, 34*s*W, 0));
+    assert.ok(blocked(-4*s*W, -47*s*W, 3*W));
   }
+});
+
+arena('the flat flag triangle meets a reverse-climbable lip at the pillars', () => {
+  for (const s of [-1, 1]) {
+    for (const x of [48, 55, 61, 64.9]) assert.equal(groundAt(s*x*W, 0, 100), groundAt(0, 0, 100));
+    assert.equal(groundAt(66*s*W, 0, 100), DECK_HEIGHT*W);
+    for (const z of [0, -10, 10]) for (const throttle of [1,-1]) {
+      const k = newKart(62*s*W, FLAG_HEIGHT*W, z*W, s*throttle*Math.PI/2);
+      for (let i=0; i<110; i++) {
+        stepKart(k, {throttle, steer:0}, 1/60);
+        assert.ok(!blocked(k.x, k.z, k.y));
+      }
+      if (throttle === 1) {
+        assert.equal(k.y, FLAG_HEIGHT*W);
+        assert.ok(s*k.x < 65*W);
+      } else {
+        assert.equal(k.y, DECK_HEIGHT*W);
+        assert.ok(s*k.x > 68*W);
+      }
+    }
+  }
+});
+
+arena('glancing hits slide along the diagonal flag wall and head-on hits stop at the wing', () => {
+  const k = newKart(53*W, 0, 10*W, Math.PI * 0.35);
+  for (let i = 0; i < 95; i++) {
+    stepKart(k, {throttle:1, steer:0}, 1/60);
+    assert.ok(!blocked(k.x, k.z, k.y));
+    assert.equal(k.y, 0);
+  }
+  assert.ok(k.x > 58*W && k.vx > 6 && k.vz > 6);
+  const nose = newKart(48*W,0,26*W,Math.PI);
+  for (let i=0; i<100; i++) stepKart(nose, {throttle:1,steer:0},1/60);
+  assert.ok(nose.z > 21.5*W && Math.abs(nose.vz) < 0.1);
 });
 
 arena('rails join into continuous barriers', () => {
@@ -170,6 +217,7 @@ arena('floor markings never overlap at the same height', () => {
 arena('sliding off either side of a ramp and reversing never puts a kart inside the wall', () => {
   for (const s of [-1, 1]) for (const d of [-1, 1]) {
     for (const [x,z,yaw] of [[19,13.95,0], [23,13.95,0], [65.05,22,-Math.PI/2], [79.95,24,Math.PI/2]]) {
+      if (x > 65 && s === d) continue;
       const k = newKart(s*x*W,groundAt(s*x*W,d*z*W,100),d*z*W,Math.atan2(s*Math.sin(yaw),d*Math.cos(yaw)));
       for (let i=0; i<125; i++) {
         stepKart(k,{throttle:i<9?1:-1,steer:0},1/60);
@@ -192,4 +240,34 @@ arena('lower side passages have clearance below the podium and solid ramp flanks
       assert.equal(k.y,0);
     }
   }
+});
+
+arena('from the lower court, only the small side triangles can be climbed in reverse', () => {
+  for (const s of [-1, 1])
+    for (const d of [-1, 1]) {
+      for (const [x, z, X, Z, top] of [
+        [38, 14, 46, 14, 0.5],
+        [41.52, 14, 46, 14, 0.5], // From rest against the edge.
+        [53, 11, 49, 15, 0.5], // Diagonal approach.
+        [43, 0, 49, 0, 0], // Rounded tip of the flag platform.
+        [48, 25, 48, 18, 0.5],
+        [55, 12, 55, 5, 0],
+      ]) {
+        for (const throttle of [-1, 1]) {
+          const yaw = Math.atan2((X - x) * s * throttle, (Z - z) * d * throttle);
+          const k = newKart(x * s * W, 0, z * d * W, yaw);
+          for (let i = 0; i < 125; i++) {
+            stepKart(k, { throttle, steer: 0 }, 1 / 60);
+            assert.ok(!blocked(k.x, k.z, k.y), JSON.stringify(k));
+            if (Math.hypot(k.x - X * s * W, k.z - Z * d * W) < 0.35) break;
+          }
+          if (throttle === 1 || top === 0) assert.equal(k.y, 0);
+          else {
+            assert.ok(Math.hypot(k.x - X * s * W, k.z - Z * d * W) < 0.35, JSON.stringify(k));
+            assert.equal(k.y, top * W);
+            assert.equal(k.grounded, true);
+          }
+        }
+      }
+    }
 });

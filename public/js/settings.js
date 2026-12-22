@@ -1,0 +1,44 @@
+// Player preferences: saved in the browser, edited in the Escape window.
+const KEY = 'innerkarts-settings';
+const defaults = { volume: 70, quality: 'auto', camera: 'far', shake: true, minimap: true };
+const allowed = { quality: ['auto', 'high', 'low'], camera: ['far', 'close'] };
+
+export function loadSettings() {
+  const s = { ...defaults };
+  if (new URLSearchParams(location.search).get('camera') === 'classic') s.camera = 'close';
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY)) || {};
+    for (const k of Object.keys(defaults)) {
+      const v = saved[k];
+      if (typeof v !== typeof defaults[k] || (allowed[k] && !allowed[k].includes(v))) continue;
+      s[k] = k === 'volume' ? Math.max(0, Math.min(100, v)) : v;
+    }
+  } catch {}
+  return s;
+}
+
+export function saveSettings(s) {
+  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+}
+
+// Connects the form fields to the settings object. Each field is named after its key.
+export function bindSettings(form, settings, apply) {
+  const show = () => {
+    for (const el of form.elements) {
+      if (!(el.name in settings)) continue;
+      if (el.type === 'radio') el.checked = el.value === settings[el.name];
+      else if (el.type === 'checkbox') el.checked = settings[el.name];
+      else el.value = settings[el.name];
+    }
+    form.querySelector('output').textContent = settings.volume + '%';
+  };
+  form.addEventListener('input', ({ target: el }) => {
+    if (!(el.name in settings)) return;
+    settings[el.name] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
+    show();
+    saveSettings(settings);
+    apply(el.name);
+  });
+  show();
+  return show;
+}

@@ -1,17 +1,19 @@
 # Showdown in Inner Karts
 
-Run `npm start`, open [localhost on port 3000](http://localhost:3000) and select **Play**. Press **C** once for red base, twice for blue and three times for the overhead view. Press it again to drive with the chase camera. The match runs in every view.
+Run `npm start`, open [localhost on port 3000](http://localhost:3000) and select **Spectate**. Press **C** once for red base, twice for blue and three times for the overhead view. Press it again to follow a driver.
 
-The arena images below are offline renders of the game's static Three.js mesh. The browser adds karts, flags, pickups, clouds, lighting and the HUD.
+The browser views below use staged camera positions with the HUD hidden.
 
 ## Drive the map
 
 ![The complete arena seen from above](overview.png)
 
-- **Start at either base.** Drive between the front columns, across the checkered strip and onto the pointed flag platform. You can drop to the orange court from here. Use the side ramps by the rear columns to climb back up.
-- **Take the middle.** Follow the yellow chevrons on either side of the divider. Use the low passages along either side for a shortcut across the courts, or climb the purple ramp and steer around the low diamond. Cut between the two tall striped walls or circle around their ends.
-- **Flank.** At the circular lightning crest, turn out onto the raised bridge. The halfway junction leads toward the middle. Continuing across takes you behind the opposite triangular cover.
-- **Return with the flag.** The climb back onto your deck is beside the striped pillars. Drive to your flag ring while your own flag is home.
+- **Leave the base.** Drive between the front columns, drop down the short step onto the flat flag triangle and continue off its tip to reach the court.
+- **Climb the step.** From the flag, turn to face the center of the arena. Line up between the pillars and hold **S** until your rear wheels climb onto the deck. The same move works from the court onto the small side triangles. Driving forward into either step stops the kart.
+- **Cross the middle.** Follow the yellow chevrons on either side of the divider. Use the low passages under the ends of the crossing, or climb the central ramp and steer around the diamond.
+- **Flank or return.** At the lightning crest, the purple bridge leads to the middle and the team-colored ramp leads to the home deck. Each base has one of each. The two routes rotate 180° between red and blue. To score, bring the opposing flag to your flag ring while your flag is home.
+
+![The step from the blue flag triangle up to the pillars](lip.png)
 
 ## Compare with the recording
 
@@ -20,7 +22,7 @@ The arena images below are offline renders of the game's static Three.js mesh. T
 | ![Red base camera from the recording](frames/M2.jpg) | ![Red base geometry](red-base.png) |
 | ![Looking down the flag apron](frames/K45.1.jpg) | ![Looking across the red flag apron](gate.png) |
 
-The recordings establish the visible features and their relative positions. The design mirrors the two courts. Hidden corners, wall heights, bridge turns, exact pickup positions and distances are estimates. The lightning crest and items belong to Inner Karts. The [original guide](Showdown-guide.pdf) includes the camera fits and weapon reference frames.
+The recordings establish the visible features and their relative positions. The two courts have rotational symmetry. Hidden corners, wall heights, bridge turns, exact pickup positions and distances are estimates. The lightning crest and items belong to Inner Karts. The [original guide](Showdown-guide.pdf) includes the camera fits and weapon reference frames.
 
 ## Measurements and gameplay
 
@@ -28,16 +30,17 @@ One kart width is 2.72 world units, measured across the outside of the rear tire
 
 | Feature | In kart widths |
 | --- | --- |
-| Flag centers | X = ±55, height 1.75 |
-| Flag approach | A gentle slope from absolute X 61 to 65 joins the lower platform to the deck. |
-| Home deck | Absolute X from 65 to 85, height 2.35 |
+| Side triangles | Height 0.50 |
+| Flag centers | X = ±55, height 3, level with the center crossing |
+| Flag approach | Flat to absolute X 65, then a 0.45 step up at the pillars |
+| Home deck | Absolute X from 65 to 85, height 3.45 |
 | Crossing | Absolute X up to 14, height 3 |
-| Outer bridges | Absolute Z from 44 to 51, height 3 |
+| Outer bridges | Absolute Z from 44 to 51, height 3, one per base |
 | Yellow lane repeat | About 1.33 |
 
 The server advances two 60 Hz movement steps per tick. The client sends sequenced controls, predicts each step and reconciles unacknowledged commands against its own snapshot. The server ignores client position reports. After 250 ms without fresh controls the kart coasts.
 
-Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and camera fit. In the local model, holding W for 1.25 seconds covers 24.18 units. Coasting for another two seconds brings the total to 54.61. The recordings do not establish the original game's exact acceleration.
+Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and camera fit. In the local model, holding W for 1.25 seconds covers 12.61 units. Coasting for another two seconds brings the total to 30.88. The recordings do not establish the original game's exact acceleration.
 
 ## Combat and movement
 
@@ -47,23 +50,43 @@ The Sky Arena Showdown CTF recording shows a near-range cannon volley at 0:27.5�
 | --- | --- |
 | ![Mounted cannon and full-power arc](cannon.png) | ![Carrier names, opponent marker and drop control](carriers.png) |
 
-These browser previews use staged player positions and inventory to show the controls.
+These browser previews use staged player positions and inventory to show the controls. The [mine preview](mines.png) shows the three equipped mines alongside a green friendly mine and a red enemy mine. The octagonal casing, metal cap and red button follow the equipped mines visible at 0:08.5.
 
-In Showdown, forward and reverse reach 32 units/s, about 11.8 outside tire spans per second. The motor accelerates at 40 units/s². Spiky raises those values to 40 and 50 for six seconds. Stormspire keeps its 24-unit/s cap and jump-pad tuning. The footage gives approximate travel times between landmarks. The two maps use different scales.
+Both arenas use a straight-line cap of 24 units/s in forward and reverse. The motor accelerates at 20 units/s². Grip lets the wheels build speed gradually. Spiky increases both by 25% for six seconds and Invincibility by 45% for five. Stormspire retains its jump pads.
 
-[CrazyGames](https://www.crazygames.com/game/smash-karts) describes the core pickup effects, including the four cannonballs, lethal spinning spikes and the three-second freeze. [NamuWiki's weapon section](https://namu.moe/w/Smash%20Karts) gives community estimates for rockets, bullets, Spiky and the Machine Gun. A [player guide](https://teletype.in/%40mcntshblog/smashkartsguide) reports 40 damage per cannonball, and [Game Attomix](https://gameattomix-vg.blogspot.com/2021/02/smashkarts-tips-and-tricks-you-need-to.html) describes steering during a volley. The [CTF guide](https://igre.games/en/smash-karts-weapons-power-ups/) describes the pickup restriction for flag carriers. The [earlier input log](fire-log.csv) shows a long grenade press starting at 97.031 s with an empty slot by 97.83 s.
+The pickup shadow at 0:07, 0:07.5 and 0:08 in the recording gives a rough estimate of 33 units/s using the fitted moving camera. The local game uses a slower pace to make short approaches and tight turns easier to control.
 
-The [pickup table](../../README.md#pickups) lists the values used by this server. The recording determines the selected ten-item pool. Damage, speed, range, charge curves, hit radii, knockback, drop lockout and effect durations are local tuning choices. No official physics constants were available.
+Steering slides by default. There is no drift key. Hold **W+D** or **W+A** on open ground without power-ups. The wheels reach full lock in about a quarter second and grip drops as they do, so the tail swings out while short taps stay precise. Straightening the wheels brings the grip back. A sustained turn settles at 12.3 units/s and 2.79 radians/s with the nose about 45° inside the direction of travel. The center of the kart traces an 8.8-unit circle, about twice the 4.42-unit Classic body length. Frame matching on the held right turn at 11.2–14.4 seconds of the kart-scope recording gives a 2.25-second lap, which sets the turning rate. The slide angle is judged by eye from the same frames.
+
+![Overhead view of one W+D turn on the Showdown court](turn.png)
+
+This test view uses a fixed overhead camera and a scripted W+D input from rest. The turn tests in `tests/kart.test.js` measure both axes and both directions from rest and at full speed.
+
+### Steering while coasting
+
+The key log for `kart-scope-1797943326768.webm` records D down at 37.701 seconds and W up at 37.746. D stays down as the kart rolls and turns. A similar left turn starts at 44.077 seconds. At 58.051 seconds the driver releases W and waits 250 ms before pressing D.
+
+Replaying those inputs at full speed on open ground in the local model gives about 153° of rotation on the first two turns and 112° on the delayed turn. Coasting takes about 1.45 seconds to stop. Steering fades to zero as the kart slows. The log measures screen motion, which includes camera rotation, so these are estimates. The regression tests use the key timings and measure the kart directly.
+
+The reverse maneuver at 23.218–25.749 seconds informed the step at the blue pillars. The glancing contact near 55 seconds and the head-on contact near 65 seconds informed wall handling. A glancing hit preserves motion along the wall. A head-on hit stops forward travel.
+
+### Weapon references
+
+[CrazyGames](https://www.crazygames.com/game/smash-karts) describes the core pickup effects, including the four cannonballs, lethal spinning spikes and the three-second freeze. [NamuWiki's weapon section](https://namu.moe/w/Smash%20Karts) gives community estimates for rockets, bullets, Spiky and the Machine Gun. A community weapons guide supplied for the project takes priority over these where they differ, including lethal cannon hits, splash limits and speed boosts. A [player guide](https://teletype.in/%40mcntshblog/smashkartsguide) reports 40 damage per cannonball, and [Game Attomix](https://gameattomix-vg.blogspot.com/2021/02/smashkarts-tips-and-tricks-you-need-to.html) describes steering during a volley. The [CTF guide](https://igre.games/en/smash-karts-weapons-power-ups/) describes the pickup restriction for flag carriers. The [earlier input log](fire-log.csv) shows a long grenade press starting at 97.031 s with an empty slot by 97.83 s.
+
+The [pickup table](../../README.md#pickups) lists the values used by this server. Ten items come from the Showdown recording. The [Smash Karts wiki](https://smash-karts.fandom.com/wiki/Weapons) lists the Fake Loot Box and Lob Sentry as well, and its rarity groups set the drop weights. An Arms Race recording informed how both look, the mid-air burst of a cannon volley and the snowballs' flight of about 1.4 seconds. Sentry damage, range and lifetime are estimates. Damage, speed, range, charge curves, hit radii, knockback, drop lockout and effect durations are local tuning choices. No official physics constants were available.
 
 | Attack | Local travel on level ground | Blast radius |
 | --- | --- | --- |
-| Cannonballs and Lob-Grenuke | About 10–78 units from the kart center depending on charge | 7.6 and 12 |
+| Cannonballs | About 10–78 units from the kart center depending on charge | 7.6 |
+| Lob-Grenuke | About 10–37 units depending on charge | 10 |
 | Rockets | 82 units/s for up to 5 s | 4.5 |
 | Nuke | 55 units/s for up to 7 s | 10 |
 | Bullets | 100 units/s for up to 1.25 s | None |
-| Snowball Blaster | 66 units/s for up to 0.55 s | None |
+| Snowball Blaster | 52 units/s for up to 1.4 s | None |
 | Machine Gun | 35 units with line of sight | None |
-| Mines | Drop 2.8 units behind the kart | 5 |
+| Lob Sentry | 30 units with line of sight, for 10 s | None |
+| Mines and Fake Loot Box | Drop 2.8 units behind the kart | 5 |
 
 ## Repeatable checks
 

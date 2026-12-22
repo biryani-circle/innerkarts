@@ -1,5 +1,6 @@
 // Dimensions are in world units. The outside tire span is the map's scale reference.
 import * as THREE from 'three';
+import { PAINTS, DECAL_SIZE, cleanLook } from '../../shared/garage.js';
 
 const ink = 0x18192f,
   rubber = 0x303043,
@@ -17,11 +18,13 @@ const vec = (a) => new THREE.Vector3(...a);
 
 // Batch rigid components by pivot. This keeps the engine, trim and driver at
 // one draw each even though they contain many small mechanical details.
-export function parts() {
+export function parts(wrapTint) {
   const points = [],
     normals = [],
     colors = [],
-    indices = [];
+    indices = [],
+    wrapIndices = [],
+    uv = [];
   function add(geo, tint, center) {
     const base = points.length / 3;
     const color = new THREE.Color(tint);
@@ -30,8 +33,10 @@ export function parts() {
       points.push(position.getX(i) + center[0], position.getY(i) + center[1], position.getZ(i) + center[2]);
       normals.push(normal.getX(i), normal.getY(i), normal.getZ(i));
       colors.push(color.r, color.g, color.b);
+      if (wrapTint !== undefined) uv.push(geo.attributes.uv.getX(i), geo.attributes.uv.getY(i));
     }
-    for (const i of geo.index.array) indices.push(base + i);
+    const faces = tint === wrapTint ? wrapIndices : indices;
+    for (const i of geo.index.array) faces.push(base + i);
     geo.dispose();
   }
   function block(color, center, size, r = 0, tilt = 0) {
@@ -74,22 +79,50 @@ export function parts() {
     ]) {
       g.setAttribute(key, new THREE.Float32BufferAttribute(values, 3));
     }
+    if (wrapIndices.length) {
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.addGroup(0, indices.length, 0);
+      g.addGroup(indices.length, wrapIndices.length, 1);
+      indices.push(...wrapIndices);
+    }
     g.setIndex(indices);
     return g;
   }
   return { add, block, tube, oval, finish };
 }
 
-function chassis({ paint, dark, light }) {
-  const { add, block, tube, oval, finish } = parts();
+function chassis({ paint, dark, light }, design, wrap) {
+  const { add, block, tube, oval, finish } = parts(wrap ? paint : undefined);
   block(ink, [0, 0.37, 0.04], [1.8, 0.28, 3.48], 0.13);
   block(paint, [0, 0.58, 0.12], [1.84, 0.47, 3.22], 0.2);
   block(dark, [0, 0.67, -0.12], [1.44, 0.38, 1.61], 0.18);
   block(ink, [0, 0.93, -0.62], [1.15, 0.88, 0.32], 0.15, -0.14);
   // Low, tapered nose and split front bumper.
   block(paint, [0, 0.74, 1.32], [1.36, 0.48, 1.55], 0.21, 0.22);
-  block(pearl, [0, 0.973, 1.32], [0.29, 0.035, 1.19], 0.015, 0.22);
-  block(light, [0, 0.983, 1.32], [0.09, 0.04, 1.18], 0.01, 0.22);
+  if (design === 'Turbo') {
+    block(paint, [0, 1.51, -1.78], [2.68, 0.14, 0.52], 0.06, -0.12);
+    block(light, [0, 1.59, -1.78], [2.58, 0.025, 0.12], 0, -0.12);
+    for (const side of sides) {
+      block(ink, [side * 0.53, 1.17, -1.72], [0.12, 0.64, 0.15], 0.03);
+      block(dark, [side * 1.28, 1.53, -1.78], [0.14, 0.41, 0.67], 0.06, -0.12);
+      block(light, [side * 0.96, 0.28, 2.23], [0.73, 0.13, 0.64], 0.05);
+    }
+  } else if (design === 'Rally') {
+    tube(steel, [-1.14, 0.72, 2.33], [1.14, 0.72, 2.33], 0.115);
+    for (const x of [-0.86, -0.31, 0.31, 0.86]) {
+      tube(ink, [x, 0.89, 2.15], [x, 0.89, 2.4], 0.222);
+      tube(gold, [x, 0.89, 2.4], [x, 0.89, 2.43], 0.16);
+    }
+    for (const side of sides) {
+      tube(steel, [side * 1.4, 0.44, -0.58], [side * 1.4, 0.44, 0.66], 0.12);
+      tube(steel, [side * 0.74, 0.76, -0.73], [side * 0.74, 1.91, -0.73], 0.085);
+    }
+    tube(steel, [-0.74, 1.91, -0.73], [0.74, 1.91, -0.73], 0.085);
+  }
+  if (!wrap) {
+    block(pearl, [0, 0.973, 1.32], [0.29, 0.035, 1.19], 0.015, 0.22);
+    block(light, [0, 0.983, 1.32], [0.09, 0.04, 1.18], 0.01, 0.22);
+  }
   block(ink, [0, 0.37, 2.13], [2.12, 0.29, 0.6], 0.13);
   block(paint, [0, 0.53, 2.11], [2.04, 0.24, 0.5], 0.11);
   block(ink, [0, 0.53, 2.345], [0.74, 0.17, 0.08], 0.04);
@@ -201,12 +234,62 @@ function wheel({ paint }) {
 }
 
 const models = new Map();
-export function createRacer(team) {
-  if (!models.has(team)) {
-    const palette = teams[team];
-    models.set(team, { shell: chassis(palette), head: helmet(palette), wheel: wheel(palette) });
+const stickerPlane = new THREE.PlaneGeometry(0.8, 0.8);
+const helmetPatch = new THREE.SphereGeometry(
+  1,
+  16,
+  12,
+  Math.PI * 1.5 - 0.54,
+  1.08,
+  Math.PI / 2 - 0.66,
+  1.12,
+).scale(0.618, 0.578, 0.654);
+
+function imageMaterial(image, background) {
+  const pixels = Uint8Array.from(atob(image), (c) => c.charCodeAt(0));
+  const wrap = background !== undefined;
+  if (wrap) {
+    for (let i = 0; i < pixels.length; i += 4) {
+      const alpha = pixels[i + 3] / 255;
+      for (let c = 0; c < 3; c++) {
+        const color = (background >> (16 - 8 * c)) & 255;
+        pixels[i + c] = Math.round(alpha * pixels[i + c] + (1 - alpha) * color);
+      }
+      pixels[i + 3] = 255;
+    }
   }
-  const geo = models.get(team);
+  const map = new THREE.DataTexture(pixels, DECAL_SIZE, DECAL_SIZE);
+  map.flipY = true;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return new THREE.MeshStandardMaterial({ map, roughness: 0.45, transparent: !wrap, alphaTest: 0.05 });
+}
+
+export function createRacer(team, input) {
+  const look = cleanLook(input);
+  const wrap = !!look.image && look.mode === 'wrap';
+  const tint = PAINTS[look.paint] ?? teams[team].paint;
+  const key = [team, look.paint, look.design, wrap].join(':');
+  if (!models.has(key)) {
+    const palette =
+      look.paint === 'Team'
+        ? teams[team]
+        : {
+            paint: tint,
+            dark: new THREE.Color(tint).multiplyScalar(0.32).getHex(),
+            light: new THREE.Color(tint).lerp(new THREE.Color(0xffffff), 0.37).getHex(),
+          };
+    models.set(key, {
+      shell: chassis(palette, look.design, wrap),
+      head: helmet(teams[team]),
+      wheel: wheel(palette),
+    });
+  }
+  const geo = models.get(key);
+  const decal = look.image ? imageMaterial(look.image, wrap ? tint : undefined) : null;
   const paint = new THREE.MeshPhysicalMaterial({
     vertexColors: true,
     roughness: 0.42,
@@ -220,9 +303,17 @@ export function createRacer(team) {
     parent.add(m);
     return m;
   };
-  mesh(geo.shell, body);
+  const shell = mesh(geo.shell, body);
+  if (wrap) shell.material = [paint, decal];
   const head = mesh(geo.head, body);
   head.position.set(0, 1.785, -0.145);
+  if (decal && !wrap) {
+    const hood = new THREE.Mesh(stickerPlane, decal);
+    hood.rotation.x = -Math.PI / 2 + 0.22;
+    hood.position.set(0, 1.018, 1.32);
+    body.add(hood);
+    head.add(new THREE.Mesh(helmetPatch, decal));
+  }
   const wheels = [],
     fronts = [];
   for (const z of [-1.1, 1.15])
@@ -235,5 +326,10 @@ export function createRacer(team) {
       wheels.push(tire);
       if (z > 0) fronts.push(pivot);
     }
-  return { body, paint, wheels, fronts, head };
+  function dispose() {
+    paint.dispose();
+    decal?.map.dispose();
+    decal?.dispose();
+  }
+  return { body, paint, wheels, fronts, head, dispose };
 }

@@ -34,7 +34,33 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin: 18px 0 8px; font-size: 12px; font-weight: 800; color: #3a5a86; text-align: left; }
 .hint { font-size: 12px; color: #6a7f9c; margin: 8px 0 0; }
 
+#watch, #settings .pair button { padding: 10px; border: 3px solid #cfe0f5; border-radius: 12px; background: #fff; color: #3a5a86; font: 400 18px 'Lilita One', sans-serif; cursor: pointer; }
+#watch { width: 100%; margin-top: 14px; }
+#watch:hover, #settings .pair button:hover { border-color: var(--blue); }
+
+/* Settings */
+#settings { padding: 8px 8px 26px; border: 0; background: none; width: min(440px, 100%); max-height: 100%; overflow: auto; }
+#settings::backdrop { background: rgba(12, 22, 40, 0.55); }
+#settings h2 { margin: 0 0 12px; font: 400 34px 'Lilita One', sans-serif; }
+#settings .row { display: flex; align-items: center; gap: 8px; min-height: 48px; margin: 0; padding: 4px 0; border: 0; border-bottom: 2px solid #e4eefa; font-size: 16px; font-weight: 800; color: var(--ink); }
+#settings legend { float: left; margin-right: auto; padding: 0; }
+#settings label.row { justify-content: space-between; cursor: pointer; }
+#settings input[type=range] { flex: 1; margin-left: 16px; accent-color: var(--blue); }
+#settings output { min-width: 44px; text-align: right; }
+#settings input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--blue); }
+#settings fieldset label { position: relative; cursor: pointer; }
+#settings input[type=radio] { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+#settings fieldset span { display: block; padding: 6px 12px; border-radius: 10px; background: #e4eefa; color: #3a5a86; font-size: 15px; }
+#settings input[type=radio]:checked + span { background: var(--ink); color: #fff; }
+#settings :focus-visible, #settings input[type=radio]:focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px; }
+#settings .primary { width: 100%; margin-top: 18px; padding: 12px; border: 0; border-radius: 14px; background: var(--gold); color: var(--ink); font: 400 24px 'Lilita One', sans-serif; cursor: pointer; box-shadow: 0 5px 0 #c99a00; }
+#settings .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+
 /* HUD */
+#hud.spectating #health, #hud.spectating #weapon { display: none; }
+#spectate { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); padding: 10px 20px; border-radius: 14px; background: var(--panel); text-align: center; }
+#spectate b { display: block; font: 400 24px 'Lilita One', sans-serif; }
+#spectate span { font-size: 14px; font-weight: 800; white-space: nowrap; }
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
 #scorebar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: stretch; filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.25)); }
 #scorebar .team { display: flex; align-items: center; gap: 10px; padding: 4px 16px; font: 400 36px 'Lilita One', sans-serif; }
@@ -60,7 +86,7 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 #w-slot { position:relative; width:clamp(90px,17vh,148px); aspect-ratio:1; display:grid; place-items:center; border-radius:50%;
   background:linear-gradient(#7bb7ffaa,#2450a8bb); border:4px solid #a2daff; box-shadow:0 3px 0 #19367788,inset 0 3px 4px #16447f66; }
 #w-icon { width:92%; height:92%; display:grid; place-items:center; font:900 38px system-ui; filter:drop-shadow(0 4px 1px #16255566); }
-#w-icon canvas { width:100%; height:100%; }
+#w-icon img { width:100%; height:100%; }
 #w-count { position:absolute; left:-7px; bottom:-3px; min-width:38px; padding:0 7px; border-radius:20px; border:2px solid #8eddff;
   background:#0974d9; font:900 17px/34px system-ui; text-align:center; }
 #w-count:empty { display:none; }
@@ -111,3 +137,31 @@ h1 span { display: block; color: #fff; font-size: 40px; }
   #feed { display:none; }
   #minimap { width: 98px; height: 60px; }
 }
+
+
+/* Game setup */
+#lobby [hidden] { display: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#mode label { position: relative; }
+#mode input { display: block; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#mode input:checked + span { background: var(--ink); border-color: var(--ink); color: #fff; }
+#setup { margin: 0 0 14px; padding: 0; border: 0; min-width: 0; }
+#setup .rule { display: flex; align-items: center; gap: 12px; min-height: 40px; border-bottom: 2px solid #e4eefa; font-size: 15px; font-weight: 800; color: var(--ink); text-align: left; }
+#setup .rule > span { flex: 0 0 122px; }
+#setup input[type=range] { flex: 1; min-width: 0; accent-color: var(--blue); }
+#setup output { flex: 0 0 52px; text-align: right; }
+.levels { display: flex; flex: 1; justify-content: flex-end; gap: 6px; }
+.levels label { position: relative; cursor: pointer; }
+.levels input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.levels span { display: block; padding: 5px 11px; border-radius: 10px; background: #e4eefa; color: #3a5a86; font-size: 14px; }
+.levels input:checked + span { background: var(--ink); color: #fff; }
+#mode input:focus-visible + span, .levels input:focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px; }
+#invite { margin: 14px 0; }
+#invite .link { display: flex; gap: 8px; margin-top: 8px; }
+#invite-link { flex: 1; min-width: 0; padding: 10px 12px; border: 3px solid #cfe0f5; border-radius: 12px; font: 800 14px 'Nunito', sans-serif; color: var(--ink); user-select: text; }
+#invite [data-copy], #settings .copy { min-width: 112px; padding: 10px; border: 0; border-radius: 12px; background: var(--ink); color: #fff; font: 400 17px 'Lilita One', sans-serif; cursor: pointer; }
+#settings .copy { width: 100%; margin-top: 18px; }
+#settings .copy[hidden] { display: none; }
+#invite-leave { margin-top: 8px; padding: 6px; border: 0; background: none; color: #3a5a86; font: 800 13px 'Nunito', sans-serif; text-decoration: underline; cursor: pointer; }
+#room-status { margin: 0 0 10px; font-size: 14px; font-weight: 800; color: #b3261e; }
+#room-status:empty { display: none; }

@@ -1,10 +1,15 @@
 import { Vector3 } from 'three';
+import { bindGarage } from './garage.js';
+import { EMOTES, EMOTE_MS, cleanLook } from '/shared/garage.js';
 import { Prediction } from './prediction.js';
 import { World } from './world.js';
 import { Sfx } from './audio.js';
+import { bindLobby } from './lobby.js';
+import { icons } from './icons.js';
+import { loadSettings, bindSettings } from './settings.js';
 import { newKart, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, MAX_HP, chargePower, lobPath } from '/shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, chargePower, chargeFraction, lobPath } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
 const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
@@ -12,8 +17,11 @@ for (const w of WEAPON_LIST) HOW_LABEL[w] = WEAPONS[w].label;
 
 const $ = (id) => document.getElementById(id);
 const sfx = new Sfx();
+const garage = bindGarage();
+const lobby = bindLobby();
+const looks = new Map();
 let world = null, ws = null;
-let myId = 0, myTeam = 'red';
+let myId = 0, myTeam = 'red', capLimit = 3;
 const roster = new Map();
 const remote = new Map();     // id -> { buf, fl, hp, w, am, rs, pose }
 let kart = null, meAlive = false, prediction = null;
@@ -29,10 +37,16 @@ let fireSeq = 0, firePid = -1, chargeT0 = 0, frozenUntil = 0;
 // ---------- join ----------
 
 try { $('name').value = localStorage.getItem('innerkarts-name') || localStorage.getItem('sbk-name') || ''; } catch {}
-$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });
-$('play').addEventListener('click', start);
+$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('play').click(); });
+// "Create game" first makes the room and shows its link, then PLAY enters it
+$('play').addEventListener('click', async () => { if (!(await lobby.create())) start(); });
+$('watch').addEventListener('click', () => start(true));
 
-function start() {
+let joinAs = null;
+function start(watch = false) {
+  if (world || $('play').disabled) return;
+  garage.close();
+  document.activeElement?.blur();
   const name = $('name').value.trim() || 'Racer';
   try { localStorage.setItem('innerkarts-name', name); } catch {}
   const team = document.querySelector('input[name=team]:checked').value;
@@ -40,35 +54,131 @@ function start() {
   $('join').classList.add('hidden');
   $('hud').classList.remove('hidden');
   world = new World($('game'));
+  for (const key of Object.keys(settings)) applySetting(key);
   buildMinimapBase();
-  connect(name, team);
+  joinAs = { t: 'join', name, team, look: garage.look };
+  connect(watch ? { t: 'spectate' } : joinAs);
   requestAnimationFrame(loop);
 }
 
-function connect(name, team) {
+function connect(hello) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}`);
-  ws.onopen = () => send({ t: 'join', name, team });
+  ws = new WebSocket(`${proto}://${location.host}/${lobby.code ? '?room=' + lobby.code : ''}`);
+  ws.onopen = () => send(hello);
   ws.onmessage = (e) => onMsg(JSON.parse(e.data));
-  ws.onclose = () => announce('Disconnected: refresh to rejoin', '#fff', 1e9);
+  ws.onclose = (e) => announce(e.code === 4404 ? 'This game has ended' : 'Disconnected: refresh to rejoin', '#fff', 1e9);
 }
 
 function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 
+// ---------- settings ----------
+
+const settings = loadSettings();
+const dialog = $('settings');
+bindSettings(dialog.querySelector('form'), settings, applySetting);
+
+function applySetting(key) {
+  const v = settings[key];
+  if (key === 'volume') sfx.setVolume(v / 100);
+  if (key === 'quality') world.setQuality(v);
+  if (key === 'camera') world.referenceView = v === 'far';
+  if (key === 'shake') world.shakeOn = v;
+  if (key === 'minimap') $('minimap').classList.toggle('hidden', !v);
+}
+
+function openSettings() {
+  releaseControls();
+  $('switch-mode').textContent = spectating ? 'Join match' : 'Spectate';
+  dialog.showModal();
+}
+dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+$('switch-mode').addEventListener('click', () => {
+  send(spectating ? joinAs : { t: 'spectate' });
+  dialog.close();
+});
+$('leave').addEventListener('click', () => lobby.leave());
+
+// ---------- spectating ----------
+
+const VIEWS = ['Following', 'Red base', 'Blue base', 'Arena overview'];
+let spectating = false, watchId = 0, watchPos = null;
+
+function watchNext(step) {
+  const ids = [...roster.keys()];
+  if (!ids.length) { watchId = 0; return; }
+  const i = ids.indexOf(watchId);
+  watchId = ids[i < 0 ? 0 : (i + step + ids.length) % ids.length];
+  watchPos = null;
+  world.view = 0;
+}
+
+function spectatorKey(code) {
+  if (code === 'KeyC') world.view = (world.view + 1) % VIEWS.length;
+  if (code === 'ArrowRight' || code === 'KeyD') watchNext(1);
+  if (code === 'ArrowLeft' || code === 'KeyA') watchNext(-1);
+}
+
+// The driver the camera follows. A wreck keeps the last position until the respawn.
+function spectatorFocus(poses) {
+  if (!roster.has(watchId)) watchNext(1);
+  const pose = poses.get(watchId);
+  if (pose && remote.get(watchId).fl & 1) {
+    if (!watchPos) world.snapCamera(pose);
+    watchPos = { ...pose, y: Math.max(pose.y, -6) };
+  }
+  return watchPos;
+}
+
+// ---------- reactions ----------
+function openEmotes(open) {
+  $('emotes').hidden = !open;
+  $('emote-toggle').setAttribute('aria-expanded', String(open));
+}
+function react(index) {
+  if (dialog.open || spectating || !meAlive || phase !== 'p' || $('emote-toggle').disabled) return;
+  openEmotes(false);
+  send({ t: 'emote', index });
+  $('emote-toggle').disabled = true;
+  setTimeout(() => { $('emote-toggle').disabled = false; }, EMOTE_MS);
+}
+EMOTES.forEach(([icon, label], index) => {
+  const button = document.createElement('button');
+  const glyph = document.createElement('span');
+  glyph.textContent = icon;
+  button.append(glyph, (index + 1) + ' ' + label);
+  button.onclick = () => react(index);
+  $('emotes').append(button);
+});
+$('emote-toggle').onclick = () => openEmotes($('emotes').hidden);
+
 // ---------- input ----------
 
 window.addEventListener('keydown', (e) => {
+  if (!world) return;
+  if (e.code === 'Escape' && !$('emotes').hidden) {
+    openEmotes(false);
+    return;
+  }
+  if (e.code === 'Escape' && world) {
+    // An open dialog closes itself on Escape. Ignore repeats so holding the key does not flicker.
+    if (e.repeat || !dialog.open) e.preventDefault();
+    if (!e.repeat && !dialog.open) openSettings();
+    return;
+  }
+  if (dialog.open) return;
   if (document.activeElement === $('name')) return;
   if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
+  if (e.code === 'KeyQ' && !spectating && meAlive) {
+    if (!$('emote-toggle').disabled) openEmotes($('emotes').hidden);
+    return;
+  }
+  if (/^Digit[1-6]$/.test(e.code)) { react(Number(e.code.slice(-1)) - 1); return; }
   keys.add(e.code);
   if (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyJ') firePress(e.code);
   if (e.code === 'Tab') showBoard = true;
   if (e.code === 'KeyM') announce(sfx.toggleMute() ? 'Sound off' : 'Sound on', '#fff', 900);
-  if (e.code === 'KeyC' && world) {
-    world.view = (world.view + 1) % 4;
-    announce(['Chase camera','Red base','Blue base','Arena overview'][world.view], '#fff', 1100);
-  }
+  if (spectating) spectatorKey(e.code);
   if (e.code === 'KeyR' && meAlive) send({ t: 'reset' });
 });
 window.addEventListener('keyup', (e) => {
@@ -76,9 +186,20 @@ window.addEventListener('keyup', (e) => {
   if (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyJ') fireRelease(e.code);
   if (e.code === 'Tab') showBoard = false;
 });
-window.addEventListener('mousedown', (e) => { if (world && e.button === 0) firePress('Mouse'); });
+window.addEventListener('mousedown', (e) => {
+  if (world && !dialog.open && e.button === 0 && !e.target.closest('#reactions')) {
+    openEmotes(false);
+    firePress('Mouse');
+  }
+});
 window.addEventListener('mouseup', (e) => { if (e.button === 0) fireRelease('Mouse'); });
-window.addEventListener('blur', () => { keys.clear(); if (fireSources.size) { fireSources.clear(); endFire(true); } });
+window.addEventListener('blur', releaseControls);
+function releaseControls() {
+  openEmotes(false);
+  keys.clear();
+  showBoard = false;
+  if (fireSources.size) { fireSources.clear(); endFire(true); }
+}
 
 function firePress(src) {
   const first = fireSources.size === 0;
@@ -102,11 +223,11 @@ function endFire(cancel) {
 }
 
 function readInput() {
-  if (!meAlive || phase !== 'p' || performance.now() < frozenUntil) return { throttle: 0, steer: 0, drift: false };
+  if (!meAlive || phase !== 'p' || performance.now() < frozenUntil) return { throttle: 0, steer: 0 };
   const k = (c) => keys.has(c);
   const throttle = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0);
   const steer = (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0);
-  return { throttle, steer, drift: k('ShiftLeft') || k('ShiftRight') };
+  return { throttle, steer };
 }
 
 // ---------- network messages ----------
@@ -115,9 +236,24 @@ function onMsg(m) {
   switch (m.t) {
     case 'welcome':
       if (m.arena !== ARENA) { ws.close(); return; }
-      myId = m.id; myTeam = m.team;
-      world.myTeamIndex = myTeam === 'red' ? 0 : 1;
+      // Also arrives when switching between driving and spectating, so start clean
+      myId = m.id; myTeam = m.team; capLimit = m.capLimit;
+      spectating = !myId;
+      kart = prediction = deathPos = watchPos = null;
+      meAlive = false;
+      watchId = chargeT0 = 0;
+      firePid = -1;
+      me = { hp: MAX_HP, weapon: null, ammo: 0, respawnIn: 0, fl: 0, pid: 0 };
+      world.view = 0;
+      world.myTeamIndex = spectating ? -1 : myTeam === 'red' ? 0 : 1;
+      world.syncMines([]);
+      world.syncSentries([]);
+      world.syncProjectiles([], 0);
+      $('hud').classList.toggle('spectating', spectating);
+      $('spectate').classList.toggle('hidden', !spectating);
+      setText('sp-keys', '← → driver · C camera · Esc settings');
       break;
+    case 'look': looks.set(m.id, cleanLook(m.look)); break;
     case 'roster': updateRoster(m.list); break;
     case 'respawn':
       kart = newKart(m.x, m.y, m.z, m.yaw);
@@ -148,10 +284,10 @@ function updateRoster(list) {
     ids.add(p.id);
     p.flag = lastCarryTeam[p.id];
     roster.set(p.id, p);
-    world.ensureKart(p.id, p.team, p.name, p.id === myId);
+    world.ensureKart(p.id, p.team, p.name, p.id === myId, looks.get(p.id));
     if (p.id === myId) myTeam = p.team;
   }
-  for (const id of [...roster.keys()]) if (!ids.has(id)) { roster.delete(id); remote.delete(id); world.removeKart(id); }
+  for (const id of [...roster.keys()]) if (!ids.has(id)) { roster.delete(id); looks.delete(id); remote.delete(id); world.removeKart(id); }
   renderScoreboard();
 }
 
@@ -198,6 +334,7 @@ function onSnap(m) {
   world.setBoxes(m.b);
   world.syncProjectiles(m.r, now);
   world.syncMines(m.m);
+  world.syncSentries(m.g);
   for (const e of m.e) handleEvent(e);
 }
 
@@ -213,6 +350,7 @@ function volAt(x, z) {
 
 function handleEvent(e) {
   switch (e.k) {
+    case 'emote': world.showEmote(e.p, e.index); break;
     case 'kill': {
       world.explosion(e.x, e.y + 0.5, e.z, 4);
       sfx.play('explode', volAt(e.x, e.z));
@@ -235,7 +373,7 @@ function handleEvent(e) {
       const v = e.p === myId ? 1 : volAt(e.x, e.z);
       if (e.p === myId && WEAPONS[e.w]?.family === 'lob') chargeT0 = 0;
       if (e.w === 'cannon') world.recoil(e.p);
-      const snd = { rocket: 'rocket', heavy: 'heavy', mine: 'mine', shield: 'shield', frost: 'frost', burst: 'gun', orbit: 'saw', sticky: 'lob', cannon: 'lob' }[e.w];
+      const snd = { rocket: 'rocket', heavy: 'heavy', mine: 'mine', decoy: 'mine', sentry: 'lob', shield: 'shield', frost: 'frost', burst: 'gun', orbit: 'saw', sticky: 'lob', cannon: 'lob' }[e.w];
       if (snd) sfx.play(snd, v);
       break;
     }
@@ -246,6 +384,8 @@ function handleEvent(e) {
       if (e.v === myId) announce('Frozen! Watch out for rams', '#bfefff', 1500);
       break;
     case 'shatter': world.shatter(e.x, e.y, e.z); sfx.play('shatter', volAt(e.x, e.z)); break;
+    case 'alarm': sfx.play('beep', volAt(e.x, e.z)); break;
+    case 'deploy': world.spark(e.x, e.y + 1, e.z, 0); sfx.play('pickup', volAt(e.x, e.z) * 0.6); break;
     case 'stick': sfx.play('mine', volAt(e.x, e.z) * 0.6); break;
     case 'hit':
       world.flashKart(e.v);
@@ -268,17 +408,18 @@ function handleEvent(e) {
 function flagEvent(e) {
   const mine = e.tm === myTeam; // it's my team's flag
   const who = e.p ? nameOf(e.p) : '';
+  const flagName = spectating ? `${teamName(e.tm)} flag` : mine ? 'Your flag' : 'Enemy flag';
   const col = mine ? '#ff8a83' : '#9dffa0';
   if (e.a === 'taken') {
     if (e.p === myId) { announce('You have the flag!', '#ffd23f', 1800); sfx.play('flag'); }
     else if (mine) { announce('Your flag was taken!', col, 2000); sfx.play('alarm'); }
-    else { announce(`${who} has the enemy flag!`, col, 1800); sfx.play('flag', 0.7); }
+    else { announce(`${who} has the ${spectating ? teamName(e.tm).toLowerCase() : 'enemy'} flag!`, col, 1800); sfx.play('flag', 0.7); }
     feed(`🚩 <span class="${teamOf(e.p)[0]}">${esc(who)}</span> took the ${teamName(e.tm)} flag`);
   } else if (e.a === 'dropped') {
-    announce(mine ? 'Your flag is down: return it!' : 'Enemy flag dropped!', col, 1600);
+    announce(mine ? 'Your flag is down: return it!' : `${flagName} dropped!`, col, 1600);
     feed(`🚩 ${teamName(e.tm)} flag dropped`);
   } else if (e.a === 'returned') {
-    announce(mine ? 'Your flag is back home' : 'Enemy flag returned', '#fff', 1500);
+    announce(mine ? 'Your flag is back home' : `${flagName} returned`, '#fff', 1500);
     feed(`🏠 ${teamName(e.tm)} flag returned${who ? ' by ' + esc(who) : ''}`);
   } else if (e.a === 'captured') {
     const capTeam = teamOf(e.p);
@@ -329,7 +470,7 @@ function updateMarkers(poses) {
     const el = $('marker-' + team);
     const own = team === myTeam;
     const home = own && !!(me.fl & 8) && state === 0;
-    el.hidden = !meAlive || carrier === myId || (!state && !home);
+    el.hidden = spectating ? !state || (carrier === watchId && !world.view) : !meAlive || carrier === myId || (!state && !home);
     if (el.hidden) continue;
     const pose = carrier && poses.get(carrier);
     marker.set(pose ? pose.x : x, (pose ? pose.y : y) + (carrier ? 6.4 : 5.4), pose ? pose.z : z);
@@ -348,7 +489,7 @@ function updateMarkers(poses) {
     previous = { x: mx, y: my };
     el.style.left = mx + 'px';
     el.style.top = my + 'px';
-    const verb = home ? 'Home' : state === 2 ? (own ? 'Return' : 'Pick up') : own ? 'Stop' : 'Guard';
+    const verb = spectating ? (carrier ? '' : 'Dropped') : home ? 'Home' : state === 2 ? (own ? 'Return' : 'Pick up') : own ? 'Stop' : 'Guard';
     el.firstElementChild.textContent = side ? (marker.x < 0 ? '◀' : '▶') : state === 1 ? (own ? '⚔' : '◆') : '⚑';
     el.lastElementChild.textContent = carrier ? verb + ' ' + nameOf(carrier) : verb;
   }
@@ -370,6 +511,10 @@ function updateHud() {
       setText('fs-' + team, FLAG_ICONS[state] + (carrier ? ' ' + nameOf(carrier) : state === 2 ? ' Down' : ''));
     }
   }
+  if (spectating) {
+    setText('sp-title', world.view ? VIEWS[world.view] : watchId ? 'Following ' + nameOf(watchId) : 'Waiting for drivers');
+    $('sp-title').style.color = world.view || !watchId ? '#fff' : teamOf(watchId) === 'red' ? '#ff8a83' : '#8fbaff';
+  }
   const hp = Math.max(0, me.hp);
   $('hp-fill').style.width = hp / MAX_HP * 100 + '%';
   $('hp-fill').classList.toggle('low', hp <= 35);
@@ -382,18 +527,20 @@ function updateHud() {
   slot.classList.toggle('busy', !!(me.fl & 128) && !carrying);
   if (slot.dataset.item !== (w || '')) {
     slot.dataset.item = w || '';
-    $('w-icon').replaceChildren(world.icons[w] || (carrying ? '⚑↘' : ''));
+    $('w-icon').replaceChildren(icons[w] || (carrying ? '⚑↘' : ''));
   }
   setText('w-name', carrying ? 'Drop flag' : def?.label || 'No item');
   let txt = carrying ? 'Space or click' : def?.unit || 'Drive through a ? box';
   if (def && chargeT0) {
-    const percent = Math.round(chargePower((performance.now() - chargeT0) / 1000, w) * 100);
+    const percent = Math.round(chargeFraction((performance.now() - chargeT0) / 1000, w) * 100);
     txt = percent + (def.autoAt ? '% · auto at full power' : '% · release to fire');
   }
   setText('w-ammo', txt);
   setText('w-count', def && def.count > 1 ? me.ammo : '');
   $('carry').classList.toggle('hidden', !carrying);
   if (carrying) setText('carry', flags[myTeam === 'red' ? 0 : 1][0] === 0 ? 'Bring the flag home' : 'Your flag must return first');
+  $('reactions').hidden = !meAlive || phase !== 'p';
+  if ($('reactions').hidden && !$('emotes').hidden) openEmotes(false);
   const dead = !meAlive && phase === 'p' && myId;
   $('respawn').classList.toggle('hidden', !dead);
   if (dead) setText('respawn-t', me.respawnIn > 0 ? `Respawning in ${me.respawnIn}` : 'Respawning…');
@@ -402,7 +549,7 @@ function updateHud() {
   if (board) {
     setText('sb-title', phase === 'e' ? (winner === 'draw' ? 'Draw!' : `${teamName(winner)} Team Wins!`) : 'Scoreboard');
     $('sb-title').style.color = phase === 'e' && winner !== 'draw' ? (winner === 'red' ? '#ff8a83' : '#8fbaff') : '#fff';
-    setText('sb-foot', phase === 'e' ? `Next match in ${t}s` : `Red ${score[0]} : ${score[1]} Blue`);
+    setText('sb-foot', phase === 'e' ? `Next match in ${t}s` : `Red ${score[0]} : ${score[1]} Blue · First to ${capLimit}`);
   }
 }
 
@@ -463,7 +610,7 @@ function drawMinimap(poses) {
     const r = remote.get(id);
     if (!r || !(r.fl & 1) || !p) continue;
     const team = teamOf(id);
-    if (team !== myTeam && !(r.fl & 8)) continue;
+    if (!spectating && team !== myTeam && !(r.fl & 8)) continue;
     const [x, y] = P(p.x, p.z);
     if (id === myId) {
       g.save(); g.translate(x, y); g.rotate(-p.yaw + Math.PI);
@@ -491,7 +638,8 @@ function sample(buf, rt) {
       const f = (rt - a.t) / (b.t - a.t);
       let dy = b.yaw - a.yaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, yaw: a.yaw + dy * f };
+      return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, yaw: a.yaw + dy * f,
+        vx: (b.x - a.x) / (b.t - a.t) * 1000, vz: (b.z - a.z) / (b.t - a.t) * 1000 };
     }
   }
   return buf[buf.length - 1];
@@ -544,19 +692,19 @@ function loop(t) {
   if (kart && meAlive) {
     poses.set(myId, prediction.pose(kart, dt));
     const mr = remote.get(myId);
-    world.setKartPose(myId, poses.get(myId), myFl, lastCarryTeam[myId], dt, inp.steer, mr ? mr.ox + (t - mr.oxT) : 0);
+    world.setKartPose(myId, poses.get(myId), myFl, lastCarryTeam[myId], dt, kart.corner, mr ? mr.ox + (t - mr.oxT) : 0);
   } else if (myId) {
     world.setKartPose(myId, null, 0, null, dt);
   }
 
-  const focus = poses.get(myId) || deathPos;
+  const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || deathPos;
   const speedFrac = kart && meAlive ? Math.max(0, (Math.hypot(kart.vx, kart.vz) - MAX_SPEED * 0.6) / (BOOST_SPEED - MAX_SPEED * 0.6)) : 0;
   world.update(dt, focus, speedFrac);
   sfx.engine(kart ? Math.hypot(kart.vx, kart.vz) : 0, kart && meAlive);
 
   updateHud();
   updateMarkers(poses);
-  if (t - minimapT > 32) { minimapT = t; drawMinimap(poses); }
+  if (settings.minimap && t - minimapT > 32) { minimapT = t; drawMinimap(poses); }
   if (showBoard && performance.now() - boardRendered > 500) renderScoreboard();
 }
 

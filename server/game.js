@@ -1,11 +1,12 @@
+import { cleanLook, EMOTES, EMOTE_MS } from '../shared/garage.js';
 import {
   ARENA, TEAMS, spawns, flagBases, boxSpots, groundAt, blocked, solidAt, KILL_Y,
 } from '../shared/map.js';
 import { newKart, stepKart, collideKarts } from '../shared/physics.js';
 import {
-  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, MAX_HP, advanceProjectile, hitsTerrain, chargePower, lobLaunch, orbitBall,
+  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, MAX_HP, advanceProjectile, hitsTerrain, chargePower, lobLaunch, orbitBall,
 } from '../shared/weapons.js';
-import { BotBrain } from './bots.js';
+import { BotBrain, TeamPlan, BOT_LEVELS } from './bots.js';
 
 export { WEAPONS, WEAPON_LIST };
 
@@ -33,7 +34,7 @@ function los(ax, ay, az, bx, by, bz) {
 }
 
 export class Game {
-  constructor({ teamSize = 4, capLimit = 3, matchSeconds = 480, bots = true, alwaysRun = false, items = null } = {}) {
+  constructor({ teamSize = 4, capLimit = 3, matchSeconds = 480, bots = true, botCount = null, botLevel = 'normal', alwaysRun = false, items = null } = {}) {
     this.alwaysRun = alwaysRun;
     // Optional restricted drop pool for calibration sessions
     this.itemPool = items && items.length ? items.filter((w) => WEAPON_LIST.includes(w)) : WEAPON_LIST;
@@ -42,7 +43,15 @@ export class Game {
     this.capLimit = capLimit;
     this.matchMs = matchSeconds * 1000;
     this.botsEnabled = bots;
+    this.botCount = botCount; // exact number of bots, or null to fill both teams up to teamSize
+    this.levels = {};
+    this.plans = {};
+    for (const t of TEAMS) {
+      this.levels[t] = BOT_LEVELS[botLevel[t] || botLevel] || BOT_LEVELS.normal;
+      this.plans[t] = new TeamPlan(this, t, this.levels[t]);
+    }
     this.players = new Map();
+    this.watchers = new Set(); // sockets of spectators, who have no kart
     this.nextId = 1;
     this.events = [];
     this.lastTick = Date.now();
@@ -66,20 +75,23 @@ export class Game {
   pickTeam(pref) {
     const humans = { red: 0, blue: 0 }, total = { red: 0, blue: 0 };
     for (const p of this.players.values()) { total[p.team]++; if (!p.bot) humans[p.team]++; }
+    if (this.botCount !== null && (pref === 'red' || pref === 'blue')) return pref; // bots even out the teams
     if ((pref === 'red' || pref === 'blue') && humans[pref] <= humans[other(pref)]) return pref;
     if ((pref === 'red' || pref === 'blue') && humans[pref] < this.teamSize) return pref;
     if (humans.red !== humans.blue) return humans.red < humans.blue ? 'red' : 'blue';
     return Math.random() < 0.5 ? 'red' : 'blue';
   }
 
-  addHuman(ws, name, pref) {
+  addHuman(ws, name, pref, look) {
     name = String(name || '').replace(/[<>&"]/g, '').trim().slice(0, 16) || 'Racer';
     const team = this.pickTeam(pref);
     const p = this.makePlayer(name, team, false);
     p.ws = ws;
+    p.look = cleanLook(look);
     this.players.set(p.id, p);
     this.balanceBots();
     this.sendTo(p, { t: 'welcome', arena: ARENA, id: p.id, team, capLimit: this.capLimit });
+    this.sendLooks(ws, p);
     this.spawn(p);
     this.events.push({ k: 'join', n: name, tm: team });
     this.sendRoster();
@@ -99,23 +111,53 @@ export class Game {
     }
   }
 
+  // Send each livery once on entry, before the roster creates the models.
+  sendLooks(ws, newcomer) {
+    for (const driver of this.players.values()) {
+      if (!driver.look) continue;
+      const msg = { t: 'look', id: driver.id, look: driver.look };
+      if (driver === newcomer) this.broadcast(msg);
+      else this.sendTo({ ws }, msg);
+    }
+  }
+
+  addWatcher(ws) {
+    this.watchers.add(ws);
+    this.sendTo({ ws }, { t: 'welcome', arena: ARENA, id: 0, team: null, capLimit: this.capLimit });
+    this.sendLooks(ws);
+    this.sendRoster();
+  }
+
+  botsWanted() {
+    const humans = { red: 0, blue: 0 };
+    for (const p of this.players.values()) if (!p.bot) humans[p.team]++;
+    const want = { red: 0, blue: 0 };
+    if (!this.botsEnabled) return want;
+    if (this.botCount === null) {
+      for (const t of TEAMS) want[t] = Math.max(0, this.teamSize - humans[t]);
+    } else {
+      for (let i = 0; i < this.botCount; i++) want[humans.red + want.red <= humans.blue + want.blue ? 'red' : 'blue']++;
+    }
+    return want;
+  }
+
   balanceBots() {
+    const wanted = this.botsWanted();
     for (const team of TEAMS) {
       const members = [...this.players.values()].filter((p) => p.team === team);
-      const humans = members.filter((p) => !p.bot).length;
-      const want = this.botsEnabled ? Math.max(0, this.teamSize - humans) : 0;
-      const bots = members.filter((p) => p.bot);
+      const want = wanted[team];
+      // Remove from the end, so a bot holding the flag goes last
+      const bots = members.filter((p) => p.bot).sort((a, b) => !!b.carrying - !!a.carrying);
       while (bots.length > want) this.removePlayer(bots.pop().id, true);
       while (bots.length < want) {
         const used = new Set([...this.players.values()].map((p) => p.name));
         const name = BOT_NAMES.find((n) => !used.has(n)) || 'Bot' + this.nextId;
         const b = this.makePlayer(name, team, true);
-        b.brain = new BotBrain(this, b);
+        b.brain = new BotBrain(this, b, this.levels[team]);
         this.players.set(b.id, b);
         this.spawn(b);
         bots.push(b);
       }
-      bots.forEach((b, i) => { b.brain.role = i % 2 === 0 ? 'attacker' : 'defender'; });
     }
   }
 
@@ -154,7 +196,7 @@ export class Game {
             !Number.isFinite(m.throttle) || !Number.isFinite(m.steer)) return;
         p.lastInput = m.s;
         const axis = x => Math.max(-1, Math.min(1, x));
-        p.controls.push({ s: m.s, time: now, throttle: axis(m.throttle), steer: axis(m.steer), drift: m.drift === true });
+        p.controls.push({ s: m.s, time: now, throttle: axis(m.throttle), steer: axis(m.steer) });
         // Commands describe intent only. Backlogs cannot buy extra simulation time.
         if (p.controls.length > 4) p.controls.shift();
         break;
@@ -172,6 +214,12 @@ export class Game {
         else this.release(p, !!m.c);
         break;
       }
+      case 'emote':
+        if (this.phase !== 'playing' || !p.alive || now < (p.nextEmote ?? 0)) return;
+        if (!Number.isInteger(m.index) || !EMOTES[m.index]) return;
+        p.nextEmote = now + EMOTE_MS;
+        this.events.push({ k: 'emote', p: p.id, index: m.index });
+        break;
       case 'reset': if (p.alive && this.phase === 'playing') this.kill(p, null, 'reset'); break;
     }
   }
@@ -185,8 +233,10 @@ export class Game {
     for (const t of TEAMS) this.returnFlag(t, null, true);
     this.boxes = boxSpots.map((b) => ({ x: b.x, y: b.y, z: b.z, active: true, t: 0 }));
     this.projectiles = [];
-    this.mines = [];
+    this.mines = []; // also holds fake loot boxes, marked with decoy
+    this.sentries = [];
     this.phase = 'playing';
+    for (const t of TEAMS) this.plans[t].next = 0;
     this.winner = null;
     this.startT = now;
     for (const p of this.players.values()) {
@@ -208,7 +258,7 @@ export class Game {
   // empty -> ready -> (charging | executing) -> empty
 
   spend(p) {
-    p.kart.orbitT = 0;
+    p.kart.orbitT = p.kart.starT = 0;
     p.weapon = null;
     p.ammo = 0;
     p.charge = null;
@@ -216,7 +266,7 @@ export class Game {
   }
 
   cancelActions(p) {
-    p.kart.orbitT = 0;
+    p.kart.orbitT = p.kart.starT = 0;
     p.charge = null;
     p.action = null;
     p.frozenUntil = 0;
@@ -242,7 +292,10 @@ export class Game {
     }
     if (def.family === 'seq') {
       p.action = { w, t0: now, next: now, i: 0 };
-      if (w === 'shield') p.shieldUntil = now + def.count * 1000;
+      if (w === 'shield') {
+        p.shieldUntil = now + def.count * 1000;
+        k.starT = def.count;
+      }
       if (w === 'orbit') {
         k.orbitT = SEQ.orbitMs / 1000;
       }
@@ -252,15 +305,20 @@ export class Game {
     if (w === 'heavy') {
       this.spawnProj(p, 'heavy', k.x + fx * 2.4, k.y + 1.0, k.z + fz * 2.4, fx, 0, fz);
     } else if (w === 'rocket') {
-      // Three parallel rockets from one activation, each with its own collision
+      // Three rockets from one activation, drifting apart over distance
       for (const side of [-1.1, 0, 1.1]) {
-        this.spawnProj(p, 'rocket', k.x + fx * 2.2 + fz * side, k.y + 0.9, k.z + fz * 2.2 - fx * side, fx, 0, fz);
+        const dx = Math.sin(k.yaw + side * 0.02), dz = Math.cos(k.yaw + side * 0.02);
+        this.spawnProj(p, 'rocket', k.x + fx * 2.2 + fz * side, k.y + 0.9, k.z + fz * 2.2 - fx * side, dx, 0, dz);
       }
     } else if (w === 'frost') {
-      for (const a of [-0.09, 0, 0.09]) {
+      for (const a of [-0.07, 0, 0.07]) {
         const dx = Math.sin(k.yaw + a), dz = Math.cos(k.yaw + a);
         this.spawnProj(p, 'frost', k.x + dx * 2.2, k.y + 0.9, k.z + dz * 2.2, dx, 0, dz);
       }
+    } else if (w === 'decoy') {
+      this.dropMine(p, now, true);
+      this.spend(p);
+      return;
     }
     shoot();
     this.spend(p);
@@ -278,12 +336,12 @@ export class Game {
     const power = chargePower(heldS, w);
     p.charge = null;
     if (w === 'cannon') {
-      p.action = { w, t0: now, next: now, i: 0, power };
+      p.action = { w, t0: now, next: now, i: 0, power, volley: {} };
       return;
     }
     this.events.push({ k: 'shoot', w, p: p.id, x: r2(k.x), z: r2(k.z) });
     const s = lobLaunch(k, power);
-    this.spawnProj(p, 'sticky', s.x, s.y, s.z, s.vx, s.vy, s.vz, true);
+    this.spawnProj(p, w, s.x, s.y, s.z, s.vx, s.vy, s.vz, true);
     this.spend(p);
   }
 
@@ -344,6 +402,7 @@ export class Game {
           this.events.push({ k: 'shoot', w: 'cannon', p: p.id, x: r2(k.x), z: r2(k.z) });
           const s = lobLaunch(k, a.power);
           this.spawnProj(p, 'shell', s.x, s.y, s.z, s.vx, s.vy, s.vz, true);
+          this.projectiles.at(-1).volley = a.volley;
           a.i++;
           a.next += SEQ.cannonGap;
         }
@@ -352,15 +411,16 @@ export class Game {
     }
   }
 
-  dropMine(p, t) {
+  dropMine(p, t, decoy = false) {
     const k = p.kart;
     const fx = Math.sin(k.yaw), fz = Math.cos(k.yaw);
     const mx = k.x - fx * 2.8, mz = k.z - fz * 2.8;
-    const g = groundAt(mx, mz, k.y + 0.5);
+    // Mines fall to the ground. A fake box floats where it is let go.
+    const g = decoy && !k.grounded ? k.y : groundAt(mx, mz, k.y + 0.5);
     if (g > -Infinity) {
-      this.mines.push({ id: this.nextId++, owner: p.id, team: p.team, x: mx, y: g, z: mz, armAt: t + 700, expire: t + 40000 });
+      this.mines.push({ id: this.nextId++, owner: p.id, team: p.team, x: mx, y: g, z: mz, armAt: t + TRAP_ARM_MS, expire: t + 40000, decoy });
     }
-    this.events.push({ k: 'shoot', w: 'mine', p: p.id, x: r2(k.x), z: r2(k.z) });
+    this.events.push({ k: 'shoot', w: decoy ? 'decoy' : 'mine', p: p.id, x: r2(k.x), z: r2(k.z) });
   }
 
   orbitContacts(p, el, now) {
@@ -385,17 +445,47 @@ export class Game {
   // A swivelling gun tracks the closest unobstructed enemy in any direction.
   gunTrace(p, rounds) {
     const k = p.kart;
-    let best = null, bd = SEQ.minigunRange;
+    this.fireAt({ id: p.id, owner: p.id, team: p.team, x: k.x, y: k.y + 1.7, z: k.z }, SEQ.minigunRange, rounds, 'minigun');
+  }
+
+  // Hits the closest enemy in view of a gun and returns it. No rounds means aim only.
+  fireAt(gun, range, rounds, how) {
+    let best = null, bd = range;
     for (const e of this.players.values()) {
-      if (!e.alive || e.team === p.team) continue;
-      const d = Math.hypot(e.kart.x - k.x, e.kart.y - k.y, e.kart.z - k.z);
-      if (d > bd || !los(k.x, k.y + 1.7, k.z, e.kart.x, e.kart.y + 0.9, e.kart.z)) continue;
+      if (!e.alive || e.team === gun.team) continue;
+      const d = Math.hypot(e.kart.x - gun.x, e.kart.y + 0.9 - gun.y, e.kart.z - gun.z);
+      if (d > bd || !los(gun.x, gun.y, gun.z, e.kart.x, e.kart.y + 0.9, e.kart.z)) continue;
       best = e; bd = d;
     }
-    if (!best) return;
-    this.events.push({ k: 'tracer', p: p.id, a: [r2(k.x), r2(k.y + 1.7), r2(k.z)],
+    if (!best || !rounds) return best;
+    this.events.push({ k: 'tracer', p: gun.id, a: [r2(gun.x), r2(gun.y), r2(gun.z)],
       b: [r2(best.kart.x), r2(best.kart.y + 0.9), r2(best.kart.z)] });
-    this.damage(best, rounds, p.id, 'minigun');
+    this.damage(best, rounds, gun.owner, how);
+    return best;
+  }
+
+  deploySentry(pr, now) {
+    const g = groundAt(pr.x, pr.z, pr.y + 0.5);
+    if (g === -Infinity) return;
+    this.sentries.push({ id: this.nextId++, owner: pr.owner, team: pr.team, x: pr.x, y: Math.max(g, pr.y - 1) + SENTRY.height, z: pr.z,
+      from: now + SENTRY.startMs, expire: now + SENTRY.lifeMs, due: 0 });
+    this.events.push({ k: 'deploy', x: r2(pr.x), y: r2(g), z: r2(pr.z) });
+  }
+
+  updateSentries(dt, now) {
+    for (const s of this.sentries) {
+      if (now < s.from) continue;
+      s.due += dt * SENTRY.rate;
+      const rounds = Math.floor(s.due);
+      // Rounds do not build up while there is nothing to shoot
+      s.due -= rounds;
+      if (rounds) this.fireAt(s, SENTRY.range, rounds, 'sentry');
+    }
+    this.sentries = this.sentries.filter((s) => {
+      if (now < s.expire) return true;
+      this.events.push({ k: 'spark', x: r2(s.x), y: r2(s.y), z: r2(s.z), c: 0 });
+      return false;
+    });
   }
 
   freeze(t, ms) {
@@ -405,6 +495,7 @@ export class Game {
     t.kart.boostT = t.kart.speed = 0;
     t.kart.vx = t.kart.vz = 0;
     t.charge = null;
+    if (t.action?.w === 'orbit') this.spend(t); // ice knocks the spikes off
     this.events.push({ k: 'freeze', v: t.id });
     if (!t.bot) this.sendTo(t, { t: 'freeze', d: ms });
   }
@@ -461,11 +552,12 @@ export class Game {
       if (!direct && (d > radius || !los(x, y, z, e.kart.x, e.kart.y + 0.6, e.kart.z))) continue;
       // A solid core lets overlapping cannon impacts connect before knockback.
       const f = Math.max(0, (d - 2.5) / (radius - 2.5));
-      const damage = direct ? spec.dmg : spec.splash * (1 - 0.8 * f);
+      const damage = direct || d < (spec.core || 0) ? spec.dmg : spec.splash[0] + (spec.splash[1] - spec.splash[0]) * f;
       const hd = Math.hypot(dx, dz) || 1;
       const kick = (how === 'cannon' ? 2 : 12) * (1 - f * 0.5);
       this.knock(e, dx / hd * kick, kick * 0.6, dz / hd * kick);
       this.damage(e, damage, ownerId, how);
+      if (spec.wreck && !e.alive) this.explode(e.kart.x, e.kart.y + 0.6, e.kart.z, ownerId, team, WRECK, how);
     }
   }
 
@@ -578,7 +670,7 @@ export class Game {
   }
 
   giveWeapon(p, w, now = Date.now()) {
-    p.kart.orbitT = 0;
+    p.kart.orbitT = p.kart.starT = 0;
     p.weapon = w;
     p.ammo = WEAPONS[w].count;
     p.pickupId++;
@@ -591,13 +683,20 @@ export class Game {
     const keep = [];
     for (const pr of this.projectiles) {
       const d = PROJ[pr.kind];
+      if (pr.volley?.popped) { this.explode(pr.x, pr.y, pr.z, pr.owner, pr.team, d, pr.how); continue; }
       if (pr.stuck) {
         // Sticky bomb: proximity trigger once armed, with a backup fuse
-        let boom = now >= pr.fuseAt;
-        if (!boom && now >= pr.armAt) {
+        const boom = now >= pr.fuseAt;
+        // An enemy in range sets off a short alarm. A speed boost can outrun it.
+        if (!boom && !pr.alarm && now >= pr.armAt) {
           for (const e of this.players.values()) {
             if (!e.alive || e.team === pr.team) continue;
-            if ((e.kart.x - pr.x) ** 2 + (e.kart.y + 0.6 - pr.y) ** 2 + (e.kart.z - pr.z) ** 2 < 4.5 * 4.5) { boom = true; break; }
+            if ((e.kart.x - pr.x) ** 2 + (e.kart.y + 0.6 - pr.y) ** 2 + (e.kart.z - pr.z) ** 2 < STICKY.trigger ** 2) {
+              pr.alarm = true;
+              pr.fuseAt = Math.min(pr.fuseAt, now + STICKY.alarmMs);
+              this.events.push({ k: 'alarm', x: r2(pr.x), z: r2(pr.z) });
+              break;
+            }
           }
         }
         if (boom) this.explode(pr.x, pr.y, pr.z, pr.owner, pr.team, d, pr.how);
@@ -634,15 +733,22 @@ export class Game {
           pr.x = px; pr.y = py; pr.z = pz;
           pr.vx = pr.vy = pr.vz = 0;
           pr.stuck = true;
-          pr.armAt = now + 400;
-          pr.fuseAt = now + 3000;
+          pr.armAt = now + STICKY.armMs;
+          pr.fuseAt = now + STICKY.fuseMs;
           this.events.push({ k: 'stick', x: r2(px), y: r2(py), z: r2(pz) });
           done = false;
           break;
         }
+        if (pr.kind === 'sentry') {
+          pr.x = px; pr.y = py; pr.z = pz;
+          this.deploySentry(pr, now);
+          break;
+        }
         if (d.blast) this.explode(hitWorld ? px : pr.x, hitWorld ? py : pr.y, hitWorld ? pz : pr.z,
           pr.owner, pr.team, d, pr.how, target);
-        else {
+        // Once one ball wrecks its target, the rest of the volley bursts in the air
+        if (pr.volley && target && !target.alive) pr.volley.popped = true;
+        if (!d.blast) {
           this.events.push({ k: 'spark', x: r2(pr.x), y: r2(pr.y), z: r2(pr.z), c: pr.kind === 'frost' ? 1 : 0 });
           if (target) {
             this.damage(target, d.dmg, pr.owner, pr.how);
@@ -661,13 +767,19 @@ export class Game {
       if (now >= m.armAt) {
         for (const e of this.players.values()) {
           if (!e.alive || e.team === m.team) continue;
-          if (dist2(e.kart, m) < 2.4 * 2.4 && Math.abs(e.kart.y - m.y) < 1.6) { hit = e; break; }
+          if (m.decoy && e.action?.w === 'shield') continue; // stars pass through without setting it off
+          const reach = m.decoy ? 2.7 : 2.4; // a fake box triggers where a real one would be collected
+          if (dist2(e.kart, m) < reach * reach && Math.abs(e.kart.y - m.y) < 1.6) { hit = e; break; }
         }
       }
-      if (hit) this.explode(m.x, m.y + 0.5, m.z, m.owner, m.team, MINE, 'mine', hit);
+      if (hit) this.explode(m.x, m.y + 0.5, m.z, m.owner, m.team, m.decoy ? DECOY : MINE, m.decoy ? 'decoy' : 'mine', hit);
       else keepM.push(m);
     }
     this.mines = keepM;
+  }
+
+  occupied() {
+    return this.watchers.size > 0 || [...this.players.values()].some((p) => !p.bot);
   }
 
   tick() {
@@ -675,7 +787,7 @@ export class Game {
     const dt = Math.min(0.1, (now - this.lastTick) / 1000);
     this.lastTick = now;
     // Nobody connected: hold the match at a fresh state instead of simulating bots for nobody
-    if (!this.alwaysRun && ![...this.players.values()].some((p) => !p.bot)) {
+    if (!this.alwaysRun && !this.occupied()) {
       if (this.score.red || this.score.blue || now - this.startT > 5000) this.resetMatch();
       this.events = [];
       return;
@@ -683,8 +795,10 @@ export class Game {
     if (this.phase === 'ended' && now >= this.restartAt) this.resetMatch();
     const playing = this.phase === 'playing';
 
+    if (playing) for (const t of TEAMS) this.plans[t].update(now);
+
     const all = [...this.players.values()];
-    const still = { throttle: 0, steer: 0, drift: false };
+    const still = { throttle: 0, steer: 0 };
     const drivers = [];
     for (const p of all) {
       if (!p.alive) continue;
@@ -717,6 +831,7 @@ export class Game {
     if (playing) {
       this.updateActions(now);
       this.updateProjectiles(dt, now);
+      this.updateSentries(dt, now);
       this.updateFlags(now);
       if (this.phase === 'playing') this.updateBoxes(now);
       if (this.phase === 'playing' && now - this.startT >= this.matchMs) {
@@ -738,6 +853,7 @@ export class Game {
   broadcast(msg) {
     const s = JSON.stringify(msg);
     for (const p of this.players.values()) if (p.ws && p.ws.readyState === 1) p.ws.send(s);
+    for (const ws of this.watchers) if (ws.readyState === 1) ws.send(s);
   }
 
   sendRoster() {
@@ -773,14 +889,19 @@ export class Game {
       p: ps,
       f: TEAMS.map((t) => { const f = this.flags[t]; return [flagState[f.state], r2(f.x), r2(f.y), r2(f.z), f.carrier]; }),
       b: this.boxes.map((b) => (b.active ? 1 : 0)).join(''),
-      r: this.projectiles.map((r) => [r.id, PROJ_KINDS.indexOf(r.kind), r2(r.x), r2(r.y), r2(r.z), r2(r.vx), r2(r.vy), r2(r.vz), r.stuck ? 1 : 0, r.team === 'red' ? 0 : 1]),
-      m: this.mines.map((m) => [m.id, r2(m.x), r2(m.y), r2(m.z), m.team === 'red' ? 0 : 1, now >= m.armAt ? 1 : 0]),
+      r: this.projectiles.map((r) => [r.id, PROJ_KINDS.indexOf(r.kind), r2(r.x), r2(r.y), r2(r.z), r2(r.vx), r2(r.vy), r2(r.vz), r.stuck ? (r.alarm ? 2 : 1) : 0, r.team === 'red' ? 0 : 1]),
+      m: this.mines.map((m) => [m.id, r2(m.x), r2(m.y), r2(m.z), m.team === 'red' ? 0 : 1, now >= m.armAt ? 1 : 0, m.decoy ? 1 : 0]),
+      g: this.sentries.map((s) => [s.id, r2(s.x), r2(s.y), r2(s.z), s.team === 'red' ? 0 : 1]),
       e: this.events,
     };
     for (const p of this.players.values()) {
       if (p.bot) continue;
       const self = { q: p.spawnSeq, ack: p.ack, kart: p.kart, frozen: Math.max(0, p.frozenUntil - now) };
       this.sendTo(p, { ...snapshot, self });
+    }
+    if (this.watchers.size) {
+      const text = JSON.stringify(snapshot);
+      for (const ws of this.watchers) if (ws.readyState === 1) ws.send(text);
     }
     this.events = [];
   }

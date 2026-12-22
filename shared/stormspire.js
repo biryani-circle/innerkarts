@@ -92,7 +92,8 @@ export function stormspire() {
   };
   for (const t of Object.keys(flagBases)) flagBases[t].y = surf(flagBases[t].x, flagBases[t].z);
 
-  const blueSpawns = [[88, -16], [88, 16], [88, -8], [88, 8], [98, -14], [98, 14], [84, -14], [84, 14]];
+  // Far enough from the back wall for the chase camera to start over the island
+  const blueSpawns = [[84, -17], [84, 17], [84, -11], [84, 11], [75, -16], [75, 16], [75, -10], [75, 10]];
   const spawns = {
     blue: blueSpawns.map(([x, z]) => ({ x, z, y: surf(x, z), yaw: -Math.PI / 2 })),
     red: blueSpawns.map(([x, z]) => ({ x: -x, z, y: surf(-x, z), yaw: Math.PI / 2 })),

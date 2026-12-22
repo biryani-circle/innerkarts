@@ -6,19 +6,56 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Game } from './game.js';
+import { Rooms } from './rooms.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 3000;
 
 // PRESET=showdown: long 20-capture matches with bots off unless BOTS=1, for two-player tuning
 const showdown = process.env.PRESET === 'showdown';
+const items = process.env.ITEMS ? process.env.ITEMS.split(',').map((s) => s.trim()) : null;
 const game = new Game({
   teamSize: Number(process.env.TEAM_SIZE) || 4,
   capLimit: Number(process.env.CAPTURE_LIMIT) || (showdown ? 20 : 3),
   matchSeconds: Number(process.env.MATCH_SECONDS) || (showdown ? 900 : 480),
   bots: process.env.BOTS ? process.env.BOTS !== '0' : !showdown,
-  items: process.env.ITEMS ? process.env.ITEMS.split(',').map((s) => s.trim()) : null,
+  botLevel: process.env.BOT_LEVEL,
+  items,
 });
+const rooms = new Rooms({ items });
+
+const lanAddress = () => Object.values(os.networkInterfaces()).flat()
+  .find((n) => n.family === 'IPv4' && !n.internal)?.address;
+
+// GET /api/rooms/CODE looks a game up, POST /api/rooms creates one
+function roomApi(req, res, code) {
+  const reply = (status, body) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  const describe = (room) => {
+    const { hostname, port } = new URL('http://' + (req.headers.host || 'localhost'));
+    // A localhost link only works on this computer, so offer the network address instead
+    const lan = ['localhost', '127.0.0.1'].includes(hostname) && lanAddress();
+    return { code: room.code, setup: room.setup, ...(lan ? { origin: `http://${lan}:${port || 80}` } : {}) };
+  };
+  if (code) {
+    const room = req.method === 'GET' && rooms.find(code);
+    return room ? reply(200, describe(room)) : reply(404, { error: 'This game has ended.' });
+  }
+  if (req.method !== 'POST') return reply(405, { error: 'Use POST.' });
+  let text = '';
+  req.on('data', (chunk) => {
+    text += chunk;
+    if (text.length > 1000) req.destroy();
+  });
+  req.on('end', () => {
+    let raw;
+    try { raw = JSON.parse(text); } catch { return reply(400, { error: 'Invalid settings.' }); }
+    const room = rooms.create(raw);
+    return room ? reply(201, describe(room)) : reply(503, { error: 'The server is full. Try again later.' });
+  });
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -34,6 +71,8 @@ const server = http.createServer((req, res) => {
   let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (urlPath === '/') urlPath = '/index.html';
   if (urlPath === '/health') { res.writeHead(200); res.end('ok'); return; }
+  const api = urlPath.match(/^\/api\/rooms(?:\/(\w+))?$/);
+  if (api) { try { roomApi(req, res, api[1]); } catch { res.writeHead(400); res.end(); } return; }
   for (const [prefix, dir] of MOUNTS) {
     if (!urlPath.startsWith(prefix)) continue;
     const file = path.join(dir, urlPath.slice(prefix.length));
@@ -56,21 +95,34 @@ const server = http.createServer((req, res) => {
   res.writeHead(404); res.end('Not found');
 });
 
-const wss = new WebSocketServer({ server, maxPayload: 4096 });
-wss.on('connection', (ws) => {
+const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 });
+wss.on('connection', (ws, req) => {
+  // ?room=CODE picks a private game. Without it, everyone shares the quick match.
+  const code = new URL(req.url, 'http://x').searchParams.get('room');
+  const room = code === null ? { game } : rooms.find(code);
+  if (!room) { ws.close(4404, 'This game has ended.'); return; }
+  const match = room.game;
   let player = null;
   ws.on('message', (data) => {
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
-    if (msg.t === 'join' && !player) player = game.addHuman(ws, msg.name, msg.team);
-    else if (player) game.onMessage(player, msg);
+    if (msg.t === 'join') {
+      if (player) return;
+      match.watchers.delete(ws);
+      player = match.addHuman(ws, msg.name, msg.team, msg.look);
+    } else if (msg.t === 'spectate') {
+      if (match.watchers.has(ws)) return;
+      if (player) match.removePlayer(player.id);
+      player = null;
+      match.addWatcher(ws);
+    } else if (player) match.onMessage(player, msg);
   });
-  ws.on('close', () => { if (player) game.removePlayer(player.id); });
+  ws.on('close', () => { match.watchers.delete(ws); if (player) match.removePlayer(player.id); });
   ws.on('error', () => {});
 });
 
-setInterval(() => game.tick(), 1000 / 30);
+setInterval(() => { game.tick(); rooms.tick(); }, 1000 / 30);
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`\n  Inner Karts: ${ARENA} CTF`);

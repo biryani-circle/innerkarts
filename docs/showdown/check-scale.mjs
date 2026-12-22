@@ -49,7 +49,7 @@ const kart = ARENA === 'showdown' ? newKart(-108,0,35,Math.PI/2) : newKart(-100,
 const startX = kart.x;
 const rows = [];
 for (let i = 1; i <= 195; i++) {
-  stepKart(kart,{ throttle: i <= 75 ? 1 : 0, steer:0, drift:false },1/60);
+  stepKart(kart,{ throttle: i <= 75 ? 1 : 0, steer:0 },1/60);
   if (i%15===0) rows.push({seconds:i/60, motor:+kart.speed.toFixed(2), forward:+kart.vx.toFixed(2),
     distance:+(kart.x-startX).toFixed(2)});
 }

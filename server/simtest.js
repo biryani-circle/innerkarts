@@ -1,5 +1,5 @@
 // Headless bot-vs-bot sanity check: runs a match faster than real time and reports stats.
-// Usage: node server/simtest.js [seconds]
+// Usage: node server/simtest.js [seconds]. RED and BLUE set each team's bot level.
 import { Game } from './game.js';
 import { ARENA } from '../shared/map.js';
 
@@ -14,7 +14,8 @@ if (seeded) {
 let fake = seeded ? 1e9 : realNow();
 Date.now = () => fake;
 
-const game = new Game({ teamSize: 4, capLimit: 99, matchSeconds: 9999, alwaysRun: true });
+const game = new Game({ teamSize: 4, capLimit: 99, matchSeconds: 99999, alwaysRun: true,
+  botLevel: { red: process.env.RED || 'normal', blue: process.env.BLUE || 'normal' } });
 const counts = { pickups: {}, kill: {}, flag: {}, shoot: {}, effect: {} };
 game.broadcastSnapshot = () => {
   for (const e of game.events) {
@@ -39,5 +40,5 @@ console.log('Pickups', counts.pickups);
 console.log('Firing events (includes individual burst volleys)', counts.shoot);
 console.log('Item effects', counts.effect);
 for (const p of game.players.values()) {
-  console.log(`  ${p.team.padEnd(4)} ${p.name.padEnd(9)} ${p.brain.role.padEnd(8)} K${p.kills} D${p.deaths} C${p.caps}`);
+  console.log(`  ${p.team.padEnd(4)} ${p.name.padEnd(9)} ${p.brain.job.padEnd(8)} K${p.kills} D${p.deaths} C${p.caps}`);
 }

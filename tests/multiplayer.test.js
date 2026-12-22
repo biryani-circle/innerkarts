@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { ARENA, flagBases } from '../shared/map.js';
-import { newKart, stepKart, MAX_SPEED } from '../shared/physics.js';
+import { newKart, stepKart, MAX_SPEED, ACCELERATION } from '../shared/physics.js';
 import { WEAPONS, PROJ } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 
@@ -37,7 +37,7 @@ function match(t, items) {
     }
   };
   const input = (p, s, extra = {}) =>
-    game.onMessage(p, { t: 'input', q: p.spawnSeq, s, throttle: 1, steer: 0, drift: false, ...extra });
+    game.onMessage(p, { t: 'input', q: p.spawnSeq, s, throttle: 1, steer: 0, ...extra });
   const use = (p, w) => {
     game.giveWeapon(p, w, now - 300);
     game.onMessage(p, { t: 'fire', d: 1, s: p.lastSeq + 1, w: p.pickupId });
@@ -58,7 +58,7 @@ test('two clients only control their own inputs, with bounded queues and respawn
   input(red, 100, { throttle: -1 });
   input(blue, 1, { throttle: -1 });
   tick(4);
-  assert.ok(Math.abs(red.kart.speed - MAX_SPEED / 6) < 1e-8);
+  assert.ok(Math.abs(red.kart.speed - ACCELERATION * 4 / 30) < 1e-8);
   assert.equal(blue.kart.speed, -red.kart.speed);
   assert.equal(snap(red).ack, 100);
   assert.equal(snap(blue).ack, 1);
@@ -80,7 +80,7 @@ test('local prediction replays only unacknowledged commands and converges after 
   const sent = [];
   const client = new Prediction(red.spawnSeq, (cmd) => sent.push(cmd));
   for (let i = 0; i < 16; i++) {
-    const cmd = { throttle: 1, steer: i < 8 ? 0 : 0.3, drift: i >= 12 };
+    const cmd = { throttle: 1, steer: i < 8 ? 0 : 0.3 };
     stepKart(mirror, cmd, 1 / 60);
     client.advance(k, cmd, []);
   }
@@ -152,7 +152,7 @@ test('Machine Gun tracks behind, respects range and cover, and uses one damage p
 });
 
 test('weighted item intervals and a restricted two-player pool produce the expected pickups', (t) => {
-  const { red, game, now } = match(t, ['frost', 'shield', 'sentry', 'boost']);
+  const { red, game, now } = match(t, ['frost', 'shield', 'turret', 'boost']);
   const original = Math.random;
   t.after(() => {
     Math.random = original;
@@ -166,8 +166,8 @@ test('weighted item intervals and a restricted two-player pool produce the expec
     game.updateBoxes(now());
     return red.weapon;
   }
-  assert.equal(draw(0.66), 'frost');
-  assert.equal(draw(0.67), 'shield');
+  assert.equal(draw(0.79), 'frost');
+  assert.equal(draw(0.81), 'shield');
   game.itemPool = Object.keys(WEAPONS);
   const total = Object.values(WEAPONS).reduce((s, w) => s + w.weight, 0);
   let i = 0;
@@ -233,7 +233,7 @@ test('a flag replaces the equipped weapon, blocks pickups and can be handed off 
   assert.equal(friend.carrying, 'blue');
 });
 
-for (const [kind, hits] of [['rocket',2], ['shell',3], ['bullet',15], ['heavy',1], ['sticky',1]]) {
+for (const [kind, hits] of [['rocket',2], ['shell',1], ['bullet',15], ['heavy',1], ['sticky',1]]) {
   test(kind + ' direct hits to defeat a full-health kart = ' + hits, (t) => {
     const { game, red, blue, now } = match(t);
     for (let i=0; i<hits; i++) {
@@ -247,7 +247,7 @@ for (const [kind, hits] of [['rocket',2], ['shell',3], ['bullet',15], ['heavy',1
   });
 }
 
-test('full volley from a stationary cannon lands three lethal hits on a stationary kart', (t) => {
+test('a tapped cannon wrecks a stationary kart in front', (t) => {
   const { game, red, blue, use, tick } = match(t);
   use(red, 'cannon');
   tick(7);
@@ -284,12 +284,12 @@ test('forward and reverse have matching acceleration, top speed and coasting in 
     const reverse = { ...forward, yaw: -Math.PI / 2 };
     forward.orbitT = reverse.orbitT = orbitT;
     for (let i = 0; i < 84; i++) {
-      const throttle = i < 66 ? 1 : 0;
+      const throttle = i < 76 ? 1 : 0;
       stepKart(forward, { throttle, steer: 0 }, 1 / 60);
       stepKart(reverse, { throttle: -throttle, steer: 0 }, 1 / 60);
       assert.equal(forward.speed, -reverse.speed);
       assert.equal(forward.x, reverse.x);
-      if (i === 58) assert.equal(forward.speed, MAX_SPEED * (orbitT ? 1.25 : 1));
+      if (i === 74) assert.equal(forward.speed, MAX_SPEED * (orbitT ? 1.25 : 1));
     }
   }
 });
@@ -300,7 +300,7 @@ test('Spiky boosts human driving and prediction only during the six-second actio
   use(red, 'orbit');
   assert.equal(red.kart.orbitT, 6);
   const predicted = { ...red.kart };
-  for (let i = 1; i <= 30; i++) {
+  for (let i = 1; i <= 38; i++) {
     input(red, i);
     tick();
     for (let j = 0; j < 2; j++) stepKart(predicted, { throttle: 1, steer: 0 }, 1 / 60);
@@ -308,7 +308,7 @@ test('Spiky boosts human driving and prediction only during the six-second actio
   }
   assert.equal(predicted.speed, MAX_SPEED * 1.25);
   assert.equal(predicted.boostT, 0);
-  tick(152);
+  tick(144);
   assert.equal(red.kart.orbitT, 0);
   assert.equal(red.action, null);
   use(red, 'orbit');
@@ -316,4 +316,149 @@ test('Spiky boosts human driving and prediction only during the six-second actio
   assert.equal(red.kart.orbitT, 0);
   game.spawn(red);
   assert.equal(red.kart.orbitT, 0);
+});
+
+test('spectators receive the match without taking a team slot', () => {
+  const inbox = [];
+  const ws = { readyState: 1, send: (text) => inbox.push(JSON.parse(text)) };
+  const game = new Game({ teamSize: 2 });
+  const drivers = game.players.size;
+  game.addWatcher(ws);
+  assert.equal(inbox[0].id, 0);
+  assert.equal(game.players.size, drivers);
+  game.tick();
+  const snap = inbox.findLast((m) => m.t === 's');
+  assert.equal(snap.p.length, drivers);
+  assert.equal(snap.self, undefined);
+  game.watchers.delete(ws);
+  inbox.length = 0;
+  game.tick();
+  assert.equal(inbox.length, 0);
+});
+
+test('a Lob Sentry deploys where it lands, guards against enemies only, respects cover and expires', (t) => {
+  const { game, red, blue, use, tick } = match(t);
+  use(red, 'sentry');
+  tick(2);
+  game.release(red);
+  tick(60);
+  assert.equal(red.weapon, null);
+  assert.equal(game.sentries.length, 1);
+  const [s] = game.sentries;
+  assert.equal(red.hp, 100);
+  assert.ok(blue.hp < 100, 'the enemy is in range');
+  tick(90);
+  assert.equal(blue.alive, false);
+  assert.equal(red.kills, 1);
+  game.kill(red, null, 'reset');
+  tick(20);
+  assert.ok(game.sentries.includes(s), 'outlives its owner');
+  tick(180);
+  assert.equal(game.sentries.length, 0);
+});
+
+test('a Fake Loot Box ignores its own team and wrecks an enemy who tries to collect it', (t) => {
+  const { game, red, blue, use, tick } = match(t);
+  use(red, 'decoy');
+  assert.equal(red.weapon, null);
+  assert.equal(game.mines[0].decoy, true);
+  const { x, y, z } = game.mines[0];
+  Object.assign(red.kart, { x, y, z });
+  tick(25);
+  assert.equal(red.alive, true);
+  assert.equal(game.mines.length, 1);
+  red.kart.x += 12;
+  Object.assign(blue.kart, { x: x + 2.6, y, z });
+  tick();
+  assert.equal(blue.alive, false);
+  assert.equal(blue.weapon, null);
+  assert.equal(red.kills, 1);
+  assert.equal(game.mines.length, 0);
+});
+
+test('the rest of a cannon volley bursts once a ball wrecks its target', (t) => {
+  const { game, red, blue, use, tick } = match(t);
+  blue.hp = 30;
+  use(red, 'cannon');
+  tick(7);
+  game.release(red);
+  for (let i = 0; i < 40 && blue.alive; i++) tick();
+  assert.equal(blue.alive, false);
+  tick();
+  assert.equal(game.projectiles.length, 0);
+});
+
+test('snowballs reach a kart well beyond their old range', (t) => {
+  const { game, red, blue, now } = match(t);
+  Object.assign(red.kart, { x: 0, y: 40, z: 0, yaw: Math.PI / 2 });
+  Object.assign(blue.kart, { x: 60, y: 40, z: 0 });
+  game.giveWeapon(red, 'frost', now() - 300);
+  game.press(red);
+  for (let i = 0; i < 45; i++) game.updateProjectiles(1 / 30, now());
+  assert.ok(blue.frozenUntil > now());
+});
+
+test('Invincibility adds 45% speed in prediction and on the server, and ends on time', (t) => {
+  const { game, red, blue, use, tick, input, snap } = match(t);
+  blue.kart.z += 10;
+  use(red, 'shield');
+  const predicted = { ...red.kart };
+  assert.equal(predicted.starT, 5);
+  for (let i = 1; i <= 38; i++) {
+    input(red, i);
+    tick();
+    for (let j = 0; j < 2; j++) stepKart(predicted, { throttle: 1, steer: 0 }, 1 / 60);
+    assert.deepEqual(snap(red).kart, predicted);
+  }
+  assert.ok(Math.abs(predicted.speed - MAX_SPEED * 1.45) < 1e-9);
+  tick(120);
+  assert.equal(red.kart.starT, 0);
+  use(red, 'shield');
+  game.kill(red, null, 'reset');
+  assert.equal(red.kart.starT, 0);
+});
+
+test('stars pass through a Fake Loot Box and snowballs knock Spiky off', (t) => {
+  const { game, red, blue, use, tick } = match(t);
+  use(red, 'decoy');
+  tick(8);
+  use(blue, 'shield');
+  const { x, y, z } = game.mines[0];
+  Object.assign(blue.kart, { x, y, z });
+  red.kart.x += 15;
+  tick();
+  assert.equal(blue.alive, true);
+  assert.equal(game.mines.length, 1);
+  blue.shieldUntil = 0;
+  game.spend(blue);
+  game.mines = [];
+  use(blue, 'orbit');
+  assert.equal(blue.kart.orbitT, 6);
+  game.freeze(blue, 3000);
+  assert.equal(blue.action, null);
+  assert.equal(blue.kart.orbitT, 0);
+});
+
+test('a Lob-Grenuke sounds a short alarm before it goes off, then caps splash at 80', (t) => {
+  const { game, red, blue, tick, now } = match(t);
+  const k = blue.kart;
+  game.projectiles = [{ id: 1, kind: 'sticky', owner: red.id, team: 'red', how: 'sticky', x: k.x + 4, y: k.y + 0.6, z: k.z,
+    vx: 0, vy: 0, vz: 0, life: 4, stuck: true, armAt: now(), fuseAt: now() + 3000 }];
+  tick(2);
+  assert.equal(game.projectiles[0].alarm, true);
+  assert.equal(blue.hp, 100);
+  tick(10);
+  assert.equal(game.projectiles.length, 0);
+  assert.ok(blue.alive && blue.hp >= 20 && blue.hp < 50, String(blue.hp));
+});
+
+test('a kart wrecked by a Nuke takes a teammate beside it along', (t) => {
+  const { game, red, blue } = match(t);
+  const mate = game.addHuman(null, 'Mate', 'blue');
+  mate.shieldUntil = 0;
+  Object.assign(mate.kart, { x: blue.kart.x + 3.5, y: blue.kart.y, z: blue.kart.z });
+  game.explode(blue.kart.x, blue.kart.y + 0.6, blue.kart.z, red.id, 'red', PROJ.heavy, 'heavy', blue);
+  assert.equal(blue.alive, false);
+  assert.equal(mate.alive, false);
+  assert.equal(red.kills, 2);
 });

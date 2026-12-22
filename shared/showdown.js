@@ -1,9 +1,11 @@
 // Camera-derived dimensions, in outside tire spans. See docs/showdown.
 import { surfaceQueries } from './surfaces.js';
 export const W = 2.72;
-export const FLAG_HEIGHT = 1.75;
-export const DECK_HEIGHT = 2.35;
-export const APRON_JOIN = 61;
+const PODIUM_HEIGHT = 3;
+export const FLAG_HEIGHT = PODIUM_HEIGHT;
+export const DECK_HEIGHT = FLAG_HEIGHT + 0.45;
+// The two halves rotate 180 degrees. Each has one bank and one outer bridge.
+export const hasApproach = (teamSide, side) => teamSide === -side;
 const signs = [-1, 1];
 const rect = (x, X, z, Z) => [
   [x, z],
@@ -92,16 +94,16 @@ export function showdown() {
   }
 
   // The lateral courts continue beneath the two ends of the raised crossing.
-  add('hub', rect(-14, 14, -14, 14), -2, 3);
+  add('hub', rect(-14, 14, -14, 14), -2, PODIUM_HEIGHT);
   for (const d of signs) {
-    add('hub', rect(-14, 14, 14 * d, 24 * d), 2.35, 3);
+    add('hub', rect(-14, 14, 14 * d, 24 * d), 2.35, PODIUM_HEIGHT);
     rail(-14, 23 * d, 14, 23 * d);
     add('baffle', rect(-1.2, 1.2, 3.8 * d, 12 * d), 3, 10, 0.65);
-    add('neck', rect(-12, 12, 24 * d, 51 * d), 1, 3);
-    rail(-12, 51 * d, 12, 51 * d, 3);
+    add('neck', rect(-4, 4, 24 * d, 51 * d), 1.7, 3);
+    rail(-4, 51 * d, 4, 51 * d, 3);
     for (const s of signs) {
       add('tower', rect(4 * s, 13 * s, 18 * d, 23.5 * d), 3, 9, 1.4);
-      rail(12 * s, 24 * d, 12 * s, 44 * d, 3);
+      rail(4 * s, 24 * d, 4 * s, (hasApproach(s, d) ? 44 : 51) * d, 3);
     }
   }
   for (const s of signs) {
@@ -138,7 +140,10 @@ export function showdown() {
       0,
     );
     shape('court', rect(0, 25, -23, 23), -5, 0);
-    shape('ramp', rect(14, 25, -14, 14), -0.8, 3, 0, s > 0 ? ['x', 3, 0] : ['x', 0, 3]);
+    shape(
+      'ramp', rect(14, 25, -14, 14), -0.8, PODIUM_HEIGHT, 0,
+      s > 0 ? ['x', PODIUM_HEIGHT, 0] : ['x', 0, PODIUM_HEIGHT],
+    );
     shape(
       'block',
       [
@@ -152,37 +157,8 @@ export function showdown() {
       0.65,
     );
     shape('fin', rect(29, 41, -1.4, 1.4), 0, 1.25, 1.25);
-    // Cut the rounded flag apron at the start of the incline. Sharing the two
-    // seam vertices avoids a collision step and keeps the outer edge straight.
-    const apron = round(
-      [
-        [45.5, 0],
-        [65, -18],
-        [65, 18],
-      ],
-      2.4,
-    );
-    const level = [],
-      incline = [];
-    apron.forEach((b, i) => {
-      const a = apron.at(i - 1);
-      if (a[0] < APRON_JOIN !== b[0] < APRON_JOIN) {
-        const t = (APRON_JOIN - a[0]) / (b[0] - a[0]);
-        const cut = [APRON_JOIN, a[1] + (b[1] - a[1]) * t];
-        level.push(cut);
-        incline.push(cut);
-      }
-      (b[0] < APRON_JOIN ? level : incline).push(b);
-    });
-    shape('apron', level, 0, FLAG_HEIGHT);
-    shape(
-      'apron',
-      incline,
-      0,
-      DECK_HEIGHT,
-      0,
-      s > 0 ? ['x', FLAG_HEIGHT, DECK_HEIGHT] : ['x', DECK_HEIGHT, FLAG_HEIGHT],
-    );
+    // A flat flag triangle meets the higher deck at a short vertical lip.
+    shape('apron', [[45.5, 0], [65, -18], [65, 18]], 0, FLAG_HEIGHT, 2.4);
     shape('deck', rect(65, 85, -18, 18), 0, DECK_HEIGHT);
     rail(85 * s, -18, 85 * s, 18, DECK_HEIGHT);
     for (const d of signs) {
@@ -200,32 +176,33 @@ export function showdown() {
           [42, 21.5],
         ],
         0,
-        0.95,
+        0.5,
         2.3,
       );
-      part('bank', rect(65, 80, 18, 28), -0.5, DECK_HEIGHT, 0, d > 0 ? ['z', DECK_HEIGHT, 0] : ['z', 0, DECK_HEIGHT]);
+      const approach = hasApproach(s, d);
+      if (approach) part('bank', rect(65, 80, 18, 28), -0.5, DECK_HEIGHT, 0, d > 0 ? ['z', DECK_HEIGHT, 0] : ['z', 0, DECK_HEIGHT]);
       for (const [x, z] of [
         [68, 5],
         [68, 15],
         [82, 15],
       ])
         part('pillar', rect(x - 2.3, x + 2.3, z - 2.3, z + 2.3), DECK_HEIGHT, 13, 1.05);
-      part('bridge', rect(12, 62, 44, 51), 1.7, 3);
-      part('access', rect(50, 62, 34, 44), -1, 3, 0, d > 0 ? ['z', 0, 3] : ['z', 3, 0]);
       for (const [x, z, X, Z, y] of [
         [14, 23, 25, 23],
         [25, 23, 48, 34],
-        [48, 34, 50, 34],
-        [62, 34, 65, 34],
+        ...(approach ? [[48, 34, 50, 34], [62, 34, 65, 34]] : [[48, 34, 65, 34]]),
         [65, 34, 80, 30],
         [80, 30, 85, 20],
         [85, 20, 85, 18],
-        [80, 18, 85, 18, DECK_HEIGHT],
-        [12, 51, 62, 51, 3],
-        [62, 44, 62, 51, 3],
-        [12, 44, 50, 44, 3],
+        [approach ? 80 : 65, 18, 85, 18, DECK_HEIGHT],
       ])
         rail(x * s, z * d, X * s, Z * d, y);
+      if (!approach) continue;
+      part('bridge', rect(4, 62, 44, 51), 1.7, 3);
+      part('access', rect(50, 62, 34, 44), -1, 3, 0, d > 0 ? ['z', 0, 3] : ['z', 3, 0]);
+      rail(4 * s, 51 * d, 62 * s, 51 * d, 3);
+      rail(62 * s, 44 * d, 62 * s, 51 * d, 3);
+      rail(4 * s, 44 * d, 50 * s, 44 * d, 3);
       for (const x of [50, 62]) {
         part('rail', rect(x - 0.4, x + 0.4, 34, 44), -0.5, 4.2, 0, d > 0 ? ['z', 1.2, 4.2] : ['z', 4.2, 1.2]);
         crest(x * s, 1.2, 34 * d, x * s, 4.2, 44 * d);
@@ -249,49 +226,43 @@ export function showdown() {
   for (const s of signs) {
     const team = s > 0 ? 'blue' : 'red';
     flagBases[team] = spot(s * 55, 0);
-    spawns[team] = [0, -10, 10, -2, 2, -8, 8, -12, 12, 0].map((z, i) => ({
-      ...spot(s * (i < 3 ? 75 : 79), z),
+    // Far enough from the end wall for the chase camera to start inside the arena
+    spawns[team] = [0, -10, 10, -2, 2, -8, 8, -12, 12].map((z, i) => ({
+      ...spot(s * (i < 3 ? 73 : 77), z),
       yaw: (-s * Math.PI) / 2,
     }));
     const flag = node(team, s * 55, 0),
       deck = node(team + ' gate', s * 74, 0),
       gap = node(team + ' gap', s * 3, 0);
-    route('', flag, deck);
+    wpEdges.push([deck, flag, '', 'drop']);
     route('M', gap, mid);
     for (const d of signs) {
       const lane = d < 0 ? 'N' : 'S';
       const n = (label, x, z) => node(team + lane + label, s * x, d * z);
       const disc = n(' disc', 56, 29),
-        end = n(' bank', 74, 29),
-        bend = n(' corner', 35, 25.5);
-      const foot = n(' approach', 31, 8),
-        cross = n(' crossing', 4, 7);
-      route('', deck, n(' deck', 74, 15), end, disc);
+        bend = n(' corner', 35, 25.5),
+        foot = n(' approach', 31, 8),
+        cross = n(' crossing', 4, 7),
+        tip = n(' tip', 45, 2.5);
       route('M', disc, bend, foot, n(' ramp', 14, 7), cross, gap);
-      route('', disc, n(' cut', 63, 20.5), n(' tip', 45, 2.5), n(' fin', 37, 4), foot);
-      const elbow = n(' elbow', 56, 47.5);
-      route(lane, disc, elbow, n(' span', 19, 47.5));
-      for (const [x, z] of [
-        [56, 4],
-        [53, 10.5],
-        [56, 29],
-        [35, 25.5],
-        [33, 8],
-        [14, 7],
-        [29, 47.5],
-        [74, 23],
-      ])
+      route('', disc, n(' cut', 63, 20.5), tip, n(' fin', 37, 4), foot);
+      // Carriers can drive off the nose to the court. Returning needs the bank.
+      wpEdges.push([flag, tip, '', 'drop']);
+      for (const [x,z] of [[56,4], [53,10.5], [35,25.5], [33,8], [14,7]])
         boxSpots.push(spot(s * x, d * z));
+      if (!hasApproach(s, d)) continue;
+      route('', deck, n(' deck', 74, 15), n(' bank', 74, 29), disc);
+      route(lane, disc, n(' elbow', 56, 47.5), n(' span', 19, 47.5), node(lane + ' junction', 0, d * 47.5));
+      for (const [x,z] of [[56,29], [29,47.5], [74,23]]) boxSpots.push(spot(s * x, d * z));
     }
   }
   for (const d of signs) {
     const lane = d < 0 ? 'N' : 'S',
-      junction = node(lane + ' junction', 0, d * 47.5),
+      junction = waypoints.findIndex((w) => w.name === lane + ' junction'),
       gate = node(lane + ' gate', 0, d * 15);
     for (const team of ['blue', 'red']) {
-      const find = (label) => waypoints.findIndex((w) => w.name === team + lane + label);
-      route(lane, find(' span'), junction);
-      route('', find(' crossing'), node(team + lane + ' turn', team === 'blue' ? 5 : -5, d * 15), gate);
+      const cross = waypoints.findIndex((w) => w.name === team + lane + ' crossing');
+      route('', cross, node(team + lane + ' turn', team === 'blue' ? 5 : -5, d * 15), gate);
     }
     route('', gate, junction);
     boxSpots.push(spot(0, d * 15), spot(0, d * 36));

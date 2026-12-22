@@ -1,11 +1,19 @@
 // Arcade kart physics shared by the client prediction and authoritative server.
-import { ARENA, groundAt, blocked, separateKart, padAt } from './map.js';
+import { groundAt, blocked, separateKart, reverseLedge, padAt } from './map.js';
 
-export const MAX_SPEED = ARENA === 'showdown' ? 32 : 24;
-const PACE = MAX_SPEED / 24;
+export const MAX_SPEED = 24;
+export const ACCELERATION = 20;
+const COAST_DRAG = 16.5;
+// Steering always slides. The recorded circle takes 2.25s per lap, and the
+// sideways slip at that rate keeps the centerline radius near 4.42.
+const CORNER_SPEED = 17.4;
+const CORNER_RATE = 2.79;
+const GRIP = 6.5;
+const SLIDE_GRIP = 2.8;
 export const BOOST_SPEED = MAX_SPEED * 1.5;
 export const REVERSE_SPEED = MAX_SPEED;
 export const SPIKY_MULTIPLIER = 1.25;
+export const STAR_MULTIPLIER = 1.45;
 export const GRAVITY = 34;
 export const JUMP_VY = 15;
 export const JUMP_SPEED = 30;
@@ -14,53 +22,88 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
 export function newKart(x, y, z, yaw) {
-  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, grounded: true, boostT: 0, orbitT: 0, padCd: 0 };
+  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, padCd: 0 };
 }
 
-// inp: { throttle: -1..1, steer: -1..1 (positive = right), drift: bool }
+// inp: { throttle: -1..1, steer: -1..1 (positive = right) }
 // Returns 'jump' / 'boostpad' / 'land' when something notable happens, else null.
 export function stepKart(s, inp, dt) {
   let ev = null;
   if (s.boostT > 0) s.boostT = Math.max(0, s.boostT - dt);
   if (s.padCd > 0) s.padCd -= dt;
   const boosting = s.boostT > 0;
-  // This timer travels with the authoritative kart so prediction replays the same speed cap.
+  // These timers travel with the authoritative kart so prediction replays the same speed cap.
   const spiky = s.orbitT > 0;
   if (spiky) s.orbitT = Math.max(0, s.orbitT - dt);
-  const multiplier = spiky ? SPIKY_MULTIPLIER : 1;
+  const star = s.starT > 0;
+  if (star) s.starT = Math.max(0, s.starT - dt);
+  const multiplier = star ? STAR_MULTIPLIER : spiky ? SPIKY_MULTIPLIER : 1;
 
   if (s.grounded) {
     let target = 0;
     if (boosting) target = BOOST_SPEED;
     else target = (inp.throttle < 0 ? REVERSE_SPEED : MAX_SPEED) * multiplier * inp.throttle;
+    // Let the front wheels load up and unwind. The signed steering state is
+    // replayed with the kart, including when the driver switches from A to D.
+    const unwinding = s.corner * inp.steer < 0 || Math.abs(inp.steer) < Math.abs(s.corner);
+    s.corner = approach(s.corner, inp.steer, (unwinding ? 7 : 3.8) * dt);
+    const tightness = s.corner * s.corner;
+    const limit = MAX_SPEED * multiplier;
+    const cornerLimit = limit - (limit - CORNER_SPEED * multiplier) * tightness;
+    if (!boosting) target = clamp(target, -cornerLimit, cornerLimit);
     let rate;
     if (boosting) rate = 60;
-    else if (inp.throttle === 0) rate = 14;
-    else if (s.speed * target < 0) rate = 50;
-    else rate = Math.abs(s.speed) > MAX_SPEED * multiplier ? 20 : 30 * multiplier;
-    s.speed = approach(s.speed, target, rate * PACE * dt);
+    else if (!inp.throttle) rate = COAST_DRAG;
+    else if (s.speed * target < 0) rate = 40;
+    else if (Math.abs(s.speed) > cornerLimit) rate = 30 * multiplier;
+    else rate = ACCELERATION * multiplier;
+    s.speed = approach(s.speed, target, rate * dt);
 
-    const tf = clamp(s.speed / 7, -1, 1);
-    const turn = (inp.drift ? 3.0 : 2.3) * (1 - 0.25 * Math.min(1, Math.abs(s.speed) / BOOST_SPEED));
-    s.yaw -= inp.steer * turn * tf * dt;
+    const coasting = !boosting && !inp.throttle;
+    const turn = coasting ? 2.45 : CORNER_RATE;
+    s.yaw -= s.corner * turn * clamp(s.speed / (coasting ? 9 : 7), -1, 1) * dt;
 
-    const grip = inp.drift ? 2.5 : 9;
+    // The tail breaks loose as the wheels reach full lock, and grip returns as
+    // they straighten. Small corrections stay precise and exits do not fishtail.
+    const grip = GRIP - (GRIP - SLIDE_GRIP) * tightness;
     const k = 1 - Math.exp(-grip * dt);
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
     s.vx += (fx * s.speed - s.vx) * k;
     s.vz += (fz * s.speed - s.vz) * k;
+    // Allow sideways momentum through the turn, then roll to a definite stop.
+    if (coasting) {
+      const speed = Math.hypot(s.vx, s.vz);
+      const cap = Math.abs(s.speed) * 1.08;
+      if (speed > cap) {
+        s.vx *= cap / speed;
+        s.vz *= cap / speed;
+      }
+    }
   } else {
     s.yaw -= inp.steer * 1.4 * dt;
   }
 
-  // Horizontal move, axis-separated so karts slide along walls
+  // Resolve the whole displacement against the contacted face, including diagonal walls.
   const nx = s.x + s.vx * dt, nz = s.z + s.vz * dt;
-  if (!blocked(nx, s.z, s.y)) s.x = nx; else { s.vx *= -0.2; s.speed *= 0.6; }
-  if (!blocked(s.x, nz, s.y)) s.z = nz; else { s.vz *= -0.2; s.speed *= 0.6; }
+  // Raise the rear against the lip first. Horizontal collision still runs
+  // against every solid at the new elevation, including the ramp sides.
+  const ledge = s.grounded && inp.throttle < 0 && s.speed < 0 ? reverseLedge(s, nx, nz) : null;
+  if (ledge !== null && s.y < ledge) {
+    s.vy = 0;
+    s.y = Math.min(ledge, s.y + 18 * dt);
+    if (s.y < ledge) return ev;
+  }
+  const oldX = s.x, oldZ = s.z;
+  s.x = nx;
+  s.z = nz;
+  if (blocked(nx, nz, s.y)) {
+    separateKart(s, true);
+    if (blocked(s.x, s.z, s.y)) { s.x = oldX; s.z = oldZ; }
+  }
 
   // Vertical
   if (s.grounded) {
-    const g = groundAt(s.x, s.z, s.y);
+    const g = ledge ?? groundAt(s.x, s.z, s.y);
     if (g > -Infinity && s.y - g < 0.9) {
       s.vy = clamp((g - s.y) / dt, -4, 12);
       s.y = g;

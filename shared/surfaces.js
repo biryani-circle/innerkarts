@@ -49,6 +49,28 @@ export function surfaceQueries(platforms, walls) {
     }
     return best;
   }
+  // The rear wheels can climb a side triangle or the step between the flag and the pillars.
+  function reverseLedge(k, x, z) {
+    for (const p of near(x, z)) {
+      // Only the front lip of the home deck can be climbed from the flag.
+      const deck = p.kind === 'deck';
+      if (!deck && p.kind !== 'wing') continue;
+      if (deck && (p.top - k.y > KART_HEIGHT || !near(k.x, k.z).some(
+        (base) => base.kind === 'apron' && contains(base, k.x, k.z, 0),
+      ))) continue;
+      if (!contains(p, x, z, KART_RADIUS) || contains(p, k.x, k.z, 0)) continue;
+      let closest = Infinity, face;
+      for (const e of p.edges) {
+        const distance = x * e.nx + z * e.nz - e.c;
+        if (distance < closest) { closest = distance; face = e; }
+      }
+      if (deck && face.nx * Math.sign(x) < 0.99) continue;
+      if (Math.sin(k.yaw) * face.nx + Math.cos(k.yaw) * face.nz > -0.35) continue;
+      if ((x - k.x) * face.nx + (z - k.z) * face.nz <= 0) continue;
+      if (p.top >= k.y - STEP) return p.top;
+    }
+    return null;
+  }
   function blocked(x, z, y) {
     for (const p of near(x, z)) {
       if ((p.bottom ?? p.y0) >= y + KART_HEIGHT || (p.top ?? p.y1) <= y + STEP) continue;
@@ -58,7 +80,7 @@ export function surfaceQueries(platforms, walls) {
   }
   // Dropping off an edge can leave part of the kart inside the expanded
   // footprint. Separate it along the closest outward normal before driving.
-  function separateKart(k) {
+  function separateKart(k, slide = false) {
     for (let pass = 0; pass < 4; pass++) {
       let moved = false;
       for (const p of near(k.x, k.z)) {
@@ -75,6 +97,17 @@ export function surfaceQueries(platforms, walls) {
         }
         k.x -= face.nx * (depth + 0.001);
         k.z -= face.nz * (depth + 0.001);
+        if (slide) {
+          // Strip only inward velocity. A glancing hit keeps the tangential
+          // component and a square hit cannot store speed against the wall.
+          const into = k.vx * face.nx + k.vz * face.nz;
+          if (into > 0) {
+            k.vx -= into * face.nx;
+            k.vz -= into * face.nz;
+            const along = Math.hypot(k.vx, k.vz);
+            k.speed = Math.sign(k.speed) * Math.min(Math.abs(k.speed), along + 1.5);
+          }
+        }
         moved = true;
       }
       if (!moved) break;
@@ -86,5 +119,5 @@ export function surfaceQueries(platforms, walls) {
     }
     return false;
   }
-  return { groundAt, blocked, solidAt, separateKart };
+  return { groundAt, blocked, solidAt, separateKart, reverseLedge };
 }

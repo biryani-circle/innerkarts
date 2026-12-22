@@ -4,32 +4,83 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Inner Karts</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta name="description" content="Customize a kart, battle for the flag or spectate a live Inner Karts match." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/garage.css" />
   <script type="importmap">{ "imports": { "three": "/vendor/three.module.js" } }</script>
 </head>
 <body>
   <canvas id="game"></canvas>
 
   <div id="join" class="screen">
-    <div class="card">
-      <h1>INNER <span>KARTS</span></h1>
-      <p class="sub">Showdown · Capture the Flag</p>
-      <label>Your name<input id="name" maxlength="16" placeholder="Racer" autocomplete="off" /></label>
-      <div class="teams">
-        <label class="t-auto"><input type="radio" name="team" value="auto" checked /><span>Auto</span></label>
-        <label class="t-red"><input type="radio" name="team" value="red" /><span>Red</span></label>
-        <label class="t-blue"><input type="radio" name="team" value="blue" /><span>Blue</span></label>
+    <div id="lobby">
+      <section id="garage" aria-label="Kart garage">
+        <h1>INNER <span>KARTS</span></h1>
+        <div id="stage">
+          <canvas id="preview" aria-label="Kart preview. Drag to rotate."></canvas>
+          <button id="turn-left" aria-label="Rotate kart left">‹</button>
+          <button id="turn-right" aria-label="Rotate kart right">›</button>
+        </div>
+        <div id="customize">
+          <div class="garage-row"><b>Paint</b><span id="paint-name">Team</span></div>
+          <div id="paints" role="group" aria-label="Paint color"></div>
+          <div id="designs" role="group" aria-label="Kart design"></div>
+          <div id="art">
+            <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+            <button id="upload">+ Add image</button>
+            <button id="sticker" aria-pressed="true">Sticker</button>
+            <button id="wrap" aria-pressed="false">Wrap</button>
+            <button id="remove-image" aria-label="Remove image" hidden>×</button>
+          </div>
+          <div id="art-status" role="status">PNG, JPG or WebP · Visible to everyone in the match</div>
+        </div>
+      </section>
+      <div class="card">
+        <h2>Join match</h2>
+        <p class="sub">Showdown · Capture the Flag</p>
+        <label>Your name<input id="name" maxlength="16" placeholder="Racer" autocomplete="off" /></label>
+        <div class="teams">
+          <label class="t-auto"><input type="radio" name="team" value="auto" checked /><span>Auto</span></label>
+          <label class="t-red"><input type="radio" name="team" value="red" /><span>Red</span></label>
+          <label class="t-blue"><input type="radio" name="team" value="blue" /><span>Blue</span></label>
+        </div>
+        <div id="mode" class="teams" role="group" aria-label="Match type">
+          <label><input type="radio" name="mode" value="quick" checked /><span>Quick match</span></label>
+          <label><input type="radio" name="mode" value="custom" /><span>Create game</span></label>
+        </div>
+        <fieldset id="setup" hidden>
+          <legend class="sr">Game rules</legend>
+          <div class="rule"><span>Bot difficulty</span>
+            <div class="levels" role="radiogroup" aria-label="Bot difficulty">
+              <label><input type="radio" name="level" value="easy" /><span>Easy</span></label>
+              <label><input type="radio" name="level" value="normal" checked /><span>Normal</span></label>
+              <label><input type="radio" name="level" value="hard" /><span>Hard</span></label>
+            </div>
+          </div>
+          <label class="rule"><span>Bots</span><input type="range" name="bots" /><output></output></label>
+          <label class="rule"><span>Captures to win</span><input type="range" name="captures" /><output></output></label>
+          <label class="rule"><span>Match length</span><input type="range" name="minutes" /><output></output></label>
+        </fieldset>
+        <div id="invite" hidden>
+          <b id="invite-rules"></b>
+          <div class="link"><input id="invite-link" readonly aria-label="Invite link" /><button type="button" data-copy>Copy link</button></div>
+          <button type="button" id="invite-leave">Back to all games</button>
+        </div>
+        <p id="room-status" role="status"></p>
+        <button id="play">PLAY</button>
+        <button id="watch" type="button">Spectate</button>
+        <div class="controls">
+          <div><kbd>Q</kbd> emotes · <kbd>1</kbd>–<kbd>6</kbd> quick send</div>
+          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows drive</div>
+          <div><kbd>Space</kbd> / click use · hold to aim lobs</div>
+          <div><kbd>Tab</kbd> scores</div>
+          <div><kbd>R</kbd> respawn · <kbd>M</kbd> mute · <kbd>Esc</kbd> settings</div>
+        </div>
+        <p class="hint">Grab the enemy flag and bring it to your base while your own flag is home. Bots fill empty slots.</p>
       </div>
-      <button id="play">PLAY</button>
-      <div class="controls">
-        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows drive</div>
-        <div><kbd>Space</kbd> / click use · hold to aim lobs</div>
-        <div><kbd>Shift</kbd> drift · <kbd>Tab</kbd> scores</div>
-        <div><kbd>R</kbd> respawn · <kbd>M</kbd> mute · <kbd>C</kbd> cameras</div>
-      </div>
-      <p class="hint">Grab the enemy flag and bring it to your base while your own flag is home. Bots fill empty slots.</p>
     </div>
   </div>
 
@@ -41,6 +92,10 @@
     </div>
     <canvas id="minimap" width="216" height="132"></canvas>
     <div id="feed"></div>
+    <div id="reactions">
+      <div id="emotes" role="group" aria-label="Emotes" hidden></div>
+      <button id="emote-toggle" aria-expanded="false" aria-controls="emotes"><kbd>Q</kbd> Emotes</button>
+    </div>
     <div id="announce"></div>
     <div id="carry" class="hidden"></div>
     <div class="marker" id="marker-red" hidden><b></b><span></span></div>
@@ -50,6 +105,7 @@
       <div id="weapon" data-item=""><div id="w-slot"><div id="w-icon"></div><span id="w-count"></span></div><div id="w-text"><b id="w-name">No item</b><span id="w-ammo">Drive through a ? box</span></div></div>
     </div>
     <div id="respawn" class="hidden"><div>WRECKED</div><span id="respawn-t"></span></div>
+    <div id="spectate" class="hidden"><b id="sp-title"></b><span id="sp-keys"></span></div>
     <div id="dmg"></div>
     <div id="scoreboard" class="hidden">
       <h2 id="sb-title">Scoreboard</h2>
@@ -60,6 +116,31 @@
       <p id="sb-foot"></p>
     </div>
   </div>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form class="card" method="dialog">
+      <h2 id="settings-title">Settings</h2>
+      <label class="row">Volume <input type="range" name="volume" min="0" max="100" step="5" /><output></output></label>
+      <fieldset class="row"><legend>Graphics</legend>
+        <label><input type="radio" name="quality" value="auto" /><span>Auto</span></label>
+        <label><input type="radio" name="quality" value="high" /><span>High</span></label>
+        <label><input type="radio" name="quality" value="low" /><span>Low</span></label>
+      </fieldset>
+      <fieldset class="row"><legend>Chase camera</legend>
+        <label><input type="radio" name="camera" value="far" /><span>Far</span></label>
+        <label><input type="radio" name="camera" value="close" /><span>Close</span></label>
+      </fieldset>
+      <label class="row">Camera shake <input type="checkbox" name="shake" /></label>
+      <label class="row">Minimap <input type="checkbox" name="minimap" /></label>
+      <button class="primary" autofocus>Resume</button>
+      <button type="button" class="copy" id="copy-invite" data-copy hidden>Copy invite link</button>
+      <div class="pair">
+        <button type="button" id="switch-mode">Spectate</button>
+        <button type="button" id="leave">Leave match</button>
+      </div>
+      <p class="hint">The match keeps running while this is open.</p>
+    </form>
+  </dialog>
 
   <script type="module" src="/js/main.js"></script>
 </body>

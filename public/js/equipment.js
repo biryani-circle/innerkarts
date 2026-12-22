@@ -176,11 +176,14 @@ function belt(s, points) {
   }));
 }
 
-function minigun(s) {
-  s.turn(leaf, [[0, -0.86], [0.34, -0.84], [0.5, -0.74], [0.57, -0.55], [0.57, -0.12], [0.53, 0.04], [0.42, 0.1]], 32).turn(dark, [[0.44, 0.08], [0.44, 0.08], [0.44, 0.26], [0.44, 0.26], [0, 0.26]], 28);
-  s.turn(sun, [[0.55, -0.5], [0.59, -0.5], [0.59, -0.5], [0.59, -0.3], [0.59, -0.3], [0.55, -0.3]], 32);
+function barrels(s) {
   gatling(s, 0.2, 1.62, 0.29, 0.115);
   for (const z of [0.62, 1.24]) s.rod(dark, z, z + 0.15, 0.45, 0.03, 28);
+}
+
+function gunbody(s) {
+  s.turn(leaf, [[0, -0.86], [0.34, -0.84], [0.5, -0.74], [0.57, -0.55], [0.57, -0.12], [0.53, 0.04], [0.42, 0.1]], 32).turn(dark, [[0.44, 0.08], [0.44, 0.08], [0.44, 0.26], [0.44, 0.26], [0, 0.26]], 28);
+  s.turn(sun, [[0.55, -0.5], [0.59, -0.5], [0.59, -0.5], [0.59, -0.3], [0.59, -0.3], [0.55, -0.3]], 32);
   s.wire(dark, [[0, 0.5, -0.62], [0, 0.82, -0.56], [0, 0.86, -0.2], [0, 0.54, -0.08]], 0.075);
   s.box(moss, [0.7, -0.14, -0.3], [0.36, 0.56, 0.62], 0.06);
   belt(s, [[0.68, 0.2, -0.3, 0.2], [0.55, 0.36, -0.3, 0.7], [0.4, 0.47, -0.3, 1]]);
@@ -303,10 +306,21 @@ const builders = {
     }
   },
   frost: (s) => [[-0.58, 0, 0], [0.58, 0, 0.02], [0, 0.6, 0.08]].forEach((c, i) => snowball(s, c, 0.52, i * 2.3 + 1)),
-  minigun, sticky: dynamite,
+  minigun: (s) => { gunbody(s); barrels(s); }, sticky: dynamite,
+  // Three rockets diving at a target
+  airstrike: (s) => {
+    s.at([0, -0.95, 0], [-Math.PI / 2, 0, 0], 1, () => {
+      s.rod(0xc4121c, 0, 0.08, 1.05, 0.03, 40).rod(white, 0.07, 0.11, 0.78, 0.01, 40).rod(0xc4121c, 0.1, 0.14, 0.5, 0.01, 40).rod(white, 0.13, 0.17, 0.2, 0.01, 32);
+    });
+    for (const [x, y, z] of [[-0.62, 0.45, -0.1], [0.62, 0.5, -0.1], [0, 0.95, 0.25]]) s.at([x, y, z], [Math.PI / 2, 0, 0], 0.8, () => missile(s));
+  },
   sentry: (s) => pod(s, green),
   // Parts below are not held on a kart
-  missile, bullet: round, spikes, crate, rotor,
+  flare: (s) => {
+    s.rod(0xd3202a, -0.5, 0.4, 0.27, 0.04).rod(white, -0.16, 0.06, 0.28, 0.01).rod(dark, 0.4, 0.54, 0.2, 0.03);
+    s.ball(0xff6a3a, [0, 0, 0.6], 0.2);
+  },
+  missile, gunbody, barrels, bullet: round, spikes, crate, rotor,
   snowball: (s) => snowball(s, [0, 0, 0], 0.6, 1.7),
   shell: (s) => s.ball(0x2f7466, [0, 0, 0], 0.57),
   'mine:friend': (s) => mine(s, green), 'mine:enemy': (s) => mine(s, 0xe5392d),

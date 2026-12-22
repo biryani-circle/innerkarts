@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Box3, Vector3 } from 'three';
 import { createRacer } from '../public/js/kart.js';
-import { ARENA, spawns, groundAt, solidAt } from '../shared/map.js';
+import { ARENA, platforms, spawns, groundAt, solidAt } from '../shared/map.js';
 import { referenceCamera } from '../public/js/reference-camera.js';
-import { newKart, stepKart, MAX_SPEED } from '../shared/physics.js';
+import { newKart, stepKart, freezeKart, groundTilt, MAX_SPEED } from '../shared/physics.js';
 
 function openCourt() {
   return ARENA === 'showdown' ? newKart(95, 0, 35, 0) : newKart(91, 0, 8, 0);
@@ -140,9 +140,9 @@ test('each racer has four grounded wheels with independent steering and finite g
 test('every visible pickup has a finite, reusable equipment mesh', async () => {
   const { equipment } = await import('../public/js/equipment.js');
   const { WEAPONS, WEAPON_LIST } = await import('../shared/weapons.js');
-  assert.equal(WEAPON_LIST.length, 12);
+  assert.equal(WEAPON_LIST.length, 13);
   // Secret pickups never appear on the kart, so they have no model
-  assert.deepEqual(WEAPON_LIST.filter((w) => WEAPONS[w].secret), ['mine', 'orbit', 'shield', 'decoy']);
+  assert.deepEqual(WEAPON_LIST.filter((w) => WEAPONS[w].secret), ['mine', 'orbit', 'shield', 'decoy', 'airstrike']);
   for (const name of WEAPON_LIST.filter((w) => !WEAPONS[w].secret)) {
     const model = equipment(name);
     assert.equal(model.geometry, equipment(name).geometry);
@@ -159,7 +159,7 @@ test('every pickup has a badge picture, and thrown models are finite', async () 
     const png = readFileSync(new URL(`../public/icons/${name}.png`, import.meta.url));
     assert.equal(png.toString('latin1', 1, 4), 'PNG', name);
   }
-  for (const name of ['missile', 'bullet', 'snowball', 'shell', 'spikes', 'crate', 'rotor', 'mine:friend', 'mine:enemy', 'drone:friend', 'drone:enemy']) {
+  for (const name of ['missile', 'bullet', 'snowball', 'shell', 'spikes', 'crate', 'rotor', 'mine:friend', 'mine:enemy', 'drone:friend', 'drone:enemy', 'airstrike', 'flare', 'gunbody', 'barrels']) {
     for (const attr of Object.values(equipment(name).geometry.attributes)) assert.ok(attr.array.every(Number.isFinite), name);
   }
 });
@@ -182,4 +182,37 @@ test('drifting slides the kart diagonally, costs a little speed and ends with th
   const straight = newKart(k.x, 0, 25, 0), held = { ...straight };
   for (let i = 0; i < 30; i++) { stepKart(straight, { throttle: 1, steer: 0 }, 1 / 60); stepKart(held, { throttle: 1, steer: 0, drift: 1 }, 1 / 60); }
   assert.deepEqual(held, straight, 'the key does nothing without steering');
+});
+
+test('karts tilt with a ramp whichever way they face, and lean out over an edge', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {
+  const [x, z] = [19 * 2.72, 9 * 2.72], y = groundAt(x, z, 20); // the ramp climbs toward the middle
+  const slope = Math.atan(3 / 11);
+  const settle = (yaw) => { const k = newKart(x, y, z, yaw); for (let i = 0; i < 40; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60); return k; };
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.02, `${a} vs ${b}`);
+  near(settle(-Math.PI / 2).pitch, -slope);
+  near(settle(Math.PI / 2).pitch, slope);
+  near(settle(0).roll, -slope);
+  near(settle(Math.PI).roll, slope);
+  const flat = settle(-Math.PI / 2);
+  assert.ok(Object.values(flat).every((v) => !Object.is(v, -0)), 'survives the trip through JSON');
+  // Flag platform: its side drops to the court
+  const apron = platforms.find((p) => p.kind === 'apron' && p.x0 > 0), ax = 60 * 2.72;
+  let az = 0;
+  while (groundAt(ax, az + 0.1, 8.5) > 8) az += 0.1;
+  const lean = groundTilt(ax, apron.top, az - 0.5, 0), safe = groundTilt(ax, apron.top, az - 3, 0);
+  assert.equal(safe.roll, 0);
+  assert.ok(Math.abs(groundTilt(ax, apron.top, az - 0.5, Math.PI / 2).roll) > 0.15 && Math.abs(lean.pitch) > 0.15, 'leans over the edge');
+});
+
+test('a frozen kart slides a little the way it was going, then stops, and cannot be driven', () => {
+  const k = openCourt();
+  k.speed = k.vz = MAX_SPEED;
+  freezeKart(k, 3);
+  const z = k.z;
+  for (let i = 0; i < 170; i++) stepKart(k, { throttle: 1, steer: 1 }, 1 / 60);
+  assert.ok(k.z - z > 3 && k.z - z < 7, 'slid ' + (k.z - z));
+  assert.equal(k.yaw, 0);
+  assert.ok(Math.hypot(k.vx, k.vz) < 0.4);
+  for (let i = 0; i < 40; i++) stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+  assert.ok(k.speed > 5, 'drives again once thawed');
 });

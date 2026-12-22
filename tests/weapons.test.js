@@ -140,7 +140,9 @@ test('the Lob-Grenuke auto-launches once at full charge', () => {
   const t = setup();
   t.give('sticky');
   t.fire(1);
-  t.run(900);
+  t.run(1000);
+  assert.ok(t.p.charge);
+  t.run(400);
   assert.equal(t.p.weapon, null);
   t.fire(0);
   assert.deepEqual(t.spawned, ['sticky']);

@@ -15,15 +15,22 @@ const SLIDE_GRIP = 2.8;
 const DRIFT_GRIP = 2.1;
 const DRIFT_RATE = 1.85;
 const DRIFT_KICK = 2.4;
-const DRIFT_WHEELSPIN = 1.1;
+const DRIFT_WHEELSPIN = 1.17;
 const DRIFT_MIN_SPEED = 8;
 export const BOOST_SPEED = MAX_SPEED * 1.5;
 export const REVERSE_SPEED = MAX_SPEED;
-export const SPIKY_MULTIPLIER = 1.25;
-export const STAR_MULTIPLIER = 1.45;
+export const SPIKY_MULTIPLIER = 1.1;
+export const STAR_MULTIPLIER = 1.12;
 export const GRAVITY = 34;
 export const JUMP_VY = 15;
 export const JUMP_SPEED = 30;
+
+// A frozen kart keeps a little of its speed and slides to a stop on the ice.
+const ICE_KEEP = 0.3;
+const ICE_DRAG = 1.3;
+// Where the wheels stand, and how far one can hang below the kart over an edge
+const WHEEL_Z = 1.3, WHEEL_X = 1.15, HANG = 0.9;
+const TILT_RATE = 12;
 
 // Most a kart is moved out of a wall per step after falling or turning into it
 const EASE = 0.2;
@@ -32,7 +39,35 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
 export function newKart(x, y, z, yaw) {
-  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, drift: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, padCd: 0 };
+  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, drift: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, padCd: 0, pitch: 0, roll: 0 };
+}
+
+export function freezeKart(k, seconds) {
+  k.iceT = seconds;
+  k.boostT = k.speed = k.corner = k.drift = 0;
+  k.vx *= ICE_KEEP;
+  k.vz *= ICE_KEEP;
+}
+
+// How a kart rests on the ground here. pitch > 0 is nose down, roll > 0 lifts its left side
+// (+x when facing +z). A wheel over an edge hangs, so the kart leans out before it falls.
+export function groundTilt(x, y, z, yaw) {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  const at = (dx, dz) => Math.max(groundAt(x + dx, z + dz, y), y - HANG);
+  return {
+    pitch: Math.atan2(at(-fx * WHEEL_Z, -fz * WHEEL_Z) - at(fx * WHEEL_Z, fz * WHEEL_Z), WHEEL_Z * 2),
+    roll: Math.atan2(at(fz * WHEEL_X, -fx * WHEEL_X) - at(-fz * WHEEL_X, fx * WHEEL_X), WHEEL_X * 2),
+  };
+}
+
+// Ease the body toward its resting angle. In the air the nose follows the arc instead.
+export function tiltKart(s, dt) {
+  const to = s.grounded ? groundTilt(s.x, s.y, s.z, s.yaw) : { pitch: clamp(-s.vy / 60, -0.3, 0.3), roll: 0 };
+  const f = 1 - Math.exp(-(s.grounded ? TILT_RATE : 3) * dt);
+  for (const a of ['pitch', 'roll']) {
+    const d = to[a] - s[a];
+    s[a] = Math.abs(d) < 1e-4 ? to[a] : s[a] + d * f;
+  }
 }
 
 // inp: { throttle: -1..1, steer: -1..1 (positive = right), drift: truthy while held }
@@ -49,7 +84,16 @@ export function stepKart(s, inp, dt) {
   if (star) s.starT = Math.max(0, s.starT - dt);
   const multiplier = star ? STAR_MULTIPLIER : spiky ? SPIKY_MULTIPLIER : 1;
 
-  if (s.grounded) {
+  const frozen = s.iceT > 0;
+  if (frozen) {
+    s.iceT = Math.max(0, s.iceT - dt);
+    s.speed = 0;
+    if (s.grounded) {
+      const keep = Math.hypot(s.vx, s.vz) < 0.3 ? 0 : Math.exp(-ICE_DRAG * dt);
+      s.vx *= keep;
+      s.vz *= keep;
+    }
+  } else if (s.grounded) {
     let target = 0;
     if (boosting) target = BOOST_SPEED;
     else target = (inp.throttle < 0 ? REVERSE_SPEED : MAX_SPEED) * multiplier * inp.throttle;
@@ -147,6 +191,8 @@ export function stepKart(s, inp, dt) {
   }
 
   if (blocked(s.x, s.z, s.y, s.yaw)) separateKart(s, false, EASE);
+
+  tiltKart(s, dt);
 
   // Pads
   if (s.grounded && s.padCd <= 0) {

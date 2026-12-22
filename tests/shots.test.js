@@ -167,7 +167,7 @@ test('a refused shot disappears, and a claimed launch time cannot buy more than 
 test('a moving kart passes its speed on to what it throws', () => {
   const still = newKart(0, 0, 0, 0), moving = { ...still, vz: 24, speed: 24 };
   for (const power of [0, 0.5, 1]) {
-    assert.equal(lobLaunch(moving, power).vz - lobLaunch(still, power).vz, 24);
+    assert.ok(Math.abs(lobLaunch(moving, power).vz - lobLaunch(still, power).vz - 24) < 1e-9);
     assert.ok(lobLaunch(moving, power).vz > 24, 'never outrun');
   }
   assert.equal(shotLaunch(moving, 'heavy')[0].vz, PROJ.heavy.speed + 24);

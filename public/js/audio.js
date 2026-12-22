@@ -150,7 +150,9 @@ export class Sfx {
       case 'tick': this.tone(1900, 0.035, 'square', 0.16 * vol, 1300); this.noise(0.02, 7000, 0.12 * vol); break;
       case 'boom': this.noise(1.1, 1300, 0.8 * vol); this.tone(75, 0.8, 'sine', 0.65 * vol, 24); this.noise(0.12, 6000, 0.35 * vol); break;
       case 'lob': this.tone(220, 0.18, 'sine', 0.2 * vol, 110); this.noise(0.12, 900, 0.15 * vol); break;
-      case 'charge': this.tone(300, 0.84, 'triangle', 0.06 * vol, 900); break;
+      case 'spin': this.tone(150, 0.13, 'triangle', 0.07 * vol, 165); this.noise(0.1, 1900, 0.05 * vol); break;
+      case 'strike': for (const d of [0, 0.3]) this.tone(620, 0.28, 'sawtooth', 0.1 * vol, 930, d); this.tone(1500, 0.9, 'sine', 0.09 * vol, 420, 0.25); break;
+      case 'charge': this.tone(300, 1.3, 'triangle', 0.06 * vol, 900); break;
     }
   }
 }

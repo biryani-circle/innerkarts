@@ -56,11 +56,11 @@ The Sky Arena Showdown CTF recording shows a near-range cannon volley at 0:27.5�
 
 These browser previews use staged player positions and inventory to show the controls. The [mine preview](mines.png) shows the three equipped mines alongside a green friendly mine and a red enemy mine. The octagonal casing, metal cap and red button follow the equipped mines visible at 0:08.5.
 
-Both arenas use a straight-line cap of 24 units/s in forward and reverse. The motor accelerates at 20 units/s². Grip lets the wheels build speed gradually. Spiky increases both by 25% for six seconds and Invincibility by 45% for five. Stormspire retains its jump pads.
+Both arenas use a straight-line cap of 24 units/s in forward and reverse. The motor accelerates at 20 units/s². Grip lets the wheels build speed gradually. Spiky increases both by 10% for six seconds and Invincibility by 12% for five. Stormspire retains its jump pads.
 
 The pickup shadow at 0:07, 0:07.5 and 0:08 in the recording gives a rough estimate of 33 units/s using the fitted moving camera. The local game uses a slower pace to make short approaches and tight turns easier to control.
 
-Steering slides by default. **Shift** adds a wide drift at about 20 units/s with the nose 42° inside the direction of travel. Hold **W+D** or **W+A** on open ground without power-ups. The wheels reach full lock in about a quarter second and grip drops as they do, so the tail swings out while short taps stay precise. Straightening the wheels brings the grip back. A sustained turn settles at 12.3 units/s and 2.79 radians/s with the nose about 45° inside the direction of travel. The center of the kart traces an 8.8-unit circle, about twice the 4.42-unit Classic body length. Frame matching on the held right turn at 11.2–14.4 seconds of the kart-scope recording gives a 2.25-second lap, which sets the turning rate. The slide angle is judged by eye from the same frames.
+Steering slides by default. **Shift** adds a wide drift at about 20.6 units/s with the nose 42° inside the direction of travel. Hold **W+D** or **W+A** on open ground without power-ups. The wheels reach full lock in about a quarter second and grip drops as they do, so the tail swings out while short taps stay precise. Straightening the wheels brings the grip back. A sustained turn settles at 12.3 units/s and 2.79 radians/s with the nose about 45° inside the direction of travel. The center of the kart traces an 8.8-unit circle, about twice the 4.42-unit Classic body length. Frame matching on the held right turn at 11.2–14.4 seconds of the kart-scope recording gives a 2.25-second lap, which sets the turning rate. The slide angle is judged by eye from the same frames.
 
 ![Overhead view of one W+D turn on the Showdown court](turn.png)
 
@@ -78,18 +78,19 @@ The reverse maneuver at 23.218–25.749 seconds informed the step at the blue pi
 
 [CrazyGames](https://www.crazygames.com/game/smash-karts) describes the core pickup effects, including the four cannonballs, lethal spinning spikes and the three-second freeze. [NamuWiki's weapon section](https://namu.moe/w/Smash%20Karts) gives community estimates for rockets, bullets, Spiky and the Machine Gun. A community weapons guide supplied for the project takes priority over these where they differ, including lethal cannon hits, splash limits and speed boosts. A [player guide](https://teletype.in/%40mcntshblog/smashkartsguide) reports 40 damage per cannonball, and [Game Attomix](https://gameattomix-vg.blogspot.com/2021/02/smashkarts-tips-and-tricks-you-need-to.html) describes steering during a volley. The [CTF guide](https://igre.games/en/smash-karts-weapons-power-ups/) describes the pickup restriction for flag carriers. The [earlier input log](fire-log.csv) shows a long grenade press starting at 97.031 s with an empty slot by 97.83 s.
 
-The [pickup table](../../README.md#pickups) lists the values used by this server. Ten items come from the Showdown recording. The [Smash Karts wiki](https://smash-karts.fandom.com/wiki/Weapons) lists the Fake Loot Box and Lob Sentry as well, and its rarity groups set the drop weights. An Arms Race recording informed how both look, the mid-air burst of a cannon volley and the snowballs' flight of about 1.4 seconds. Sentry damage, range and lifetime are estimates. Damage, speed, range, charge curves, hit radii, knockback, drop lockout and effect durations are local tuning choices. No official physics constants were available.
+The [pickup table](../../README.md#pickups) lists the values used by this server. Ten items come from the Showdown recording. The [Smash Karts wiki](https://smash-karts.fandom.com/wiki/Weapons) lists the Fake Loot Box and Lob Sentry as well, though the drop tiers are our own, and so is the Airstrike. An Arms Race recording informed how both look, the mid-air burst of a cannon volley and the snowballs' flight of about 1.4 seconds. Sentry damage, range and lifetime are estimates. Damage, speed, range, charge curves, hit radii, knockback, drop lockout and effect durations are local tuning choices. No official physics constants were available.
 
 | Attack | Local travel on level ground | Blast radius |
 | --- | --- | --- |
-| Cannonballs | About 10–78 units from the kart center depending on charge, plus the kart's own speed | 6.2 from the body |
-| Lob-Grenuke | About 10–37 units depending on charge, plus the kart's own speed | 6.2 from the body |
+| Cannonballs | About 8–100 units from the kart center depending on charge, plus the kart's own speed | 6.2 from the body |
+| Lob-Grenuke | Same as the cannon | 9.3 from the body |
 | Rockets | 82 units/s for up to 5 s | 4.5 |
 | Nuke | 45 units/s plus the kart's forward speed, for up to 7 s | 12.4 from the body |
 | Bullets | 100 units/s for up to 1.25 s | None |
 | Snowball Blaster | 52 units/s for up to 1.4 s | None |
 | Machine Gun | 40 units with line of sight | None |
-| Lob Sentry | 30 units with line of sight, for 10 s | None |
+| Lob Sentry | 40 units with line of sight, for 10 s | None |
+| Airstrike | Flare thrown like the other lobs. Rockets fall within 12.7 units of it | 4.5 from the body, per rocket |
 | Mines and Fake Loot Box | Drop 2.8 units behind the kart. A mine is 0.38 of a kart wide and goes off when a kart's body touches it | 5 |
 
 ## Repeatable checks

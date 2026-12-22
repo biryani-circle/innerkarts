@@ -80,7 +80,7 @@ Carrying the flag replaces the held pickup and blocks new pickups. Active effect
 | Toggle sound | **M** |
 | Settings | **Esc** |
 
-Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Steering slides the kart on its own. Hold **Shift** in a turn to drift: the kart swings into a wide diagonal slide and gives up about a sixth of its speed, far less than a tight turn costs. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) about two kart lengths across.
+Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Steering slides the kart on its own. Hold **Shift** in a turn to drift: the kart swings into a wide diagonal slide and gives up about a seventh of its speed, far less than a tight turn costs. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) about two kart lengths across.
 
 Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its key on the number row (**1** to **=**), from "Khel khatam!" to "GG!". It appears above your kart for 2.5 seconds. You can send another when it disappears.
 
@@ -118,11 +118,13 @@ ARENA=stormspire npm start
 
 ## Pickups
 
-Drive through a **?** box with an empty slot. The kart shows the equipped weapon, except for Mines, Spiky-Go-Round, Invincibility and the Fake Loot Box. Those stay secret until used. The circular icon shows the remaining groups, rounds, mines or seconds where applicable. One press starts the entire sequence. For lobbed shots, hold to aim and release to fire.
+Drive through a **?** box with an empty slot. The kart shows the equipped weapon, except for Mines, Spiky-Go-Round, Invincibility, the Fake Loot Box and the Airstrike. Those stay secret until used. The circular icon shows the remaining groups, rounds, mines or seconds where applicable. One press starts the entire sequence. For lobbed shots, hold to aim and release to fire.
 
 ![The twelve pickup badges: nuke, rockets, snowballs, bullets, machine gun, mine, spikes, dynamite, cannonballs, invincibility, fake loot box and sentry](docs/showdown/pickups.png)
 
-These are the current Inner Karts settings against a kart with **100 HP**. The figures assume direct hits without protection. Splash damage decreases with distance and walls block it. Friendly fire is off.
+The Airstrike's badge: ![three red rockets diving at a red target](public/icons/airstrike.png)
+
+These are the current Inner Karts settings against a kart with **100 HP**. The figures assume direct hits without protection. Splash damage decreases with distance and walls block it. Health is always a whole number. Friendly fire is off.
 
 | Pickup | Item ID | Effect |
 | --- | --- | --- |
@@ -130,22 +132,37 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Rockets | `rocket` | Three rockets that spread out over distance. Two direct hits at 50 each kill. Splash deals 10 to 25. |
 | Snowball Blaster | `frost` | Three shots, 7 damage each, reaching about 70 units. Touch a frozen opponent within three seconds to shatter them. Also knocks an active Spiky-Go-Round off. |
 | Bullets | `burst` | Nine groups of three, 7 damage per bullet. Fifteen hits kill. Steer between groups. |
-| Machine Gun | `minigun` | Tracks the nearest visible enemy within 40 units. Drive out of range to break the lock. Fires 175 rounds at 50 per second. 100 hits kill. |
+| Machine Gun | `minigun` | Tracks the nearest visible enemy within 40 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals 42.5 damage per second. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
-| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 25% speed and acceleration and reduces nonlethal base damage by 10%. |
-| Lob-Grenuke | `sticky` | Sticks to walls or floors. Reaches under half as far as the cannon. Auto-launches after 0.56 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks faster and faster and goes off 1.2 seconds after landing. Uses the [shared blast](#blasts). |
-| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart. One direct hit kills. Uses the [shared blast](#blasts). Tap for a close shot or hold up to 0.84 seconds for maximum range, then release. Steer through the volley to spread the impacts. Once a ball wrecks its target, the rest burst in the air. |
-| Invincibility | `shield` | For five seconds, adds 45% speed, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
+| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 10% speed and acceleration and reduces nonlethal base damage by 10%. |
+| Lob-Grenuke | `sticky` | Sticks to walls or floors. Same range as the cannon. Auto-launches after 1.3 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks faster and faster and goes off 0.8 seconds after landing. Its [blast](#blasts) is three quarters as wide as the Nuke's. |
+| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 1.3 seconds for maximum range, then release. Steer through the volley to spread the impacts. Once a ball wrecks its target, the rest burst in the air. |
+| Invincibility | `shield` | For five seconds, adds 12% speed, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
-| Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy within 30 units at 30 damage per second. Friendly sentries are green, enemy ones red. |
+| Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
+| Airstrike | `airstrike` | Throw a flare. After 0.7 seconds, 16 rockets rain on the area for two seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 34, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
 
 ### Blasts
 
-The Lob-Grenuke and Cannonballs share one blast. It reaches 6.2 units, 1.4 kart lengths, measured from the kart's body. Anything within 1 unit of the center dies. Damage then falls evenly to 20 at the edge. The Nuke reaches twice as far, 12.4 units, but drops off much faster: 65 damage at 3 units, 34 at 6 and 20 at the edge.
+The Nuke, Lob-Grenuke and Cannonballs deal damage in three rings, measured from the kart's body:
 
-Shots keep the speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
+| Blast | 100 damage | 65 damage | 20 damage |
+| --- | --- | --- | --- |
+| Cannonballs | up to 1 unit | up to 3.2 | up to 6.2 |
+| Lob-Grenuke | up to 1 unit | up to 4.6 | up to 9.3 |
+| Nuke | up to 1 unit | up to 4.6 | up to 12.4 |
 
-Common pickups are Bullets, Rockets, Cannonballs and the Machine Gun. Uncommon are Nuke, Snowball Blaster, Mines and Lob-Grenuke. Rare are Spiky-Go-Round and Lob Sentry. Invincibility and the Fake Loot Box are the rarest.
+All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. The ring at the end of the aim line shows the reach of the blast.
+
+Karts tilt with ramps and lean out over edges, and every shot leaves along the tilted kart. Shots keep the speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
+
+Pickups come in three tiers. Every item in a tier is equally likely.
+
+| Tier | Pickups | Chance each |
+| --- | --- | --- |
+| Common | Rockets, Bullets, Machine Gun | 17% |
+| Uncommon | Cannonballs, Lob-Grenuke, Lob Sentry, Nuke, Snowball Blaster, Mines, Spiky-Go-Round, Fake Loot Box | 6% |
+| Rare | Invincibility, Airstrike | 1.4% |
 
 See the [Showdown tuning notes](docs/showdown/arena.md#combat-and-movement) for ranges, video timings and estimates.
 

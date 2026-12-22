@@ -25,7 +25,7 @@ export class Shots {
 
   sync(rows, st, myId, myTeam) {
     const seen = new Set();
-    for (const [id, ki, x, y, z, vx, vy, vz, stuck, team, owner, tag] of rows) {
+    for (const [id, ki, x, y, z, vx, vy, vz, stuck, team, owner, tag, arm] of rows) {
       seen.add(id);
       const own = owner === myId;
       let s = this.live.get(id);
@@ -41,7 +41,7 @@ export class Shots {
         this.live.set(id, s);
       }
       if (stuck && !s.stuck) s.stuckAt = st;
-      Object.assign(s, { x, y, z, vx, vy, vz, stuck, t: st });
+      Object.assign(s, { x, y, z, vx, vy, vz, stuck, arm, t: st });
     }
     for (const [key, s] of this.live) if (!s.ghost && !seen.has(key)) this.live.delete(key);
   }
@@ -77,7 +77,7 @@ export class Shots {
         }
         else continue;
       }
-      if (s.stuck || s.missed || !d.r || !(s.own || (s.enemy && s.near === 1 && !s.landed))) continue;
+      if (s.stuck || s.missed || s.arm > 0 || !d.r || !(s.own || (s.enemy && s.near === 1 && !s.landed))) continue;
       this.touch(s, d, from || s.draw, s.own ? foes : me ? [me] : [], clock, key, hits);
     }
     return hits;
@@ -112,6 +112,7 @@ export class Shots {
       advanceProjectile(s, d.grav, h);
       left -= h;
       s.life -= h;
+      if (s.arm > 0) s.arm -= h;
       if (d.grav ? hitsTerrain(s, y) : solidAt(s.x, s.y, s.z)) {
         Object.assign(s, { x, y, z });
         if (d.stick) { s.stuck = 1; s.stuckAt = clock; } else this.pop(s, key, { x, y, z }, clock, hits);

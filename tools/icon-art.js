@@ -104,6 +104,7 @@ const scenes = {
       .map(([x, y, z, a, s]) => place(slab(starShape(0.92), 0xffc41f, 0.2, 0.1), x * 0.95, y * 0.95, z, a, s))];
   },
   decoy: () => { const o = equipment('crate'); o.scale.setScalar(1.72); o.rotation.set(0.32, 0.5, -0.12, 'ZXY'); return [o]; },
+  airstrike: () => [put('airstrike', [0, -0.35], [0.12, 0.42, 1], 1.95, [0, 1, 0]), ...[[-1.25, 1.75], [1.25, 1.85], [0, 2.5]].map(([x, y]) => ribbon([[x, y - 0.5], [x, y], [x, y + 0.75]], (t) => 0.34 * (1 - t * 0.5), (t) => [t < 0.4 ? 0xffc02e : 0xff6a1c, 1 - t], -2))],
   sentry: () => { const o = sentryModel(true); o.scale.setScalar(1.28); o.rotation.set(0.42, -0.72, 0.06); o.position.set(0.15, -0.2, 0); return [o]; },
 };
 

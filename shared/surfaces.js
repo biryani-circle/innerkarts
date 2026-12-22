@@ -30,6 +30,15 @@ export function bodyDist2(k, p) {
   const t = clamp(dx * fx + dz * fz, -KART_REACH, KART_REACH);
   return (dx - fx * t) ** 2 + (dz - fz * t) ** 2;
 }
+// Do two karts touch, counting their full length? pad is the extra room allowed.
+export function bodiesTouch(a, b, pad = 0) {
+  const r2 = (KART_RADIUS * 2 + pad) ** 2;
+  for (const [k, o] of [[a, b], [b, a]]) {
+    const fx = Math.sin(o.yaw) * KART_REACH, fz = Math.cos(o.yaw) * KART_REACH;
+    for (const t of [-1, 0, 1]) if (bodyDist2(k, { x: o.x + fx * t, z: o.z + fz * t }) < r2) return true;
+  }
+  return false;
+}
 function touches(p, x, z, yaw) {
   const r = KART_RADIUS + KART_REACH;
   if (x < p.x0 - r || x > p.x1 + r || z < p.z0 - r || z > p.z1 + r) return false;

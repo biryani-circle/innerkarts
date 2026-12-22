@@ -1,9 +1,12 @@
 import { BUILD } from './build.js';
 import { cleanLook, presetLook, PRESETS, EMOTES, EMOTE_MS } from '../shared/garage.js';
 import {
-  ARENA, TEAMS, spawns, flagBases, boxSpots, groundAt, blocked, solidAt, KILL_Y,
+  ARENA, TEAMS, spawns, boxSpots, groundAt, blocked, solidAt, KILL_Y,
 } from '../shared/map.js';
-import { newKart, stepKart, collideKarts, freezeKart, ramming } from '../shared/physics.js';
+import { newKart, stepKart, collidePair, freezeKart, knockKart, ramming } from '../shared/physics.js';
+import { FLAG_STATES, PHASES } from '../shared/ctf.js';
+import { FlagManager } from './flags.js';
+import { Match } from './match.js';
 import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
   WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, chargePower, volleyPower, flyShot, settleSticky, lobLaunch, orbitBall,
@@ -16,13 +19,12 @@ const BOT_NAMES = ['Nimbus', 'Zephyr', 'Cirrus', 'Gusty', 'Squall', 'Mistral', '
   'Sirocco', 'Tempest', 'Drizzle', 'Haze', 'Stratus', 'Vortex', 'Breeze', 'Thunder'];
 
 const RESPAWN_MS = 3000;
-const FLAG_RETURN_MS = 20000;
+const SPAWN_GUARD_MS = 2500;
+const ASSIST_MS = 6000; // damage this recent earns credit for a wreck
 const BOX_RESPAWN_MS = 7000;
-const DROP_LOCK_MS = 1000;
 const TICK_MS = 1000 / 30;
 // Positions kept for judging shots: the longest catch-up plus the view delay
 const TRAIL = Math.ceil((MAX_CATCH_UP_MS + VIEW_DELAY_MS) / TICK_MS) + 2;
-const HOME_RADIUS = ARENA === 'showdown' ? 6.6 : 3.4;
 const other = (t) => (t === 'red' ? 'blue' : 'red');
 const r2 = (v) => Math.round(v * 100) / 100;
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
@@ -39,14 +41,14 @@ function los(ax, ay, az, bx, by, bz) {
 }
 
 export class Game {
-  constructor({ teamSize = 4, capLimit = 3, matchSeconds = 480, bots = true, botCount = null, botLevel = 'normal', alwaysRun = false, items = null } = {}) {
+  constructor({ teamSize = 4, capLimit = 3, matchSeconds = 480, bots = true, botCount = null, botLevel = 'normal', alwaysRun = false, items = null,
+    countdownSeconds = 0, overtimeSeconds = 120, flagReturnSeconds = 20 } = {}) {
     this.alwaysRun = alwaysRun;
     // Optional restricted drop pool for calibration sessions
     this.itemPool = items && items.length ? items.filter((w) => WEAPON_LIST.includes(w)) : WEAPON_LIST;
     if (!this.itemPool.length) this.itemPool = WEAPON_LIST;
     this.teamSize = teamSize;
     this.capLimit = capLimit;
-    this.matchMs = matchSeconds * 1000;
     this.botsEnabled = bots;
     this.botCount = botCount; // exact number of bots, or null to fill both teams up to teamSize
     this.levels = {};
@@ -59,11 +61,17 @@ export class Game {
     this.watchers = new Set(); // sockets of spectators, who have no kart
     this.nextId = 1;
     this.events = [];
-    this.lastTick = Date.now();
+    this.clock = 0; // set by the first tick
     this.lastRoster = 0;
+    this.flags = new FlagManager(this, flagReturnSeconds * 1000);
+    this.match = new Match(this, { matchMs: matchSeconds * 1000, overtimeMs: overtimeSeconds * 1000, countdownMs: countdownSeconds * 1000 });
     this.resetMatch();
     this.balanceBots();
   }
+
+  get phase() { return this.match.phase; }
+  get startT() { return this.match.startT; }
+  get matchMs() { return this.match.matchMs; }
 
   // ---------- players ----------
 
@@ -72,23 +80,34 @@ export class Game {
       id: this.nextId++, name, team, bot, ws: null,
       kart: newKart(0, 50, 0, 0), hp: MAX_HP, alive: false, respawnAt: 0, spawnSeq: 0,
       weapon: null, ammo: 0, pickupId: 0, lastSeq: -1, cdUntil: 0, charge: null, action: null,
-      shieldUntil: 0, frozenUntil: 0,
-      kills: 0, deaths: 0, caps: 0, carrying: null, lastAttacker: 0, lastAttackT: 0,
+      shieldUntil: 0, guarded: false, frozenUntil: 0,
+      kills: 0, deaths: 0, caps: 0, returns: 0, assists: 0, carrying: null, lastAttacker: 0, lastAttackT: 0, hurtBy: new Map(),
     };
   }
 
+  // A chosen team is granted while the sides stay even, counting the bots that can make up the difference.
   pickTeam(pref) {
-    const humans = { red: 0, blue: 0 }, total = { red: 0, blue: 0 };
-    for (const p of this.players.values()) { total[p.team]++; if (!p.bot) humans[p.team]++; }
-    if (this.botCount !== null && (pref === 'red' || pref === 'blue')) return pref; // bots even out the teams
-    if ((pref === 'red' || pref === 'blue') && humans[pref] <= humans[other(pref)]) return pref;
-    if ((pref === 'red' || pref === 'blue') && humans[pref] < this.teamSize) return pref;
+    const humans = { red: 0, blue: 0 };
+    for (const p of this.players.values()) if (!p.bot) humans[p.team]++;
+    if (pref === 'red' || pref === 'blue') {
+      const room = humans[other(pref)] + 1; // an even match without any bots
+      const limit = !this.botsEnabled ? room : this.botCount === null ? Math.max(room, this.teamSize) : room + this.botCount;
+      if (humans[pref] < limit) return pref;
+    }
     if (humans.red !== humans.blue) return humans.red < humans.blue ? 'red' : 'blue';
     return Math.random() < 0.5 ? 'red' : 'blue';
   }
 
+  // The first visitor to an idle server gets a full match, not one whose clock already ran down.
+  wake() {
+    if (this.alwaysRun || this.occupied()) return;
+    this.events = [];
+    this.resetMatch();
+  }
+
   addHuman(ws, name, pref, look) {
     name = String(name || '').replace(/[<>&"]/g, '').trim().slice(0, 16) || 'Racer';
+    this.wake();
     const team = this.pickTeam(pref);
     const p = this.makePlayer(name, team, false);
     p.ws = ws;
@@ -106,7 +125,7 @@ export class Game {
   removePlayer(id, silent = false) {
     const p = this.players.get(id);
     if (!p) return;
-    if (p.carrying) this.dropFlag(p, false);
+    this.flags.drop(p);
     this.cancelActions(p);
     this.players.delete(id);
     if (!silent) {
@@ -127,6 +146,7 @@ export class Game {
   }
 
   addWatcher(ws) {
+    this.wake();
     this.watchers.add(ws);
     this.sendTo({ ws }, { t: 'welcome', arena: ARENA, build: BUILD, id: 0, team: null, capLimit: this.capLimit });
     this.sendLooks(ws);
@@ -171,6 +191,7 @@ export class Game {
 
   spawn(p) {
     const now = Date.now();
+    this.flags.drop(p); // a flag must not vanish with the old kart
     const alive = [...this.players.values()].filter((o) => o.alive && o !== p);
     let best = null, bestD = -1;
     for (const s of spawns[p.team]) {
@@ -186,8 +207,10 @@ export class Game {
     this.cancelActions(p);
     p.weapon = null;
     p.ammo = 0;
-    p.carrying = null;
-    p.shieldUntil = now + 2500;
+    p.shieldUntil = now + SPAWN_GUARD_MS;
+    p.guarded = true;
+    p.hurtBy.clear();
+    p.lastAttacker = 0;
     p.spawnSeq++;
     p.controls = [];
     p.fires = [];
@@ -203,7 +226,7 @@ export class Game {
     const now = Date.now();
     switch (m.t) {
       case 'input': {
-        if (!p.alive || m.q !== p.spawnSeq || this.phase !== 'playing') return;
+        if (!p.alive || m.q !== p.spawnSeq) return;
         if (!Number.isSafeInteger(m.s) || m.s <= p.lastInput ||
             !Number.isFinite(m.throttle) || !Number.isFinite(m.steer)) return;
         p.lastInput = m.s;
@@ -226,19 +249,19 @@ export class Game {
       }
       case 'ram': this.claimRam(p, m.v, now); break;
       case 'emote':
-        if (this.phase !== 'playing' || !p.alive || now < (p.nextEmote ?? 0)) return;
+        if (!this.match.live || !p.alive || now < (p.nextEmote ?? 0)) return;
         if (!Number.isInteger(m.index) || !EMOTES[m.index]) return;
         p.nextEmote = now + EMOTE_MS;
         this.events.push({ k: 'emote', p: p.id, index: m.index });
         break;
-      case 'reset': if (p.alive && this.phase === 'playing') this.kill(p, null, 'reset'); break;
+      case 'reset': if (p.alive && this.match.live) this.kill(p, null, 'reset'); break;
     }
   }
 
   fire(p, m, now) {
     if (m.w !== p.pickupId) return;
     if (p.carrying) {
-      if (m.d === 1 && p.alive && this.phase === 'playing' && p.frozenUntil <= now) this.dropFlag(p, false);
+      if (m.d === 1 && p.alive && this.match.live && p.frozenUntil <= now) this.flags.drop(p);
       return;
     }
     p.lag = Number.isFinite(m.v) ? Math.max(0, Math.min(MAX_CATCH_UP_MS, now - m.v)) : 0;
@@ -255,30 +278,54 @@ export class Game {
   resetMatch() {
     const now = Date.now();
     this.score = { red: 0, blue: 0 };
-    this.flags = {};
-    for (const t of TEAMS) this.returnFlag(t, null, true);
+    this.flags.reset();
+    this.match.begin(now);
     this.boxes = boxSpots.map((b) => ({ x: b.x, y: b.y, z: b.z, active: true, t: 0 }));
+    this.clearField();
+    for (const t of TEAMS) this.plans[t].next = 0;
+    for (const p of this.players.values()) {
+      p.kills = p.deaths = p.caps = p.returns = p.assists = 0;
+      p.alive = false; // so nobody avoids where a kart stood in the last match
+    }
+    for (const p of this.players.values()) this.spawn(p);
+    if (this.phase === 'playing') this.events.push({ k: 'start' });
+  }
+
+  clearField() {
     this.projectiles = [];
     this.mines = []; // also holds fake loot boxes, marked with decoy
     this.sentries = [];
     this.strikes = [];
-    this.phase = 'playing';
-    for (const t of TEAMS) this.plans[t].next = 0;
-    this.winner = null;
-    this.startT = now;
-    for (const p of this.players.values()) {
-      p.kills = p.deaths = p.caps = 0;
-      this.spawn(p);
-    }
-    this.events.push({ k: 'start' });
   }
 
-  endMatch(winner) {
-    this.phase = 'ended';
-    this.winner = winner;
-    this.restartAt = Date.now() + 12000;
+  onMatchEnd(winner) {
     for (const p of this.players.values()) this.cancelActions(p);
+    this.clearField(); // nothing moves any more, so shots would hang in the air
     this.events.push({ k: 'end', w: winner });
+    this.sendRoster(); // final results
+  }
+
+  // The flag owns the use button. Already activated sequences finish.
+  onFlagTaken(p) {
+    if (!p.action) this.spend(p);
+    p.pickupId++;
+    this.dropGuard(p);
+  }
+
+  // Returns true once the match is decided, so nothing else can score.
+  onCapture(p) {
+    p.caps++;
+    this.score[p.team]++;
+    this.sendRoster();
+    this.match.judge(Date.now());
+    return !this.match.scoring;
+  }
+
+  // Spawn protection is for getting away, not for attacking or stealing behind it.
+  dropGuard(p) {
+    if (!p.guarded) return;
+    p.guarded = false;
+    p.shieldUntil = 0;
   }
 
   // ---------- items: one pickup, one action ----------
@@ -301,7 +348,7 @@ export class Game {
   }
 
   canUse(p, now) {
-    return p.alive && !p.carrying && p.weapon && this.phase === 'playing' && !p.action && !p.charge
+    return p.alive && !p.carrying && p.weapon && this.match.live && !p.action && !p.charge
       && now >= p.cdUntil && p.frozenUntil <= now;
   }
 
@@ -310,6 +357,7 @@ export class Game {
   press(p, seq = 0, timed = false) {
     const now = Date.now();
     if (!this.canUse(p, now)) return;
+    this.dropGuard(p);
     p.shotSeq = seq;
     p.shotN = 0;
     const w = p.weapon, def = WEAPONS[w];
@@ -346,7 +394,7 @@ export class Game {
 
   release(p, cancel = false) {
     if (!p.charge) return;
-    if (cancel || !p.alive || this.phase !== 'playing') { p.charge = null; return; }
+    if (cancel || !p.alive || !this.match.live) { p.charge = null; return; }
     this.throwLob(p, Math.max(0, Date.now() - p.lag - p.charge.t0) / 1000);
   }
 
@@ -580,7 +628,7 @@ export class Game {
   // about that close, so a wreck on that screen does not come back to life.
   claimRam(p, id, now) {
     const e = this.players.get(id);
-    if (!p.alive || !e?.alive || e.team === p.team || e.shieldUntil > now || this.phase !== 'playing') return;
+    if (!p.alive || !e?.alive || e.team === p.team || e.shieldUntil > now || !this.match.live) return;
     const how = p.ram && now - p.ram.at < 350 ? p.ram.how : e.frozenUntil > now ? 'ram' : null;
     if (!how || (how === 'orbit' && e.action?.w === 'orbit')) return;
     const recent = (o) => [o.kart, ...o.trail.filter((s) => now - s.t < MAX_CATCH_UP_MS + VIEW_DELAY_MS + 100)];
@@ -626,15 +674,14 @@ export class Game {
       amt -= Math.floor(spared / 10);
     }
     t.hp -= amt;
-    if (attackerId && attackerId !== t.id) { t.lastAttacker = attackerId; t.lastAttackT = now; }
+    if (attackerId && attackerId !== t.id) { t.lastAttacker = attackerId; t.lastAttackT = now; t.hurtBy.set(attackerId, now); }
     this.events.push({ k: 'hit', v: t.id, a: attackerId || 0 });
     if (t.hp <= 0) this.kill(t, this.players.get(attackerId), how);
   }
 
   knock(t, vx, vy, vz) {
     if (!t.alive || t.shieldUntil > Date.now()) return;
-    const k = t.kart;
-    k.vx += vx; k.vz += vz; k.vy = vy; k.grounded = false; k.speed *= 0.3;
+    knockKart(t.kart, vx, vy, vz);
     if (!t.bot) {
       this.sendTo(t, { t: 'kb', vx: r2(vx), vy: r2(vy), vz: r2(vz) });
     }
@@ -671,7 +718,7 @@ export class Game {
   kill(v, attacker, how) {
     if (!v.alive) return;
     const now = Date.now();
-    if (!attacker && v.lastAttacker && now - v.lastAttackT < 6000) {
+    if (!attacker && v.lastAttacker && now - v.lastAttackT < ASSIST_MS) {
       const la = this.players.get(v.lastAttacker);
       if (la && la.team !== v.team) attacker = la;
     }
@@ -686,75 +733,19 @@ export class Game {
     v.killedBy = attacker && attacker !== v ? attacker.id : 0; // hunters want revenge
     v.lastAttacker = 0;
     if (attacker && attacker !== v) attacker.kills++;
+    for (const [id, t] of v.hurtBy) {
+      const helper = this.players.get(id);
+      if (helper && helper !== attacker && helper.team !== v.team && now - t < ASSIST_MS) helper.assists++;
+    }
+    v.hurtBy.clear();
     this.events.push({
       k: 'kill', a: attacker && attacker !== v ? attacker.id : 0, v: v.id, how,
-      x: r2(k.x), y: r2(Math.max(k.y, KILL_Y)), z: r2(k.z),
+      x: r2(k.x), y: r2(Math.max(k.y, KILL_Y)), z: r2(k.z), ...(v.carrying ? { f: v.carrying } : {}),
     });
-    if (v.carrying) this.dropFlag(v, how === 'fell');
+    this.flags.drop(v, true);
   }
 
-  // ---------- flags ----------
-
-  returnFlag(team, by, silent = false) {
-    const b = flagBases[team];
-    this.flags[team] = { state: 'home', x: b.x, y: b.y, z: b.z, carrier: 0, dropT: 0 };
-    if (!silent) this.events.push({ k: 'flag', a: 'returned', tm: team, p: by ? by.id : 0 });
-  }
-
-  dropFlag(p, intoVoid) {
-    const team = p.carrying;
-    p.carrying = null;
-    p.pickupId++;
-    const k = p.kart;
-    const g = intoVoid ? -Infinity : groundAt(k.x, k.z, k.y + 0.5);
-    if (g === -Infinity || g < k.y - 6) { this.returnFlag(team, null); return; }
-    this.flags[team] = { state: 'dropped', x: k.x, y: g, z: k.z, carrier: 0, dropT: Date.now(), droppedBy: p.id };
-    this.events.push({ k: 'flag', a: 'dropped', tm: team, p: p.id });
-  }
-
-  updateFlags(now) {
-    for (const team of TEAMS) {
-      const f = this.flags[team];
-      if (f.state === 'carried') {
-        const c = this.players.get(f.carrier);
-        if (!c || !c.alive || c.carrying !== team) { this.returnFlag(team, null); continue; }
-        f.x = c.kart.x; f.y = c.kart.y; f.z = c.kart.z;
-        continue;
-      }
-      if (f.state === 'dropped' && now - f.dropT > FLAG_RETURN_MS) { this.returnFlag(team, null); continue; }
-      for (const p of this.players.values()) {
-        if (!p.alive || (p.carrying && p.team !== team)) continue;
-        if (f.droppedBy === p.id && now - f.dropT < DROP_LOCK_MS) continue;
-        const radius = f.state === 'home' ? HOME_RADIUS : 3.4;
-        if (dist2(p.kart, f) > radius * radius || Math.abs(p.kart.y - f.y) > 2.5) continue;
-        if (p.team === team) {
-          if (f.state === 'dropped') { this.returnFlag(team, p); break; }
-        } else {
-          this.flags[team] = { state: 'carried', x: p.kart.x, y: p.kart.y, z: p.kart.z, carrier: p.id, dropT: 0 };
-          // The flag owns the use button. Already activated sequences finish.
-          if (!p.action) this.spend(p);
-          p.pickupId++;
-          p.carrying = team;
-          this.events.push({ k: 'flag', a: 'taken', tm: team, p: p.id });
-          break;
-        }
-      }
-    }
-    // Captures
-    for (const p of this.players.values()) {
-      if (!p.alive || !p.carrying) continue;
-      const own = this.flags[p.team];
-      const base = flagBases[p.team];
-      if (own.state !== 'home' || dist2(p.kart, base) > Math.max(4.2, HOME_RADIUS) ** 2 || Math.abs(p.kart.y - base.y) > 2.5) continue;
-      const enemy = p.carrying;
-      p.carrying = null;
-      p.caps++;
-      this.score[p.team]++;
-      this.returnFlag(enemy, null, true);
-      this.events.push({ k: 'flag', a: 'captured', tm: enemy, p: p.id });
-      if (this.score[p.team] >= this.capLimit) this.endMatch(p.team);
-    }
-  }
+  updateFlags(now, dt) { this.flags.update(now, dt); }
 
   // ---------- simulation ----------
 
@@ -901,16 +892,19 @@ export class Game {
 
   tick() {
     const now = Date.now();
-    const dt = Math.min(0.1, (now - this.lastTick) / 1000);
-    this.lastTick = now;
+    // Timers fire unevenly (15 ms apart on Windows) but every tick moves the karts equally far.
+    // This even clock follows the real one slowly, so positions and their times always agree.
+    const last = this.clock || now - TICK_MS, next = last + TICK_MS;
+    this.clock = Math.abs(now - next) > 100 ? now : next + (now - next) * 0.02;
+    const dt = Math.max(0, Math.min(0.1, (this.clock - last) / 1000));
     // Nobody connected: hold the match at a fresh state instead of simulating bots for nobody
     if (!this.alwaysRun && !this.occupied()) {
       if (this.score.red || this.score.blue || now - this.startT > 5000) this.resetMatch();
       this.events = [];
       return;
     }
-    if (this.phase === 'ended' && now >= this.restartAt) this.resetMatch();
-    const playing = this.phase === 'playing';
+    this.match.advance(now);
+    const playing = this.match.live;
 
     if (playing) for (const t of TEAMS) this.plans[t].update(now);
 
@@ -940,7 +934,10 @@ export class Game {
       // Measure the incoming ram before collision response removes the impact speed.
       if (playing) this.updateContacts(now);
       const alive = all.filter((p) => p.alive);
-      for (const p of alive) collideKarts(p.kart, alive.filter((o) => o.team === p.team || !(ramming(p.kart) || ramming(o.kart))).map((o) => o.kart));
+      for (let a = 0; a < alive.length; a++) for (let b = a + 1; b < alive.length; b++) {
+        const p = alive[a], o = alive[b];
+        if (p.team === o.team || !(ramming(p.kart) || ramming(o.kart))) collidePair(p.kart, o.kart);
+      }
     }
 
     for (const p of all) {
@@ -951,7 +948,7 @@ export class Game {
 
     for (const p of all) {
       const { x, y, z, yaw } = p.kart;
-      p.trail.push({ t: now, x, y, z, yaw });
+      p.trail.push({ t: this.clock, x, y, z, yaw });
       if (p.trail.length > TRAIL) p.trail.shift();
     }
 
@@ -961,13 +958,10 @@ export class Game {
       this.updateProjectiles(dt, now);
       this.updateSentries(dt, now);
       this.updateStrikes(now);
-      this.updateFlags(now);
-      if (this.phase === 'playing') this.updateBoxes(now);
-      if (this.phase === 'playing' && now - this.startT >= this.matchMs) {
-        const s = this.score;
-        this.endMatch(s.red === s.blue ? 'draw' : s.red > s.blue ? 'red' : 'blue');
-      }
-    }
+      if (this.match.scoring) this.updateFlags(now, dt);
+      this.match.judge(now);
+      if (this.match.live) this.updateBoxes(now);
+    } else this.flags.settle(now);
 
     this.broadcastSnapshot(now);
     if (now - this.lastRoster > 1000) this.sendRoster();
@@ -990,7 +984,7 @@ export class Game {
     this.broadcast({
       t: 'roster',
       list: [...this.players.values()].map((p) => ({
-        id: p.id, name: p.name, team: p.team, bot: p.bot, st: p.brain?.style.label, k: p.kills, d: p.deaths, c: p.caps,
+        id: p.id, name: p.name, team: p.team, bot: p.bot, st: p.brain?.style.label, k: p.kills, d: p.deaths, c: p.caps, r: p.returns, as: p.assists,
       })),
     });
   }
@@ -1003,20 +997,16 @@ export class Game {
       const fl = (p.alive ? 1 : 0) | (p.shieldUntil > now ? 2 : 0)
         | (k.boostT > 0 ? 4 : 0) | (p.carrying ? 8 : 0)
         | (p.frozenUntil > now ? 16 : 0) | (orbit ? 32 : 0) | (p.charge ? 64 : 0) | (p.action ? 128 : 0);
-      ps.push([p.id, r2(k.x), r2(k.y), r2(k.z), r2(k.yaw), Math.max(0, Math.ceil(p.hp)), fl,
+      ps.push([p.id, r2(k.x), r2(k.y), r2(k.z), Math.round(k.yaw * 1000) / 1000, Math.max(0, Math.ceil(p.hp)), fl,
         p.weapon ? WEAPON_LIST.indexOf(p.weapon) + 1 : 0, p.ammo,
         p.alive ? 0 : Math.max(0, Math.ceil((p.respawnAt - now) / 1000)),
         p.pickupId, orbit ? now - p.action.t0 : 0]);
     }
-    const flagState = { home: 0, carried: 1, dropped: 2 };
-    const tl = this.phase === 'playing'
-      ? Math.max(0, Math.ceil((this.matchMs - (now - this.startT)) / 1000))
-      : Math.max(0, Math.ceil((this.restartAt - now) / 1000));
     const snapshot = {
-      t: 's', st: now, ph: this.phase === 'playing' ? 'p' : 'e', w: this.winner, tl,
+      t: 's', st: r2(this.clock), ph: PHASES.indexOf(this.phase), w: this.match.winner, tl: this.match.timeLeft(now),
       sc: [this.score.red, this.score.blue],
       p: ps,
-      f: TEAMS.map((t) => { const f = this.flags[t]; return [flagState[f.state], r2(f.x), r2(f.y), r2(f.z), f.carrier]; }),
+      f: TEAMS.map((t) => { const f = this.flags[t]; return [FLAG_STATES.indexOf(f.state), r2(f.x), r2(f.y), r2(f.z), f.carrier, this.flags.returnsIn(t, now)]; }),
       b: this.boxes.map((b) => (b.active ? 1 : 0)).join(''),
       r: this.projectiles.map((r) => [r.id, PROJ_KINDS.indexOf(r.kind), r2(r.x), r2(r.y), r2(r.z), r2(r.vx), r2(r.vy), r2(r.vz), r.stuck ? 1 : 0, r.team === 'red' ? 0 : 1, r.owner, r.tag, r.arm > 0 ? 1 : 0]),
       m: this.mines.map((m) => [m.id, r2(m.x), r2(m.y), r2(m.z), m.team === 'red' ? 0 : 1, now >= m.armAt ? 1 : 0, m.decoy ? 1 : 0]),

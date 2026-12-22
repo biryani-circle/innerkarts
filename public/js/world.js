@@ -7,8 +7,10 @@ import { bakeArenaLight } from './arena-lighting.js';
 import * as THREE from 'three';
 import { referenceCamera } from './reference-camera.js';
 import { MAX_SPEED, tiltKart, supportAt } from '/shared/physics.js';
-import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, solidAt } from '/shared/map.js';
+import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, solidAt, KILL_Y } from '/shared/map.js';
 import { PROJ, PROJ_KINDS, MAX_HP, WEAPON_LIST, SEQ, WEAPONS, STRIKE, orbitBall } from '/shared/weapons.js';
+
+import { FLAG, CAPTURE_RADIUS, RETURN_MS } from '/shared/ctf.js';
 
 export const TEAM_COLORS = { red: 0xff4d43, blue: 0x3d8bff };
 
@@ -469,7 +471,13 @@ function buildKart(team, look) {
   orbit.visible = false;
   root.add(orbit);
 
-  return { root, body, paint, dispose, wheels, fronts, head, contact, carry, carryCloth: cloth, shield, star: false, starBubble: star, gunT: 0, flames, ice, orbit, tilt: { pitch: 0, roll: 0 }, spin: 0, lastX: 0, lastZ: 0, flash: 0, label: null };
+  // Made for this kart alone. Everything else on it is shared.
+  const own = [pole, cloth, shield, ...flames.children, contact, ice];
+  const disposeAll = () => {
+    dispose();
+    for (const o of own) { o.geometry.dispose(); o.material.dispose(); }
+  };
+  return { root, body, paint, dispose: disposeAll, wheels, fronts, head, contact, carry, carryCloth: cloth, shield, star: false, starBubble: star, gunT: 0, flames, ice, orbit, tilt: { pitch: 0, roll: 0 }, spin: 0, lastX: 0, lastZ: 0, flash: 0, label: null };
 }
 
 // ---------- world ----------
@@ -500,6 +508,10 @@ export class World {
     this.camReady = false;
     this.wrecks = [];
     this.duck = 0;
+    this.camY = null;
+    this.camGoal = new THREE.Vector3();
+    this.camLook = new THREE.Vector3();
+    this.captureHint = null; // set while the local driver carries a flag
 
     this.buildSky();
     this.buildLights();
@@ -909,6 +921,12 @@ export class World {
         this.scene.add(light);
       }
 
+      // Where a capture counts
+      const zone = new THREE.Mesh(new THREE.RingGeometry(CAPTURE_RADIUS - 0.45, CAPTURE_RADIUS, 64).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false }));
+      zone.position.set(b.x, b.y + 0.05, b.z);
+      this.scene.add(zone);
+
       const flag = new THREE.Group();
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 4.4, 8), new THREE.MeshStandardMaterial({ color: 0xeeeeee, metalness: 0.7, roughness: 0.3 }));
       pole.position.y = 2.2;
@@ -931,7 +949,7 @@ export class World {
       flag.add(beam);
       flag.position.set(b.x, b.y, b.z);
       this.scene.add(flag);
-      this.flagObjs[team] = { flag, cloth, beam };
+      this.flagObjs[team] = { flag, cloth, beam, zone, state: FLAG.HOME, x: b.x, y: b.y, z: b.z, from: null, t: 0 };
     }
 
     const face = new THREE.MeshStandardMaterial({ map: TEX.box, emissiveMap: TEX.box, emissive: 0xffffff, emissiveIntensity: 0.22 });
@@ -945,6 +963,7 @@ export class World {
     cube.addGroup(24, 12, 1);
     this.boxObjs = boxSpots.map((b) => ({ x: b.x, y: b.y + 0.07, z: b.z, visible: true }));
     this.boxCube = cube;
+    this.boxMatrix = new THREE.Matrix4();
     this.boxCubes = new THREE.InstancedMesh(cube, [face, lid], boxSpots.length);
     this.boxCubes.castShadow = true;
     this.boxShades = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.8, 2.8).rotateX(-Math.PI / 2),
@@ -956,7 +975,7 @@ export class World {
   }
 
   updateBoxes(t) {
-    const m = new THREE.Matrix4();
+    const m = this.boxMatrix;
     let n = 0;
     this.boxObjs.forEach((b, i) => {
       if (!b.visible) return;
@@ -1315,15 +1334,64 @@ export class World {
     if (k) k.flash = 0.15;
   }
 
-  setFlags(f, players) {
+  setFlags(f) {
     ['red', 'blue'].forEach((team, i) => {
       const [state, x, y, z] = f[i];
       const o = this.flagObjs[team];
-      o.flag.visible = state !== 1;
-      o.flag.position.set(x, y, z);
-      o.beam.visible = state === 2 || (ARENA === 'showdown' && state === 0);
-      o.beam.material.opacity = state === 2 ? .25 : .13;
+      if (state !== o.state) {
+        const p = o.flag.position;
+        // Both ways home start from where the flag was last seen
+        if (state === FLAG.RETURNING || state === FLAG.RESETTING) { o.from = { x: o.x, y: Math.max(o.y, KILL_Y), z: o.z }; o.t = 0; }
+        else o.from = null;
+        if (state === FLAG.DROPPED) p.set(x, y, z);
+        if (o.state > FLAG.DROPPED && state === FLAG.HOME) this.shockwave(x, y, z, CAPTURE_RADIUS, TEAM_COLORS[team]);
+        o.state = state;
+      }
+      Object.assign(o, { x, y, z });
+      o.flag.visible = state !== FLAG.CARRIED;
+      o.beam.visible = state === FLAG.DROPPED || (ARENA === 'showdown' && state === FLAG.HOME);
+      o.beam.material.opacity = state === FLAG.DROPPED ? .25 : .13;
     });
+  }
+
+  updateFlags(dt, t) {
+    for (const team of ['red', 'blue']) {
+      const o = this.flagObjs[team], p = o.flag.position, hint = this.captureHint?.team === team ? this.captureHint : null;
+      if (o.flag.visible) waveCloth(o.cloth, team === 'red' ? t : t + 1.3);
+      let size = 1, spin = 0;
+      if (o.from) {
+        const k = Math.min(1, (o.t += dt) / (RETURN_MS / 1000));
+        if (o.state === FLAG.RETURNING) { // a teammate sent it back: it flies home in an arc
+          const e = k * k * (3 - 2 * k);
+          p.set(o.from.x + (o.x - o.from.x) * e, o.from.y + (o.y - o.from.y) * e + Math.sin(Math.PI * k) * 14, o.from.z + (o.z - o.from.z) * e);
+          spin = k * Math.PI * 4;
+          this.particles.emit(p.x, p.y + 2, p.z, rand(-1, 1), rand(-1, 1), rand(-1, 1), 0.5, 0.7, 0.1, TEAM_COLORS[team], 0, 0.9);
+        } else { // it vanishes here and appears at its base
+          const at = k < 0.5 ? o.from : o;
+          p.set(at.x, at.y, at.z);
+          size = Math.max(0.01, Math.abs(1 - 2 * k));
+        }
+      } else if (o.state === FLAG.DROPPED) {
+        const f = 1 - Math.exp(-dt * 22); // between the server's updates
+        p.set(p.x + (o.x - p.x) * f, p.y + (o.y - p.y) * f, p.z + (o.z - p.z) * f);
+        spin = t * 1.6;
+      } else p.set(o.x, o.y, o.z);
+      o.flag.scale.setScalar(size);
+      o.flag.rotation.y = spin;
+      o.zone.material.color.setHex(!hint ? TEAM_COLORS[team] : hint.open ? 0xffd23f : 0xff2020);
+      o.zone.material.opacity = hint ? 0.7 + Math.sin(t * 7) * 0.3 : 0.55;
+      o.zone.scale.setScalar(hint?.open ? 1 + Math.sin(t * 7) * 0.03 : 1);
+    }
+  }
+
+  // Confetti and rings in the scoring team's color
+  celebrate(team) {
+    const { x, y, z } = flagBases[team], colors = [TEAM_COLORS[team], 0xffffff, 0xffd23f];
+    for (const size of [1, 1.8, 2.6]) this.shockwave(x, y, z, CAPTURE_RADIUS * size, TEAM_COLORS[team]);
+    for (let i = 0; i < 90; i++) {
+      const a = Math.random() * 6.28, s = rand(2, 11);
+      this.particles.emit(x, y + 1.5, z, Math.cos(a) * s, rand(10, 24), Math.sin(a) * s, rand(1.1, 2), rand(0.35, 0.6), 0.25, colors[i % 3], 20, 1);
+    }
   }
 
   setBoxes(bits) {
@@ -1754,13 +1822,14 @@ export class World {
     return w && { x: w.state.x, y: Math.max(w.state.y, -6), z: w.state.z };
   }
 
-  addShake(v) { this.shake = Math.max(this.shake, v); }
+  addShake(v) { this.shake = Math.min(0.8, Math.max(this.shake, v)); }
 
   snapCamera(target) {
     this.cameraSpeed = 0;
     this.camYaw = target.yaw;
     this.camReady = false;
     this.duck = 0;
+    this.camY = null;
   }
 
   // Draw one of everything while the match loads. Otherwise the first rocket, mine
@@ -1841,8 +1910,7 @@ export class World {
     const t = this.time;
     this.focus = focus;
 
-    waveCloth(this.flagObjs.red.cloth, t);
-    waveCloth(this.flagObjs.blue.cloth, t + 1.3);
+    this.updateFlags(dt, t);
     this.updateBoxes(t);
     if (this.boostPads) for (const m of this.boostPads) m.material.opacity = 0.75 + Math.sin(t * 6) * 0.2;
     this.cloudSea.material.uniforms.t.value = t;
@@ -1938,13 +2006,17 @@ export class World {
         this.cameraSpeed += (speed - this.cameraSpeed) * (1 - Math.exp(-dt * 7));
         reference = referenceCamera(this.cameraSpeed);
       }
+      // Curbs and lips lift the kart in one frame. The camera takes a moment longer.
+      if (this.camY === null || Math.abs(focus.y - this.camY) > 5) this.camY = focus.y;
+      this.camY += (focus.y - this.camY) * (1 - Math.exp(-dt * 16));
+      const fy = this.camY;
       const back = reference?.back ?? 9.5;
       let up = reference?.up ?? 4.3;
       // Duck below a roof, starting just before the kart drives under it
       let room = up;
       for (const ahead of [0, 4])
         for (let h = 2; h < up + 0.8; h += 0.4) {
-          if (!solidAt(focus.x + Math.sin(this.camYaw) * ahead, focus.y + h, focus.z + Math.cos(this.camYaw) * ahead)) continue;
+          if (!solidAt(focus.x + Math.sin(this.camYaw) * ahead, fy + h, focus.z + Math.cos(this.camYaw) * ahead)) continue;
           if (h > 4) room = Math.min(room, h - 1.1); // lower than that is a wall, not a roof
           break;
         }
@@ -1954,17 +2026,18 @@ export class World {
       let arm = 1;
       for (let i = 1; i <= 16; i++) {
         const f = i / 16;
-        if (solidAt(focus.x - Math.sin(this.camYaw) * back * f, focus.y + 1.5 + (up - 1.5) * f, focus.z - Math.cos(this.camYaw) * back * f)) { arm = Math.max(0.045, (i - 1.5) / 16); break; }
+        if (solidAt(focus.x - Math.sin(this.camYaw) * back * f, fy + 1.5 + (up - 1.5) * f, focus.z - Math.cos(this.camYaw) * back * f)) { arm = Math.max(0.045, (i - 1.5) / 16); break; }
       }
       this.armLen = arm < this.armLen ? arm : this.armLen + (arm - this.armLen) * Math.min(1, dt * 1.5);
-      const desired = new THREE.Vector3(focus.x - Math.sin(this.camYaw) * back * this.armLen, focus.y + 1.5 + (up - 1.5) * Math.max(.37, this.armLen), focus.z - Math.cos(this.camYaw) * back * this.armLen);
+      const desired = this.camGoal.set(focus.x - Math.sin(this.camYaw) * back * this.armLen, fy + 1.5 + (up - 1.5) * Math.max(.37, this.armLen), focus.z - Math.cos(this.camYaw) * back * this.armLen);
       if (reference || !this.camReady) { cam.position.copy(desired); this.camReady = true; }
       else cam.position.lerp(desired, Math.min(1, dt * 8));
-      const look = new THREE.Vector3(focus.x + Math.sin(this.camYaw) * 5, focus.y + (reference?.aimHeight ?? 1.4), focus.z + Math.cos(this.camYaw) * 5);
+      const look = this.camLook.set(focus.x + Math.sin(this.camYaw) * 5, fy + (reference?.aimHeight ?? 1.4), focus.z + Math.cos(this.camYaw) * 5);
       if (this.shake > 0) {
-        const kick = this.shakeOn ? this.shake * 0.6 : 0;
-        look.x += rand(-1, 1) * kick;
-        look.y += rand(-1, 1) * kick;
+        // A quick sway that fades out, the same at any frame rate
+        const kick = this.shakeOn ? this.shake * this.shake * 0.6 : 0;
+        look.x += Math.sin(t * 61) * kick;
+        look.y += Math.sin(t * 47 + 1) * kick;
         this.shake = Math.max(0, this.shake - dt * 2.5);
       }
       cam.lookAt(look);

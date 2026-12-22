@@ -422,8 +422,8 @@ test('Invincibility is a touch faster than Spiky in prediction and on the server
     assert.deepEqual(snap(red).kart, predicted);
   }
   assert.ok(Math.abs(predicted.speed - MAX_SPEED * STAR_MULTIPLIER) < 1e-9);
-  assert.equal(SPIKY_MULTIPLIER, 1.1);
-  assert.equal(STAR_MULTIPLIER, 1.12);
+  assert.equal(SPIKY_MULTIPLIER, 1.3);
+  assert.equal(STAR_MULTIPLIER, 1.4);
   tick(120);
   assert.equal(red.kart.starT, 0);
   use(red, 'shield');
@@ -712,4 +712,30 @@ test('a mine goes off when the body touches it, not before', (t) => {
   };
   assert.ok(mine(2.5, 0) && mine(0, 1.7));
   assert.ok(!mine(2.9, 0) && !mine(0, 2));
+});
+
+for (const hz of [60, 72, 75, 144, 165]) test(`a kart is drawn moving evenly on a ${hz} Hz screen`, () => {
+  const k = newKart(ARENA === 'showdown' ? 80 : 66, 0, ARENA === 'showdown' ? 28 : 0, Math.PI / 2);
+  k.y = groundAt(k.x, k.z, 50);
+  k.speed = k.vx = MAX_SPEED;
+  const client = new Prediction(1, () => {}), dt = 1 / hz, moves = [];
+  let acc = 0, x = null;
+  for (let i = 0; i < hz / 3; i++) {
+    for (acc += dt; acc >= 1 / 60; acc -= 1 / 60) client.advance(k, { throttle: 1, steer: 0 }, []);
+    const pose = client.pose(k, dt, acc * 60);
+    if (x !== null && i > 4) moves.push(pose.x - x);
+    x = pose.x;
+  }
+  const even = MAX_SPEED * dt;
+  for (const m of moves) assert.ok(Math.abs(m - even) < even * 0.02, `moved ${m}, expected ${even}`);
+});
+
+test('uneven timers do not make karts speed up and slow down', (t) => {
+  let now = 1e9;
+  t.mock.method(Date, 'now', () => now);
+  const game = new Game({ bots: false }), times = [];
+  game.addHuman({ readyState: 1, send: (text) => { const m = JSON.parse(text); if (m.t === 's') times.push(m.st); } }, 'red', 'red');
+  for (let i = 0; i < 300; i++) { now = 1e9 + Math.ceil((i + 1) * 1000 / 30 / 15.6) * 15.6; game.tick(); }
+  for (let i = 1; i < times.length; i++) assert.ok(Math.abs(times[i] - times[i - 1] - 1000 / 30) < 1, `gap ${times[i] - times[i - 1]}`);
+  assert.ok(Math.abs(times.at(-1) - now) < 20, 'and still follows the real clock');
 });

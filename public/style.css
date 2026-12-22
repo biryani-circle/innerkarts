@@ -67,14 +67,29 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 #scorebar .red { background: var(--red); border-radius: 14px 0 0 14px; }
 #scorebar .blue { background: var(--blue); border-radius: 0 14px 14px 0; }
 #timer { background: var(--ink); padding: 6px 14px; font: 400 26px 'Lilita One', sans-serif; display: flex; align-items: center; min-width: 86px; justify-content: center; }
-.flagstate { font: 800 15px system-ui; max-width: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 24px; text-align: center; }
+#timer.late { color: var(--gold); }
+#flagbar { position: absolute; top: 66px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
+.flagchip { width: 148px; padding: 3px 9px; border-radius: 9px; background: var(--panel); border-left: 5px solid var(--red); font-weight: 800; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flagchip::before { content: '⚑'; margin-right: 6px; color: #ff8a83; }
+.flagchip.blue { border-left-color: var(--blue); } .flagchip.blue::before { color: #8fbaff; }
+.flagchip[data-state=carried] { background: var(--gold); color: var(--ink); } .flagchip[data-state=carried]::before { content: '➜'; color: inherit; }
+.flagchip[data-state=dropped] { background: #fff; color: var(--ink); } .flagchip[data-state=dropped]::before { content: '↓'; color: inherit; }
+.flagchip[data-state=returning]::before { content: '↺'; }
+#team-id { position: absolute; left: 30px; top: 62px; padding: 2px 12px; border-radius: 9px; font: 400 16px 'Lilita One', sans-serif; }
+#team-id:empty { display: none; } #team-id.red { background: var(--red); } #team-id.blue { background: var(--blue); }
 #minimap { position: absolute; top: 12px; right: 12px; width: 216px; height: 132px; border-radius: 12px; background: rgba(12, 30, 60, 0.45); border: 2px solid rgba(255, 255, 255, 0.5); }
 #feed { position: absolute; top: 156px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .feed-item { background: var(--panel); padding: 4px 10px; border-radius: 8px; font-weight: 800; font-size: 14px; animation: fadein 0.2s; }
 .feed-item .r { color: #ff8a83; } .feed-item .b { color: #8fbaff; }
 #announce { position: absolute; top: 22%; left: 0; right: 0; text-align: center; font: 400 40px 'Lilita One', sans-serif; text-shadow: 0 4px 0 rgba(0, 0, 0, 0.45); opacity: 0; transition: opacity 0.25s; padding: 0 16px; }
+#announce b { display: block; font-weight: 400; }
+#announce span { display: block; font-size: 22px; color: #fff; }
+#announce.pop { animation: pop 0.22s ease-out; }
 #announce.show { opacity: 1; }
-#carry { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); background: var(--gold); color: var(--ink); font: 400 20px 'Lilita One', sans-serif; padding: 6px 16px; border-radius: 10px; animation: pulse 0.8s infinite alternate; white-space: nowrap; }
+#objective { position: absolute; top: 100px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); background: var(--panel); font: 400 17px 'Lilita One', sans-serif; padding: 5px 14px; border-radius: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#objective[data-mode=go] { background: var(--gold); color: var(--ink); font-size: 20px; animation: pulse 0.8s infinite alternate; }
+#objective[data-mode=blocked], #objective[data-mode=alert] { background: #b3261e; }
+#countdown { position: absolute; top: 36%; left: 0; right: 0; text-align: center; font: 400 130px/1 'Lilita One', sans-serif; color: var(--gold); text-shadow: 0 8px 0 var(--ink); }
 #health { position: absolute; left: 30px; top: 20px; width: clamp(120px,16vw,222px); height: 30px;
   border-radius: 20px; background: #124998; border: 3px solid #1285ee; box-shadow: 0 3px 0 #10327755; }
 #health::before { content: '♥'; position:absolute; top: -14px; left: -20px; font: 900 42px/1.2 system-ui;
@@ -100,6 +115,7 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 #marker-blue b { background:#057dde; }
 .marker span { display:block; max-width:146px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font:900 13px system-ui;
   padding:3px 8px; margin-top:2px; border-radius:10px; background:var(--panel); }
+.marker.quiet { opacity: 0.75; }
 #respawn { position: absolute; top: 66%; left: 0; right: 0; text-align: center; font: 400 64px 'Lilita One', sans-serif; color: var(--gold); text-shadow: 0 5px 0 var(--ink); }
 #respawn span { display: block; font-size: 26px; color: #fff; }
 #dmg { position: absolute; inset: 0; box-shadow: inset 0 0 120px 30px rgba(255, 0, 0, 0.7); opacity: 0; transition: opacity 0.3s; }
@@ -113,9 +129,26 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 #scoreboard td { padding: 5px 8px; text-align: right; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
 #scoreboard tr.me td { background: rgba(255, 210, 63, 0.22); }
 #scoreboard .bot { font-size: 10px; background: rgba(255, 255, 255, 0.2); padding: 1px 5px; border-radius: 4px; margin-left: 4px; vertical-align: middle; }
+#scoreboard .has { color: var(--gold); }
+#sb-mvp { text-align: center; margin: 12px 0 0; font: 400 20px 'Lilita One', sans-serif; color: var(--gold); }
+#sb-mvp:empty { display: none; }
 #sb-foot { text-align: center; margin: 12px 0 0; font-weight: 800; opacity: 0.85; }
 @keyframes fadein { from { opacity: 0; transform: translateX(20px); } }
+@keyframes pop { from { transform: scale(1.25); } }
 @keyframes pulse { to { transform: translateX(-50%) scale(1.06); } }
+@media (max-width: 760px) {
+  #scoreboard { padding: 12px; }
+  #scoreboard table { font-size: 13px; }
+  #scoreboard th { font-size: 15px; }
+  #scoreboard th, #scoreboard td { padding: 4px 5px; }
+  #scoreboard .cols { gap: 10px; }
+}
+@media (max-width: 760px) and (min-height: 560px) {
+  #scoreboard .cols { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) and (max-height: 559px) {
+  #scoreboard .bot { display: none; }
+}
 @media (max-width: 700px) {
   #minimap { width: 144px; height: 88px; }
   #feed { top: 108px; }
@@ -123,7 +156,10 @@ h1 span { display: block; color: #fff; font-size: 40px; }
   #weapon { right: 12px; bottom: 12px; gap: 12px; }
   #w-name { font-size: 17px; }
   #w-ammo { max-width: 150px; text-align: right; }
-  .flagstate { max-width: 30px; }
+  .flagchip { width: 116px; font-size: 11px; }
+  #flagbar { top: 50px; }
+  #team-id { top: 104px; left: 14px; font-size: 13px; }
+  #announce span { font-size: 17px; }
   #announce { font-size: 28px; }
   #scorebar .team { font-size: 28px; padding: 2px 10px; }
 }
@@ -131,7 +167,7 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 @media (max-width: 940px) {
   #minimap { width: 124px; height: 76px; top: 68px; }
   #feed { top: 148px; }
-  #carry { top: auto; bottom: 130px; font-size: 15px; }
+  #objective, #objective[data-mode=go] { top: auto; bottom: 130px; font-size: 15px; }
 }
 @media (max-width: 510px) {
   #feed { display:none; }

@@ -3,6 +3,7 @@
 import { waypoints, wpEdges, groundAt, blocked, solidAt, flagBases, spawns } from '../shared/map.js';
 import { WEAPONS, PROJ, GUN, STRIKE, lobRange, lobTime, chargePower, volleyPower, CHARGE_FULL } from '../shared/weapons.js';
 import { MAX_SPEED } from '../shared/physics.js';
+import { isScoring } from '../shared/ctf.js';
 
 // think: seconds between decisions. react: ms before a newly seen kart or shot registers.
 // aim: steering error in radians. pace: top throttle. slew: how fast the wheel turns.
@@ -47,6 +48,8 @@ const LANES = [...new Set(wpEdges.map((e) => e[2]).filter(Boolean))];
 const HUNT = new Set(['heavy', 'rocket', 'frost', 'burst', 'minigun', 'orbit', 'sticky', 'cannon', 'shield', 'sentry', 'airstrike']);
 const SHOT = { heavy: 'heavy', rocket: 'rocket', frost: 'frost', burst: 'bullet' };
 const RANGE = { heavy: 45, rocket: 45, frost: 45, burst: 40 };
+// Home, or on its way there with nobody able to touch it
+const safe = (flag) => flag.state !== 'carried' && flag.state !== 'dropped';
 const other = (team) => (team === 'red' ? 'blue' : 'red');
 const gap = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -230,14 +233,14 @@ export class TeamPlan {
     const n = free.length;
     const carrier = alive.find((p) => p.carrying);
     const lead = g.score[this.team] - g.score[other(this.team)];
-    const late = g.matchMs - (now - g.startT) < 90000;
+    const late = isScoring(g.phase) && g.matchMs - (now - g.startT) < 90000;
 
     if (own.state === 'dropped') take(n > 3 ? 2 : 1, 'return', (p) => travel(p.kart, own));
     if (own.state === 'carried') {
       take(carrier ? Math.ceil(n * 0.75) : Math.ceil(n / 2), 'hunt', (p) => travel(p.kart, own) - (p.weapon ? 20 : 0));
     }
     if (carrier && this.level.tactics) take(n > 3 ? 2 : 1, 'escort', (p) => travel(p.kart, carrier.kart));
-    if (own.state === 'home') {
+    if (safe(own)) {
       let guards = n < 2 ? 0 : n < 5 ? 1 : 2;
       if (this.level.tactics) {
         if (carrier) guards++;
@@ -424,7 +427,7 @@ export class BotBrain {
     this.box = -1;
 
     if (p.carrying) {
-      if (mine.state === 'home' || !smart) { goal = base; key = 'home'; }
+      if (safe(mine) || !smart) { goal = base; key = 'home'; }
       else if (mine.state === 'dropped' && travel(k, mine) < 60) { goal = mine; key = 'ret'; }
       else {
         // Cannot score yet: stay on the move near the spawn instead of parking on the flag ring

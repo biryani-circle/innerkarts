@@ -1,3 +1,6 @@
+// Shortest time between two of the same sound, in seconds. Several at once only add up to noise.
+const GAPS = { gun: 0.045, explode: 0.05, boom: 0.08, hit: 0.07, bump: 0.18, land: 0.15, tick: 0.03, count: 0.4 };
+
 // Tiny synthesized sound effects (no audio files needed).
 export class Sfx {
   constructor() {
@@ -13,7 +16,9 @@ export class Sfx {
     const ctx = (this.ctx = new AC());
     this.master = ctx.createGain();
     this.applyVolume();
-    this.master.connect(ctx.destination);
+    // Evens out a big fight instead of letting it clip
+    this.master.connect(ctx.createDynamicsCompressor()).connect(ctx.destination);
+    this.playedAt = {};
 
     this.eng = ctx.createOscillator();
     this.eng.type = 'sawtooth';
@@ -128,6 +133,10 @@ export class Sfx {
 
   play(name, vol = 1) {
     if (!this.ctx || vol <= 0.02) return;
+    const now = this.ctx.currentTime;
+    if (now - (this.playedAt[name] ?? -1) < (GAPS[name] ?? 0.02)) return;
+    this.playedAt[name] = now;
+    const tune = (notes, step, dur, type, v) => notes.forEach((f, i) => this.tone(f, dur, type, v * vol, 0, i * step));
     switch (name) {
       case 'explode': this.noise(0.8, 900, 0.7 * vol); this.tone(90, 0.45, 'sine', 0.5 * vol, 30); break;
       case 'rocket': this.noise(0.4, 2400, 0.35 * vol); this.tone(500, 0.3, 'sawtooth', 0.05 * vol, 150); break;
@@ -142,6 +151,17 @@ export class Sfx {
       case 'flag': [523, 659, 784].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.18 * vol, 0, i * 0.08)); break;
       case 'alarm': [700, 500, 700, 500].forEach((f, i) => this.tone(f, 0.12, 'square', 0.1 * vol, 0, i * 0.13)); break;
       case 'capture': [523, 659, 784, 1046, 784, 1046].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.2 * vol, 0, i * 0.1)); break;
+      case 'drop': this.tone(520, 0.28, 'triangle', 0.2 * vol, 180); this.noise(0.12, 700, 0.15 * vol, 0.2); break;
+      case 'return': tune([392, 587, 784], 0.09, 0.18, 'sine', 0.2); break;
+      case 'concede': tune([523, 440, 349, 262], 0.13, 0.22, 'triangle', 0.18); break;
+      case 'denied': tune([220, 175], 0.13, 0.13, 'square', 0.12); break;
+      case 'count': this.tone(660, 0.12, 'triangle', 0.2 * vol); break;
+      case 'go': tune([880, 1320], 0.1, 0.32, 'triangle', 0.2); break;
+      case 'warn': tune([880, 660, 880], 0.16, 0.15, 'triangle', 0.17); break;
+      case 'victory': tune([523, 659, 784, 1046, 784, 1046, 1318], 0.13, 0.3, 'triangle', 0.2); break;
+      case 'defeat': tune([392, 349, 311, 262], 0.22, 0.35, 'triangle', 0.18); break;
+      case 'draw': tune([440, 523, 440], 0.18, 0.28, 'triangle', 0.17); break;
+      case 'bump': this.noise(0.12, 420, 0.4 * vol); this.tone(95, 0.12, 'sine', 0.25 * vol, 55); break;
       case 'land': this.noise(0.12, 500, 0.15 * vol); break;
       case 'heavy': this.noise(0.5, 700, 0.14 * vol); this.tone(110, 0.4, 'sine', 0.1 * vol, 55); break;
       case 'frost': this.tone(1800, 0.25, 'sine', 0.12 * vol, 900); this.noise(0.2, 6000, 0.08 * vol); break;

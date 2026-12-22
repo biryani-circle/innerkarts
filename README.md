@@ -62,7 +62,13 @@ The browser saves your choices locally. Drivers and spectators receive a 48 × 4
 2. Take it back to your team's flag ring. Your own flag must be home to score.
 3. If your flag is missing, intercept the carrier and touch the dropped flag to return it.
 
-Carrying the flag replaces the held pickup and blocks new pickups. Active effects finish normally. Press **Space** or click to drop the flag for a teammate. The previous carrier must wait one second to pick it back up. A wrecked carrier drops the flag. Dropped flags return automatically after 20 seconds. Flags that fall into the clouds return immediately. The default match ends after **three captures** or **eight minutes**.
+Carrying the flag replaces the held pickup and blocks new pickups. Active effects finish normally. A carrier drives 8% slower and turns slightly wider until the flag is gone. Press **Space** or click to drop the flag for a teammate. The previous carrier must wait one second to pick it back up. A wrecked carrier drops the flag on the spot. Dropped flags return automatically after 20 seconds. Flags that fall into the clouds go straight home. A returning flag needs 0.8 seconds to get home, and it counts as away until then.
+
+The bar at the top shows where both flags are, and the line below it says what to do next, including why a carrier cannot score yet.
+
+A match starts with a three-second countdown once both teams have a driver. The default match ends after **three captures** or **eight minutes**. A tie goes to **overtime**: the next capture wins, and after two minutes it is a draw. The results rank captures and flag returns above wrecks.
+
+After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends the protection early.
 
 ## Controls
 
@@ -134,10 +140,10 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Bullets | `burst` | Nine groups of three, 12 damage per bullet. Three full groups kill. Steer between groups. |
 | Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 38 damage per second. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
-| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 10% speed and acceleration and reduces nonlethal base damage by 10%. |
+| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 30% speed and acceleration and reduces nonlethal base damage by 10%. |
 | Lob-Grenuke | `sticky` | Falls to the ground and lies there. Same range as the cannon. Auto-launches after 1.3 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks for 2.5 seconds, or goes off as soon as an enemy comes up to it, which is lethal. Its [blast](#blasts) is three quarters as wide as the Nuke's. |
 | Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk outward, the last landing at the aimed range. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 1.3 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
-| Invincibility | `shield` | For five seconds, adds 12% speed, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
+| Invincibility | `shield` | For five seconds, adds 40% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
 | Airstrike | `airstrike` | Throw a flare. After 0.7 seconds, 20 rockets rain on the area for two seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 34, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
@@ -193,6 +199,9 @@ PORT=8080 npm start
 | `BOT_LEVEL` | `normal` | Bot difficulty in the quick match: `easy`, `normal` or `hard`. |
 | `CAPTURE_LIMIT` | `3` | Captures needed to win. |
 | `MATCH_SECONDS` | `480` | Match duration in seconds. |
+| `OVERTIME_SECONDS` | `120` | Longest overtime after a tie. `0` ends a tied match as a draw. |
+| `COUNTDOWN_SECONDS` | `3` | Countdown before each match. `0` also skips waiting for both teams. |
+| `FLAG_RETURN_SECONDS` | `20` | How long a dropped flag lies there before it goes home. |
 | `ITEMS` | All 12 | Comma-separated item IDs from the pickup table. |
 | `PORT` | `3000` | Shared HTTP and WebSocket port. |
 | `PRESET` | Unset | `showdown` sets a 20-capture limit, 15-minute matches, and bots off. |
@@ -219,8 +228,8 @@ Rendering is capped at 1.5x pixel density. If frames run slow, the game lowers i
 | Location | What lives there |
 | --- | --- |
 | [public/js/](public/js/) | Three.js rendering, cameras, input prediction, HUD, and audio |
-| [server/](server/) | HTTP and WebSocket server, match logic, bots, and simulation tools |
-| [shared/](shared/) | Arena layouts, collision queries, kart physics, and item definitions |
+| [server/](server/) | HTTP and WebSocket server, match phases ([match.js](server/match.js)), flags ([flags.js](server/flags.js)), combat, bots, and simulation tools |
+| [shared/](shared/) | Arena layouts, collision queries, kart physics, flag rules, and item definitions |
 | [tools/](tools/) | Renders the pickup badges |
 | [tests/](tests/) | Automated tests for the game and recording extension |
 | [docs/showdown/](docs/showdown/) | Map previews, reference frames, and the [illustrated recording study](docs/showdown/Showdown-guide.pdf) |

@@ -91,9 +91,13 @@
 
   <div id="hud" class="hidden">
     <div id="scorebar">
-      <div class="team red"><span class="flagstate" id="fs-red"></span><b id="sc-red">0</b></div>
+      <div class="team red"><b id="sc-red">0</b></div>
       <div id="timer">8:00</div>
-      <div class="team blue"><b id="sc-blue">0</b><span class="flagstate" id="fs-blue"></span></div>
+      <div class="team blue"><b id="sc-blue">0</b></div>
+    </div>
+    <div id="flagbar">
+      <div class="flagchip red" id="fs-red" aria-label="Red flag"></div>
+      <div class="flagchip blue" id="fs-blue" aria-label="Blue flag"></div>
     </div>
     <canvas id="minimap" width="216" height="132"></canvas>
     <div id="feed"></div>
@@ -101,8 +105,10 @@
       <div id="emotes" role="group" aria-label="Emotes" hidden></div>
       <button id="emote-toggle" aria-expanded="false" aria-controls="emotes"><kbd>Q</kbd> Emotes</button>
     </div>
-    <div id="announce"></div>
-    <div id="carry" class="hidden"></div>
+    <div id="announce" role="status"><b></b><span></span></div>
+    <div id="objective" class="hidden"></div>
+    <div id="countdown"></div>
+    <div id="team-id"></div>
     <div class="marker" id="marker-red" hidden><b></b><span></span></div>
     <div class="marker" id="marker-blue" hidden><b></b><span></span></div>
     <div id="bottom">
@@ -115,9 +121,10 @@
     <div id="scoreboard" class="hidden">
       <h2 id="sb-title">Scoreboard</h2>
       <div class="cols">
-        <table class="red"><thead><tr><th>Red</th><th>Caps</th><th>K</th><th>D</th></tr></thead><tbody id="sb-red"></tbody></table>
-        <table class="blue"><thead><tr><th>Blue</th><th>Caps</th><th>K</th><th>D</th></tr></thead><tbody id="sb-blue"></tbody></table>
+        <table class="red"><thead><tr><th>Red</th><th title="Captures">Caps</th><th title="Flags returned">Ret</th><th title="Wrecks">K</th><th title="Assists">A</th><th title="Times wrecked">D</th></tr></thead><tbody id="sb-red"></tbody></table>
+        <table class="blue"><thead><tr><th>Blue</th><th title="Captures">Caps</th><th title="Flags returned">Ret</th><th title="Wrecks">K</th><th title="Assists">A</th><th title="Times wrecked">D</th></tr></thead><tbody id="sb-blue"></tbody></table>
       </div>
+      <p id="sb-mvp"></p>
       <p id="sb-foot"></p>
     </div>
   </div>

@@ -15,7 +15,15 @@ const PORT = Number(process.env.PORT) || 3000;
 // PRESET=showdown: long 20-capture matches with bots off unless BOTS=1, for two-player tuning
 const showdown = process.env.PRESET === 'showdown';
 const items = process.env.ITEMS ? process.env.ITEMS.split(',').map((s) => s.trim()) : null;
+// A value of 0 is a real choice here, such as no overtime
+const seconds = (name, fallback) => { const v = Number(process.env[name] || NaN); return v >= 0 ? v : fallback; };
+const pacing = {
+  countdownSeconds: seconds('COUNTDOWN_SECONDS', 3),
+  overtimeSeconds: seconds('OVERTIME_SECONDS', 120),
+  flagReturnSeconds: seconds('FLAG_RETURN_SECONDS', 20),
+};
 const game = new Game({
+  ...pacing,
   teamSize: Number(process.env.TEAM_SIZE) || 4,
   capLimit: Number(process.env.CAPTURE_LIMIT) || (showdown ? 20 : 3),
   matchSeconds: Number(process.env.MATCH_SECONDS) || (showdown ? 900 : 480),
@@ -23,7 +31,7 @@ const game = new Game({
   botLevel: process.env.BOT_LEVEL,
   items,
 });
-const rooms = new Rooms({ items });
+const rooms = new Rooms({ items, pacing });
 
 const lanAddress = () => Object.values(os.networkInterfaces()).flat()
   .find((n) => n.family === 'IPv4' && !n.internal)?.address;

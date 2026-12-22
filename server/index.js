@@ -94,7 +94,7 @@ const server = http.createServer((req, res) => {
         let html = data.toString().replace('data-build=""', `data-build="${readBuild()}"`);
         if (ARENA === 'stormspire') {
           html = html.replace('data-arena="showdown"', 'data-arena="stormspire"')
-            .replace('Showdown ·', 'Stormspire Isles ·');
+            .replace('Showdown arena', 'Stormspire Isles arena');
         }
         if (!game.botsEnabled) html = html.replace('Bots fill empty slots.', 'Bots are off.');
         res.end(html);

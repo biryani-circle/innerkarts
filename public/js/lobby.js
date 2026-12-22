@@ -1,5 +1,6 @@
 // Start screen: quick match, or a private game with its own rules and invite link.
 import { LIMITS, cleanSetup, describeSetup } from '/shared/setup.js';
+import { fillRange } from './settings.js';
 
 const KEY = 'innerkarts-setup';
 const $ = (id) => document.getElementById(id);
@@ -22,6 +23,7 @@ export function bindLobby() {
   function show() {
     for (const key of Object.keys(LIMITS)) {
       field(key).parentElement.querySelector('output').textContent = field(key).value + (key === 'minutes' ? ' min' : '');
+      fillRange(field(key));
     }
     $('mode').hidden = !!lobby.code;
     form.hidden = !!lobby.code || !custom();

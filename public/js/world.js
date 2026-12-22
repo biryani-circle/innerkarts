@@ -6,7 +6,7 @@ import { buildShowdown, MESAS } from './showdown.js';
 import { bakeArenaLight } from './arena-lighting.js';
 import * as THREE from 'three';
 import { referenceCamera } from './reference-camera.js';
-import { MAX_SPEED, tiltKart } from '/shared/physics.js';
+import { MAX_SPEED, tiltKart, supportAt } from '/shared/physics.js';
 import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, solidAt } from '/shared/map.js';
 import { PROJ, PROJ_KINDS, MAX_HP, WEAPON_LIST, SEQ, WEAPONS, STRIKE, orbitBall } from '/shared/weapons.js';
 
@@ -369,8 +369,18 @@ const GLOW = (() => {
   out.setAttribute('uv', new THREE.Float32BufferAttribute(tex, 2));
   return out;
 })();
-function glowCard(width, length, z = 0) {
-  const m = new THREE.Mesh(GLOW, GLOW_MATERIAL);
+// The same card in icy blue, for the wake of a snowball
+const FROST_MATERIAL = GLOW_MATERIAL.clone();
+FROST_MATERIAL.map = canvasTex(32, 128, (g, w, h) => {
+  for (let y = 0; y < h; y++) {
+    const t = 1 - y / h, body = 0.85 * t * Math.min(1, (1 - t) * 9), grd = g.createLinearGradient(0, 0, w, 0);
+    const c = `${Math.round(90 + 150 * t)},${Math.round(200 + 50 * t)},255`;
+    grd.addColorStop(0, `rgba(${c},0)`); grd.addColorStop(0.5, `rgba(${c},${body})`); grd.addColorStop(1, `rgba(${c},0)`);
+    g.fillStyle = grd; g.fillRect(0, y, w, 1);
+  }
+}, false);
+function glowCard(width, length, z = 0, material = GLOW_MATERIAL) {
+  const m = new THREE.Mesh(GLOW, material);
   m.scale.set(width, width, length);
   m.position.z = z;
   return m;
@@ -448,7 +458,7 @@ function buildKart(team, look) {
 
   // Frozen: translucent ice block
   const ice = new THREE.Mesh(new THREE.BoxGeometry(3.0, 2.6, 4.0),
-    new THREE.MeshStandardMaterial({ color: 0xbfefff, transparent: true, opacity: 0.55, roughness: 0.1, metalness: 0.1, depthWrite: false }));
+    new THREE.MeshStandardMaterial({ color: 0xbfefff, transparent: true, opacity: 0.58, roughness: 0.06, metalness: 0.35, envMapIntensity: 1.5, depthWrite: false }));
   ice.position.y = 1.2;
   ice.visible = false;
   root.add(ice);
@@ -525,10 +535,13 @@ export class World {
     // Where the throw lands: a dot in the middle and a ring at the real reach of the blast
     const spot = (r, R, opacity) => new THREE.Mesh(new THREE.RingGeometry(r, R, 64).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity, depthWrite: false, depthTest: false, side: THREE.DoubleSide, toneMapped: false }));
-    this.aimRing = new THREE.Group().add(spot(0.55, 0.95, 0.95), spot(0.95, 1, 0.8));
-    this.aimRing.children[1].name = 'reach';
-    this.aimRing.visible = false;
-    this.scene.add(this.aimRing);
+    this.aimRings = Array.from({ length: SEQ.cannonBalls }, (_, i) => {
+      const ring = new THREE.Group().add(spot(0.55, 0.95, 0.95), spot(0.95, 1, i ? 0.35 : 0.8));
+      ring.children[1].name = 'reach';
+      ring.visible = false;
+      this.scene.add(ring);
+      return ring;
+    });
     this.armLen = 1;
     this.particles = new Particles(this.scene, 900);
     // Each skid quad starts at the previous tire edge, so both sides of a
@@ -1180,15 +1193,22 @@ export class World {
 
     // My own kart brings its simulated tilt. Others are worked out from the ground they are on.
     const fx = Math.sin(pose.yaw), fz = Math.cos(pose.yaw);
-    if (pose.pitch !== undefined) k.tilt = { pitch: pose.pitch, roll: pose.roll };
+    if (pose.pitch !== undefined) k.tilt = { pitch: pose.pitch, roll: pose.roll, dip: pose.dip };
     else {
-      const under = groundAt(pose.x, pose.z, pose.y);
+      const under = supportAt(pose.x, pose.y, pose.z);
       const tilt = { ...k.tilt, x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, vy: 0, grounded: Math.abs(pose.y - under) < 0.4 };
       tiltKart(tilt, dt);
       k.tilt = tilt;
     }
-    k.body.rotation.x = k.tilt.pitch;
+    // The weight shifts as a kart speeds up and brakes. Only for show, so the aim stays true.
+    const pace = (pose.x - k.lastX) * fx + (pose.z - k.lastZ) * fz, v = Math.abs(pace) < 3 ? pace / Math.max(dt, 0.001) : 0;
+    k.pace = (k.pace ?? v) + (v - (k.pace ?? v)) * Math.min(1, dt * 14);
+    const push = Math.max(-45, Math.min(45, (k.pace - (k.wasPace ?? k.pace)) / Math.max(dt, 0.001)));
+    k.wasPace = k.pace;
+    k.dive = (k.dive || 0) + (push * -0.0022 - (k.dive || 0)) * Math.min(1, dt * 8);
+    k.body.rotation.x = k.tilt.pitch + k.dive;
     k.body.rotation.z = k.tilt.roll;
+    k.body.position.y = -(k.tilt.dip || 0);
     const ground = groundAt(pose.x,pose.z,pose.y);
     k.contact.visible = Number.isFinite(ground) && Math.abs(pose.y - ground) < .3;
     if (k.contact.visible) k.contact.position.y = ground - pose.y + .13;
@@ -1351,7 +1371,9 @@ export class World {
     } else if (kind === 'bullet') {
       g.add(equipment('bullet'), glowCard(1.5, 4.6, -1.7));
     } else if (kind === 'frost') {
-      g.add(equipment('snowball'));
+      const ball = equipment('snowball');
+      ball.name = 'ball';
+      g.add(ball, glowCard(2.1, 7.5, -3.6, FROST_MATERIAL));
     } else if (kind === 'shell') {
       g.add(equipment('shell'));
     } else if (kind === 'sticky') {
@@ -1361,7 +1383,7 @@ export class World {
       light.name = 'light';
       g.add(light);
     }
-    g.traverse((o) => { if (o.isMesh && o.material !== GLOW_MATERIAL) o.castShadow = true; });
+    g.traverse((o) => { if (o.isMesh && o.material !== GLOW_MATERIAL && o.material !== FROST_MATERIAL) o.castShadow = true; });
     return g;
   }
 
@@ -1378,9 +1400,10 @@ export class World {
   }
 
   // Throw preview: a ribbon facing the camera, spaced evenly along the shared lob path
-  setAimArc(points, dt = 0, reach = 1.6, strike = false) {
-    const show = !!points && points.length > 1;
-    if (!show) { this.aimArc.visible = this.aimRing.visible = false; return; }
+  // paths: one for each ball, the furthest last
+  setAimArc(paths, dt = 0, reach = 1.6, strike = false) {
+    const points = paths?.at(-1);
+    if (!points || points.length < 2) { this.aimArc.visible = false; for (const ring of this.aimRings) ring.visible = false; return; }
     const long = [0];
     for (let i = 1; i < points.length; i++) {
       const [x, y, z] = points[i], [X, Y, Z] = points[i - 1];
@@ -1407,12 +1430,17 @@ export class World {
     position.needsUpdate = uv.needsUpdate = true;
     const color = strike ? RED : 0xffe066;
     AIM_MATERIAL.uniforms.tint.value.setHex(color);
-    for (const m of this.aimRing.children) m.material.color.setHex(color);
-    // The marker glides, so a throw that moves up onto a platform does not make it jump
-    const [x, y, z] = points.at(-1), f = this.aimRing.visible ? 1 - Math.exp(-dt * 28) : 1;
-    this.aimRing.position.lerp(p.set(x, y + 0.15, z), f);
-    this.aimRing.getObjectByName('reach').scale.setScalar(reach);
-    this.aimArc.visible = this.aimRing.visible = true;
+    // The markers glide, so a throw that moves up onto a platform does not make them jump
+    this.aimRings.forEach((ring, i) => {
+      const path = paths[paths.length - 1 - i];
+      if (!path) { ring.visible = false; return; }
+      for (const m of ring.children) m.material.color.setHex(color);
+      const [x, y, z] = path.at(-1);
+      ring.position.lerp(p.set(x, y + 0.15, z), ring.visible ? 1 - Math.exp(-dt * 28) : 1);
+      ring.getObjectByName('reach').scale.setScalar(reach);
+      ring.visible = true;
+    });
+    this.aimArc.visible = true;
   }
 
   // Red shape that lies on whatever ground is below it, seen from the sky.
@@ -1756,7 +1784,7 @@ export class World {
     }
     this.explosion(0, 0, 0, 4, true);
     this.shootRound(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 5));
-    temp.push(this.bullets[0].m, this.muzzles[0].m, this.rings[0].m, this.flashes[0].m, this.aimRing, this.aimArc);
+    temp.push(this.bullets[0].m, this.muzzles[0].m, this.rings[0].m, this.flashes[0].m, ...this.aimRings, this.aimArc);
     for (const { flag } of Object.values(this.flagObjs)) temp.push(flag);
     const undo = [];
     for (const root of temp) root.traverse((o) => {
@@ -1768,7 +1796,7 @@ export class World {
     this.particles.update(0, this.camera.position);
     this.renderer.render(this.scene, this.camera);
     for (const [o, visible, culled] of undo) { o.visible = visible; o.frustumCulled = culled; }
-    const keep = new Set([this.aimRing, this.aimArc, ...Object.values(this.flagObjs).map((f) => f.flag)]);
+    const keep = new Set([...this.aimRings, this.aimArc, ...Object.values(this.flagObjs).map((f) => f.flag)]);
     for (const root of temp) if (!keep.has(root)) this.scene.remove(root);
     while (this.flashes.length) this.freeFlashes.push(this.flashes.pop().m);
     this.freeBullets.push(this.bullets.pop().m);
@@ -1836,14 +1864,16 @@ export class World {
       g.position.set(x, y + (SHOT_LIFT[r.kind] || 0), z);
       g.rotation.y = Math.atan2(r.vx, r.vz);
       // Point along the flight, which now climbs and dips with the kart that fired
-      if (!PROJ[r.kind].grav && r.kind !== 'frost') { g.rotation.order = 'YXZ'; g.rotation.x = -Math.atan2(r.vy || 0, Math.hypot(r.vx, r.vz)); }
+      if (!PROJ[r.kind].grav) { g.rotation.order = 'YXZ'; g.rotation.x = -Math.atan2(r.vy || 0, Math.hypot(r.vx, r.vz)); }
       if (r.kind === 'rocket' || r.kind === 'heavy') {
         if (Math.random() < 0.9) this.particles.emit(x, y, z, rand(-0.5, 0.5), rand(0.3, 1.2), rand(-0.5, 0.5), 0.6, r.kind === 'heavy' ? 1 : 0.4, r.kind === 'heavy' ? 3 : 1.6, 0xb9b4b8, 0, 0.7);
         // Orange at the nozzle, then the grey smoke above lingers
         this.particles.emit(x - r.vx * 0.02, y, z - r.vz * 0.02, 0, 0.3, 0, 0.22, r.kind === 'heavy' ? 1.1 : 0.5, 0.4, 0xff8a26, 0, 0.9);
       } else if (r.kind === 'frost') {
-        g.rotation.x += dt * 9;
-        if (Math.random() < 0.8) this.particles.emit(x, y, z, rand(-0.4, 0.4), rand(-0.2, 0.6), rand(-0.4, 0.4), 0.45, 0.4, 1.1, 0xcff4ff, 0, 0.8);
+        g.getObjectByName('ball').rotation.x += dt * 9;
+        // A lingering mist with flakes falling out of it
+        this.particles.emit(x, y, z, rand(-0.3, 0.3), rand(-0.1, 0.4), rand(-0.3, 0.3), 0.85, 0.95, 0.3, 0x6fd0ff, 0, 0.8);
+        if (Math.random() < 0.6) this.particles.emit(x, y, z, rand(-1.5, 1.5), rand(0, 1.5), rand(-1.5, 1.5), 0.6, 0.17, 0.05, 0xffffff, 7, 1);
       } else if (r.kind === 'airstrike') {
         g.rotation.x += dt * 14;
         this.particles.emit(x, y, z, 0, 0.6, 0, 0.7, 0.6, 1.8, RED, 0, 0.8);

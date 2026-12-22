@@ -28,9 +28,13 @@ export const JUMP_SPEED = 30;
 // A frozen kart keeps a little of its speed and slides to a stop on the ice.
 const ICE_KEEP = 0.3;
 const ICE_DRAG = 1.3;
-// Where the wheels stand, and how far one can hang below the kart over an edge
+// Where the wheels stand, and how deep a drop has to be for the kart to hang over it
 const WHEEL_Z = 1.3, WHEEL_X = 1.15, HANG = 0.9;
-const TILT_RATE = 12;
+// The weight sits low, so a kart stays balanced until its middle is this far past an edge.
+export const BALANCE = 0.95;
+const MAX_LEAN = 0.7;
+// The body swings on a spring, so it rocks past its resting angle and settles.
+const SWAY = 95, SWAY_DRAG = 12;
 
 // Most a kart is moved out of a wall per step after falling or turning into it
 const EASE = 0.2;
@@ -39,7 +43,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
 export function newKart(x, y, z, yaw) {
-  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, drift: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, padCd: 0, pitch: 0, roll: 0 };
+  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, drift: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, padCd: 0, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0 };
 }
 
 export function freezeKart(k, seconds) {
@@ -49,25 +53,56 @@ export function freezeKart(k, seconds) {
   k.vz *= ICE_KEEP;
 }
 
-// How a kart rests on the ground here. pitch > 0 is nose down, roll > 0 lifts its left side
-// (+x when facing +z). A wheel over an edge hangs, so the kart leans out before it falls.
-export function groundTilt(x, y, z, yaw) {
-  const fx = Math.sin(yaw), fz = Math.cos(yaw);
-  const at = (dx, dz) => Math.max(groundAt(x + dx, z + dz, y), y - HANG);
-  return {
-    pitch: Math.atan2(at(-fx * WHEEL_Z, -fz * WHEEL_Z) - at(fx * WHEEL_Z, fz * WHEEL_Z), WHEEL_Z * 2),
-    roll: Math.atan2(at(fz * WHEEL_X, -fx * WHEEL_X) - at(-fz * WHEEL_X, fx * WHEEL_X), WHEEL_X * 2),
-  };
+// The surface that carries a kart: the ground below it, or an edge it balances on.
+export function supportAt(x, y, z) {
+  const under = groundAt(x, z, y);
+  if (y - under < HANG) return under;
+  for (const r of [BALANCE / 2, BALANCE]) {
+    let best = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      const g = groundAt(x + Math.sin(i * Math.PI / 4) * r, z + Math.cos(i * Math.PI / 4) * r, y);
+      if (Math.abs(g - y) < 0.4 && Math.abs(g - y) < Math.abs(best - y)) best = g;
+    }
+    if (best > -Infinity) return best;
+  }
+  return under;
 }
 
-// Ease the body toward its resting angle. In the air the nose follows the arc instead.
+// How the kart lies along one of its axes, d being that axis on the ground.
+// lean > 0 tips toward +d. past: how far the middle is beyond the edge that carries it.
+function restOn(x, y, z, dx, dz, half) {
+  const at = (t) => groundAt(x + dx * t, z + dz * t, y), over = (t) => y - at(t) > HANG;
+  const ahead = over(half), behind = over(-half);
+  if (!ahead && !behind) return { lean: Math.atan2(at(-half) - at(half), half * 2), past: 0 };
+  if (ahead && behind) return { lean: 0, past: 0 };
+  const way = ahead ? 1 : -1;
+  let on = -half, off = half;
+  for (let i = 0; i < 7; i++) { const mid = (on + off) / 2; if (over(mid * way)) off = mid; else on = mid; }
+  const drop = Math.min(4, y - at(half * way));
+  return { lean: way * Math.min(MAX_LEAN * (half - on) / (half * 2), Math.atan2(drop, half * 2)), past: Math.max(0, -on) };
+}
+
+// How a kart rests on the ground here. pitch > 0 is nose down, roll > 0 lifts its left side
+// (+x when facing +z). The further it hangs over an edge, the more it leans out.
+// dip: how far the middle sinks as the kart pivots on that edge.
+export function groundTilt(x, y, z, yaw) {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  const nose = restOn(x, y, z, fx, fz, WHEEL_Z), side = restOn(x, y, z, fz, -fx, WHEEL_X);
+  return { pitch: nose.lean, roll: -side.lean || 0, dip: Math.max(nose.past * Math.sin(Math.abs(nose.lean)), side.past * Math.sin(Math.abs(side.lean))) };
+}
+
+// Swing the body toward its resting angle. In the air the nose follows the arc instead,
+// and a kart that went over an edge keeps tipping the way it was going.
 export function tiltKart(s, dt) {
-  const to = s.grounded ? groundTilt(s.x, s.y, s.z, s.yaw) : { pitch: clamp(-s.vy / 60, -0.3, 0.3), roll: 0 };
-  const f = 1 - Math.exp(-(s.grounded ? TILT_RATE : 3) * dt);
-  for (const a of ['pitch', 'roll']) {
-    const d = to[a] - s[a];
-    s[a] = Math.abs(d) < 1e-4 ? to[a] : s[a] + d * f;
+  const to = s.grounded ? groundTilt(s.x, s.y, s.z, s.yaw) : { pitch: clamp(-s.vy / 60, -0.3, 0.3), roll: 0, dip: 0 };
+  const spring = s.grounded ? SWAY : 7, drag = s.grounded ? SWAY_DRAG : 3.5;
+  for (const [a, w] of [['pitch', 'pitchV'], ['roll', 'rollV']]) {
+    s[w] = (s[w] || 0) + ((to[a] - s[a]) * spring - (s[w] || 0) * drag) * dt;
+    s[a] = clamp(s[a] + s[w] * dt, -0.9, 0.9);
+    if (Math.abs(to[a] - s[a]) < 2e-4 && Math.abs(s[w]) < 2e-3) { s[a] = to[a]; s[w] = 0; }
   }
+  const dip = s.dip || 0;
+  s.dip = Math.abs(to.dip - dip) < 1e-4 ? to.dip : dip + (to.dip - dip) * (1 - Math.exp(-14 * dt));
 }
 
 // inp: { throttle: -1..1, steer: -1..1 (positive = right), drift: truthy while held }
@@ -167,7 +202,9 @@ export function stepKart(s, inp, dt) {
 
   // Vertical
   if (s.grounded) {
-    const g = ledge ?? groundAt(s.x, s.z, s.y);
+    // Up to the balance point an edge still carries the kart, driving or parked.
+    // Whatever speed is left at that point takes it over.
+    const g = ledge ?? supportAt(s.x, s.y, s.z);
     if (g > -Infinity && s.y - g < 0.9) {
       s.vy = clamp((g - s.y) / dt, -4, 12);
       s.y = g;
@@ -216,6 +253,9 @@ export function stepKart(s, inp, dt) {
   }
   return ev;
 }
+
+// A kart with spikes or a star runs enemies over instead of bumping into them.
+export const ramming = (k) => k.orbitT > 0 || k.starT > 0;
 
 // Push kart s out of the others (each others[i] has x, y, z).
 export function collideKarts(s, others) {

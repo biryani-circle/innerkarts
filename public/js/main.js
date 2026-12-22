@@ -8,10 +8,10 @@ import { Sfx } from './audio.js';
 import { bindLobby } from './lobby.js';
 import { icons } from './icons.js';
 import { loadSettings, bindSettings } from './settings.js';
-import { newKart, freezeKart, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
+import { newKart, freezeKart, ramming, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { bodyDist2, bodiesTouch } from '/shared/surfaces.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, PROJ, SEQ, chargePower, chargeFraction, lobPath, lobLaunch, shotLaunch, orbitBall, STRIKE } from '/shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, PROJ, SEQ, chargePower, volleyPower, chargeFraction, lobPath, lobLaunch, shotLaunch, orbitBall, STRIKE } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
 const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
@@ -256,18 +256,26 @@ function firePress(src) {
 // this screen at once. If the server does not agree, they are back within a moment.
 const rammed = new Map();
 const isRammed = (id) => performance.now() - (rammed.get(id) ?? -1e9) < 650;
+// Spikes and stars go through enemy karts instead of bouncing off them, whoever has them
+const solid = (id) => {
+  const r = remote.get(id);
+  if (!r || !(r.fl & 1) || isRammed(id)) return false;
+  return teamOf(id) === myTeam || !(ramming(kart) || r.fl & 32 || (r.fl & 128 && WEAPON_NAMES[r.w] === 'shield'));
+};
 function ram(mine, foes, t) {
   if (!mine || phase !== 'p') return;
-  const mr = remote.get(myId), spiky = me.fl & 32, star = me.weapon === 'shield' && me.fl & 128;
+  const mr = remote.get(myId), spiky = kart.orbitT > 0, star = kart.starT > 0;
   for (const foe of foes) {
     const fl = remote.get(foe.id).fl;
     if (fl & 2 || Math.abs(foe.y - mine.y) > 1.6) continue;
     let hit = (star || fl & 16) && bodiesTouch(mine, foe, 0.25);
+    if (spiky && !(fl & 32)) hit ||= bodiesTouch(mine, foe, 0.25);
     if (spiky && !(fl & 32)) for (let i = 0; i < SEQ.orbitBalls && !hit; i++) {
       hit = bodyDist2(foe, orbitBall(mine.x, mine.y, mine.z, mr.ox + (t - mr.oxT), i)) < 2.15 ** 2;
     }
     if (!hit) continue;
     rammed.set(foe.id, performance.now());
+    send({ t: 'ram', v: foe.id });
     world.explosion(foe.x, foe.y + 0.5, foe.z, 4);
     world.smash(foe.id);
     sfx.play('explode');
@@ -296,7 +304,7 @@ function updateVolley(t) {
   if (!meAlive || !kart || phase !== 'p') { volley = null; return; }
   const cannon = volley.w === 'cannon';
   while (volley && t >= volley.next) {
-    if (cannon) { launch('shell', lobLaunch(kart, volley.power)); world.recoil(myId); sfx.play('lob'); }
+    if (cannon) { launch('shell', lobLaunch(kart, volleyPower(volley.power, volley.i))); world.recoil(myId); sfx.play('lob'); }
     else for (const s of shotLaunch(kart, 'bullet')) launch('bullet', s);
     if (!cannon && volley.i) sfx.play('gun');
     volley.next += cannon ? SEQ.cannonGap : SEQ.burstGap;
@@ -441,7 +449,7 @@ function onSnap(m) {
   for (const id of [...remote.keys()]) if (!seen.has(id)) remote.delete(id);
 
   if (meAlive && m.self && prediction) {
-    const others = m.p.filter(a => a[0] !== myId && (a[6] & 1) && !isRammed(a[0])).map(([,x,y,z]) => ({ x,y,z }));
+    const others = m.p.filter((a) => a[0] !== myId && solid(a[0])).map(([,x,y,z]) => ({ x,y,z }));
     frozenUntil = now + m.self.frozen;
     prediction.reconcile(kart, m.self, others, phase === 'p');
   }
@@ -824,7 +832,7 @@ function loop(t) {
   if (kart && meAlive) {
     acc += dt;
     const others = [];
-    for (const [id, p] of poses) { const r = remote.get(id); if (p && r && r.fl & 1 && !isRammed(id)) others.push(p); }
+    for (const [id, p] of poses) if (p && solid(id)) others.push(p);
     while (acc >= 1 / 60) {
       const ev = prediction.advance(kart, inp, others);
       if (ev === 'jump') sfx.play('jump');
@@ -853,7 +861,9 @@ function loop(t) {
   if (chargeT0 && kart && meAlive) {
     const w = me.weapon, power = chargePower((performance.now() - chargeT0) / 1000, w);
     const reach = w === 'airstrike' ? STRIKE.radius : PROJ[w === 'cannon' ? 'shell' : w]?.blast;
-    world.setAimArc(lobPath(poses.get(myId), power), dt, reach || 1.6, w === 'airstrike');
+    // One marker for each ball of a volley. The line runs to the furthest.
+    const from = poses.get(myId), powers = w === 'cannon' ? Array.from({ length: SEQ.cannonBalls }, (_, i) => volleyPower(power, i)) : [power];
+    world.setAimArc(powers.map((p) => lobPath(from, p, w === 'sticky')), dt, reach || 1.6, w === 'airstrike');
   } else world.setAimArc(null);
 
   const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));

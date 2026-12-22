@@ -1,7 +1,7 @@
 // CTF bot brains. TeamPlan hands out jobs (attack, defend, escort, return, hunt, kill, camp) from the
 // state of the match and each driver's personality. BotBrain drives: waypoint navigation, limited sight, fights, dodging and pickup use.
 import { waypoints, wpEdges, groundAt, blocked, solidAt, flagBases, spawns } from '../shared/map.js';
-import { WEAPONS, PROJ, GUN, STRIKE, lobRange, lobTime, chargePower, CHARGE_FULL } from '../shared/weapons.js';
+import { WEAPONS, PROJ, GUN, STRIKE, lobRange, lobTime, chargePower, volleyPower, CHARGE_FULL } from '../shared/weapons.js';
 import { MAX_SPEED } from '../shared/physics.js';
 
 // think: seconds between decisions. react: ms before a newly seen kart or shot registers.
@@ -89,7 +89,8 @@ function lobHold(d, speed, w) {
   const charge = WEAPONS[w].autoAt ?? CHARGE_FULL;
   let best = 0, err = Infinity;
   for (let p = 0; p <= 1.001; p += 0.025) {
-    const power = chargePower(p * charge, w), e = Math.abs(lobRange(power) + speed * (charge * p + lobTime(power)) - d);
+    // A volley is centred on its target
+    const full = chargePower(p * charge, w), power = w === 'cannon' ? volleyPower(full, 1.5) : full, e = Math.abs(lobRange(power) + speed * (charge * p + lobTime(power)) - d);
     if (e < err) { err = e; best = p; }
   }
   return best * charge * 1000;

@@ -219,8 +219,8 @@ arena('sliding off either side of a ramp and reversing never puts a kart inside 
     for (const [x,z,yaw] of [[19,13.95,0], [23,13.95,0], [65.05,22,-Math.PI/2], [79.95,24,Math.PI/2]]) {
       if (x > 65 && s === d) continue;
       const k = newKart(s*x*W,groundAt(s*x*W,d*z*W,100),d*z*W,Math.atan2(s*Math.sin(yaw),d*Math.cos(yaw)));
-      for (let i=0; i<125; i++) {
-        stepKart(k,{throttle:i<9?1:-1,steer:0},1/60);
+      for (let i=0; i<150; i++) {
+        stepKart(k,{throttle:i<30?1:-1,steer:0},1/60);
         assert.ok(!blocked(k.x,k.z,k.y),JSON.stringify(k));
         assert.ok(!solidAt(k.x,k.y+1,k.z));
       }

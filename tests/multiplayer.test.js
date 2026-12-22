@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { ARENA, flagBases, groundAt } from '../shared/map.js';
+import { ARENA, flagBases, groundAt, solidAt } from '../shared/map.js';
 import { newKart, stepKart, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, PROJ, TIERS, STRIKE, lobLaunch, lobPath } from '../shared/weapons.js';
+import { WEAPONS, PROJ, TIERS, STRIKE, lobLaunch, lobPath, lobRange, volleyPower, shotLaunch, flyShot } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 
 // Two human protocol endpoints on one match clock. Use an empty straight
@@ -132,12 +132,12 @@ test('Invincibility blocks damage and knockback for five seconds, then a direct 
   assert.deepEqual(snap(blue).kart, blue.kart);
 });
 
-test('Machine Gun tracks behind, respects range and cover, and deals 85 whole damage per hundred rounds', (t) => {
+test('Machine Gun tracks behind, respects range and cover, and deals 76.5 damage per hundred rounds in whole points', (t) => {
   const { red, blue, tick, use } = match(t);
   red.kart.yaw *= -1;
   use(red, 'minigun');
   tick(15);
-  assert.equal(100 - blue.hp, Math.floor((175 - red.ammo) * 0.85));
+  assert.equal(100 - blue.hp, Math.floor((175 - red.ammo) * 0.765));
   assert.ok(blue.hp < 100);
   const hp = blue.hp;
   blue.kart.x += 30;
@@ -168,13 +168,14 @@ test('weighted item intervals and a restricted two-player pool produce the expec
     game.updateBoxes(now());
     return red.weapon;
   }
-  assert.equal(draw(0.79), 'frost');
-  assert.equal(draw(0.81), 'shield');
+  assert.equal(draw(0.6), 'frost');
+  assert.equal(draw(0.63), 'shield');
   game.itemPool = Object.keys(WEAPONS);
   const total = Object.values(WEAPONS).reduce((s, w) => s + w.weight, 0);
   let i = 0;
   for (const [name, w] of Object.entries(WEAPONS)) {
-    for (let j = 0; j < w.weight; j++) assert.equal(draw((i++ + 0.5) / total), name);
+    for (const part of [0.05, 0.5, 0.95]) assert.equal(draw((i + w.weight * part) / total), name);
+    i += w.weight;
   }
 });
 
@@ -235,7 +236,7 @@ test('a flag replaces the equipped weapon, blocks pickups and can be handed off 
   assert.equal(friend.carrying, 'blue');
 });
 
-for (const [kind, hits] of [['rocket',2], ['shell',1], ['bullet',15], ['heavy',1], ['sticky',1]]) {
+for (const [kind, hits] of [['rocket',2], ['shell',1], ['bullet',9], ['heavy',1], ['sticky',1]]) {
   test(kind + ' direct hits to defeat a full-health kart = ' + hits, (t) => {
     const { game, red, blue, now } = match(t);
     for (let i=0; i<hits; i++) {
@@ -379,16 +380,23 @@ test('a Fake Loot Box ignores its own team and wrecks an enemy who tries to coll
   assert.equal(game.mines.length, 0);
 });
 
-test('the rest of a cannon volley bursts once a ball wrecks its target', (t) => {
+test('the balls of a cannon volley land apart, the last at the aimed range, even after a kill', (t) => {
+  for (const power of [0, 0.2, 0.5, 1]) {
+    const at = [0, 1, 2, 3].map((i) => lobRange(volleyPower(power, i)));
+    for (let i = 1; i < 4; i++) assert.ok(at[i] - at[i - 1] > 2.5, String(at));
+    assert.ok(at[0] >= 8 - 1e-9 && at[3] <= 100 + 1e-9);
+    if (power >= 0.2) assert.ok(Math.abs(at[3] - lobRange(power)) < 1e-9);
+  }
   const { game, red, blue, use, tick } = match(t);
-  blue.hp = 30;
+  const booms = [], explode = game.explode;
+  game.explode = function (...a) { if (a[6] === 'cannon' && a[8]) booms.push(a[0]); return explode.apply(this, a); };
+  blue.kart.x = red.kart.x + 9;
   use(red, 'cannon');
-  tick(7);
   game.release(red);
-  for (let i = 0; i < 40 && blue.alive; i++) tick();
+  tick(60);
   assert.equal(blue.alive, false);
-  tick();
-  assert.equal(game.projectiles.length, 0);
+  assert.equal(booms.length, 4);
+  assert.ok(Math.max(...booms) - Math.min(...booms) > 5, String(booms));
 });
 
 test('snowballs reach a kart well beyond their old range', (t) => {
@@ -444,15 +452,92 @@ test('stars pass through a Fake Loot Box and snowballs knock Spiky off', (t) => 
   assert.equal(blue.kart.orbitT, 0);
 });
 
-test('a Lob-Grenuke ticks for 0.8 seconds after landing, whoever is near', (t) => {
+test('a Lob-Grenuke ticks for 2.5 seconds, or until an enemy comes up to it', (t) => {
   const { game, red, blue, tick, now } = match(t);
   const k = blue.kart;
   game.spawnProj(red, 'sticky', k.x + 5, k.y + 1, k.z, 0, 0, 0);
   while (!game.projectiles[0].stuck) tick();
   const landed = now();
   while (game.projectiles.length) { assert.equal(blue.hp, 100); tick(); }
-  assert.ok(Math.abs(now() - landed - 800) < 40, String(now() - landed));
+  assert.ok(Math.abs(now() - landed - 2500) < 40, String(now() - landed));
   assert.ok(blue.alive && blue.hp < 100);
+
+  blue.hp = 100;
+  game.spawnProj(red, 'sticky', k.x + 9, k.y + 1, k.z, 0, 0, 0);
+  while (!game.projectiles[0].stuck) tick();
+  tick(8);
+  assert.equal(blue.hp, 100, 'nobody near yet');
+  red.kart.x = game.projectiles[0].x + 1; // its own team does not set it off
+  tick(3);
+  assert.equal(game.projectiles.length, 1);
+  blue.kart.x = game.projectiles[0].x - 1.5;
+  tick(2);
+  assert.equal(blue.alive, false, 'lethal on top of it');
+});
+
+test('a Lob-Grenuke that meets a wall drops to the ground', { skip: ARENA !== 'showdown' }, (t) => {
+  const { game, red, blue, tick } = match(t);
+  blue.kart.x = 0;
+  const x = 85 * 2.72 - 4, floor = groundAt(x, 0, 12);
+  Object.assign(red.kart, newKart(x - 6, floor, 0, Math.PI / 2));
+  game.spawnProj(red, 'sticky', x, floor + 2.5, 0, 40, 0, 0);
+  for (let i = 0; i < 40 && !game.projectiles[0].stuck; i++) tick();
+  assert.ok(game.projectiles[0].stuck && game.projectiles[0].y - floor < 0.7, JSON.stringify(game.projectiles[0]));
+});
+
+for (const w of ['shield', 'orbit']) {
+  test(w + ': running an enemy over kills at once and costs no speed', (t) => {
+    for (const lag of [false, true]) {
+      const { game, red, blue, use, tick, input } = match(t);
+      Object.assign(blue.kart, newKart(red.kart.x + 14, 0, red.kart.z, 0));
+      use(red, w);
+      red.kart.speed = red.kart.vx = MAX_SPEED;
+      let s = 0;
+      if (!lag) {
+        for (let i = 0; i < 25; i++) { input(red, ++s); tick(); }
+        assert.equal(blue.alive, false);
+        assert.equal(red.kills, 1);
+      } else {
+        // On the driver's screen they touched. Here the enemy has already moved out of the way.
+        tick(2);
+        Object.assign(blue.kart, newKart(red.kart.x + 3, 0, red.kart.z + 1, 0));
+        blue.trail = [];
+        for (let i = 0; i < 3; i++) blue.trail.push({ t: Date.now(), x: red.kart.x + 3, y: 0, z: red.kart.z + 1, yaw: 0 });
+        Object.assign(blue.kart, newKart(red.kart.x, 0, red.kart.z + 7, 0));
+        game.onMessage(red, { t: 'ram', v: blue.id });
+        assert.equal(blue.alive, false);
+      }
+      assert.ok(red.kart.vx > MAX_SPEED * 0.9, 'no bounce: ' + red.kart.vx);
+    }
+  });
+}
+
+test('claiming a ram needs the weapon and an enemy close by', (t) => {
+  const { game, red, blue, use, tick } = match(t);
+  const claim = () => { game.onMessage(red, { t: 'ram', v: blue.id }); return !blue.alive; };
+  blue.kart.x = red.kart.x + 3;
+  tick();
+  assert.equal(claim(), false, 'no star, no spikes');
+  blue.kart.x = red.kart.x + 30;
+  blue.trail = [];
+  use(red, 'shield');
+  tick(2);
+  assert.equal(claim(), false, 'too far away');
+  game.onMessage(red, { t: 'ram', v: 'x' });
+  game.onMessage(red, { t: 'ram' });
+});
+
+test('a Nuke fired anywhere along a ramp stays at kart height', { skip: ARENA !== 'showdown' }, () => {
+  for (const yaw of [Math.PI / 2, -Math.PI / 2]) for (let x = 44; x < 72; x += 3) {
+    const k = newKart(x, groundAt(x, 24.5, 20), 24.5, yaw);
+    for (let i = 0; i < 60; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60);
+    const s = shotLaunch(k, 'heavy')[0];
+    for (let t = 0; t < 0.8; t += 1 / 150) {
+      flyShot(s, 'heavy', 1 / 150);
+      if (solidAt(s.x, s.y, s.z)) { assert.ok(t > 0.4, 'buried itself at once'); break; }
+      assert.ok(s.y - groundAt(s.x, s.z, s.y) < 3.3, `too high from ${x}: ${s.y}`);
+    }
+  }
 });
 
 test('blasts deal 100, 65 and 20 in three rings, never a fraction', (t) => {
@@ -542,7 +627,7 @@ test('pickups come in three tiers, with Invincibility and the Airstrike the rare
   for (const w of ['sentry', 'cannon', 'sticky']) assert.equal(WEAPONS[w].tier, 1);
   assert.deepEqual(TIERS.flatMap((x) => x.items).toSorted(), Object.keys(WEAPONS).toSorted());
   const total = Object.values(WEAPONS).reduce((s, w) => s + w.weight, 0);
-  assert.ok(WEAPONS.shield.weight / total < 1 / 46 && WEAPONS.rocket.weight / total > 0.15);
+  assert.ok(WEAPONS.shield.weight / total < 0.04 && WEAPONS.shield.weight < WEAPONS.sentry.weight && WEAPONS.rocket.weight / total > 0.15);
 });
 
 test('a late command is skipped once its time was already covered, so input delay cannot build up', (t) => {

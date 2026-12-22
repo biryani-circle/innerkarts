@@ -87,9 +87,8 @@ test('tap fires four cannonballs in sequence with no jitter, steering redirects 
   t.fire(1); t.fire(0);
   t.run(190);
   const [first, second] = t.game.projectiles;
-  assert.equal(first.vx,second.vx);
-  assert.equal(first.vz,second.vz);
-  assert.ok(first.x < second.x);
+  assert.ok(Math.abs(first.vz) < 1e-9 && Math.abs(second.vz) < 1e-9);
+  assert.ok(Math.abs(second.vx) > Math.abs(first.vx), 'each ball goes further than the last');
   t.p.kart.yaw = 0;
   t.run(305);
   assert.deepEqual(t.spawned,Array(4).fill('shell'));

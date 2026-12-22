@@ -131,16 +131,16 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Nuke | `heavy` | One direct hit kills. Has the [widest blast](#blasts). The wrecked kart explodes and takes nearby teammates with it. |
 | Rockets | `rocket` | Three rockets that spread out over distance. Two direct hits at 50 each kill. Splash deals 10 to 25. |
 | Snowball Blaster | `frost` | Three shots, 7 damage each, reaching about 70 units. Touch a frozen opponent within three seconds to shatter them. Also knocks an active Spiky-Go-Round off. |
-| Bullets | `burst` | Nine groups of three, 7 damage per bullet. Fifteen hits kill. Steer between groups. |
-| Machine Gun | `minigun` | Tracks the nearest visible enemy within 40 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals 42.5 damage per second. |
+| Bullets | `burst` | Nine groups of three, 12 damage per bullet. Three full groups kill. Steer between groups. |
+| Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 38 damage per second. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
 | Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 10% speed and acceleration and reduces nonlethal base damage by 10%. |
-| Lob-Grenuke | `sticky` | Sticks to walls or floors. Same range as the cannon. Auto-launches after 1.3 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks faster and faster and goes off 0.8 seconds after landing. Its [blast](#blasts) is three quarters as wide as the Nuke's. |
-| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 1.3 seconds for maximum range, then release. Steer through the volley to spread the impacts. Once a ball wrecks its target, the rest burst in the air. |
+| Lob-Grenuke | `sticky` | Falls to the ground and lies there. Same range as the cannon. Auto-launches after 1.3 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks for 2.5 seconds, or goes off as soon as an enemy comes up to it, which is lethal. Its [blast](#blasts) is three quarters as wide as the Nuke's. |
+| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk outward, the last landing at the aimed range. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 1.3 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
 | Invincibility | `shield` | For five seconds, adds 12% speed, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
-| Airstrike | `airstrike` | Throw a flare. After 0.7 seconds, 16 rockets rain on the area for two seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 34, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
+| Airstrike | `airstrike` | Throw a flare. After 0.7 seconds, 20 rockets rain on the area for two seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 34, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
 
 ### Blasts
 
@@ -149,20 +149,20 @@ The Nuke, Lob-Grenuke and Cannonballs deal damage in three rings, measured from 
 | Blast | 100 damage | 65 damage | 20 damage |
 | --- | --- | --- | --- |
 | Cannonballs | up to 1 unit | up to 3.2 | up to 6.2 |
-| Lob-Grenuke | up to 1 unit | up to 4.6 | up to 9.3 |
-| Nuke | up to 1 unit | up to 4.6 | up to 12.4 |
+| Lob-Grenuke | up to 1.5 units | up to 4.6 | up to 9.3 |
+| Nuke | up to 2.5 units | up to 5.5 | up to 12.4 |
 
 All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. The ring at the end of the aim line shows the reach of the blast.
 
-Karts tilt with ramps and lean out over edges, and every shot leaves along the tilted kart. Shots keep the speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
+Karts tilt with ramps, and every shot leaves along the tilted kart. Stop with up to half the kart over an edge and it balances there, nose down, for an angled shot. Arrive too fast and its weight carries it over. Straight shots glide over the floor instead of digging in, and a Nuke stays at kart height along ramps. Shots keep the speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
 
 Pickups come in three tiers. Every item in a tier is equally likely.
 
 | Tier | Pickups | Chance each |
 | --- | --- | --- |
-| Common | Rockets, Bullets, Machine Gun | 17% |
-| Uncommon | Cannonballs, Lob-Grenuke, Lob Sentry, Nuke, Snowball Blaster, Mines, Spiky-Go-Round, Fake Loot Box | 6% |
-| Rare | Invincibility, Airstrike | 1.4% |
+| Common | Rockets, Bullets, Machine Gun | 16% |
+| Uncommon | Cannonballs, Lob-Grenuke, Lob Sentry, Nuke, Snowball Blaster, Mines, Spiky-Go-Round, Fake Loot Box | 5.5% |
+| Rare | Invincibility, Airstrike | 3.4% |
 
 See the [Showdown tuning notes](docs/showdown/arena.md#combat-and-movement) for ranges, video timings and estimates.
 

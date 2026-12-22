@@ -1,7 +1,7 @@
 // Every projectile on this driver's screen. Your own shots start here at once and
 // hand over to the server's copy when it arrives. Impacts show the moment they
 // happen on screen, while damage stays the server's decision.
-import { PROJ, PROJ_KINDS, STICKY, MAX_CATCH_UP_MS, advanceProjectile, hitsTerrain } from '../../shared/weapons.js';
+import { PROJ, PROJ_KINDS, STICKY, MAX_CATCH_UP_MS, flyShot, settleSticky, hitsTerrain } from '../../shared/weapons.js';
 import { solidAt } from '../../shared/map.js';
 import { bodyDist2 } from '../../shared/surfaces.js';
 
@@ -109,13 +109,15 @@ export class Shots {
     while (left > 1e-6) {
       const h = Math.min(left, 0.3 / Math.max(1, Math.hypot(s.vx, s.vy, s.vz)));
       const { x, y, z } = s;
-      advanceProjectile(s, d.grav, h);
+      flyShot(s, s.kind, h);
       left -= h;
       s.life -= h;
       if (s.arm > 0) s.arm -= h;
       if (d.grav ? hitsTerrain(s, y) : solidAt(s.x, s.y, s.z)) {
-        Object.assign(s, { x, y, z });
-        if (d.stick) { s.stuck = 1; s.stuckAt = clock; } else this.pop(s, key, { x, y, z }, clock, hits);
+        if (d.stick) {
+          if (!settleSticky(s, x, y, z)) continue;
+          s.stuck = 1; s.stuckAt = clock;
+        } else { Object.assign(s, { x, y, z }); this.pop(s, key, { x, y, z }, clock, hits); }
         return;
       }
       if (s.life <= 0) { s.popped = clock; return; }
@@ -135,11 +137,12 @@ export class Shots {
     }
     const e = Math.min(0.45, Math.max(0, ms / 1000));
     let at = { x: s.x, y: s.y, z: s.z };
+    const fly = { ...at, vx: s.vx, vy: s.vy, vz: s.vz };
     s.landed = false;
     const steps = Math.ceil(Math.hypot(s.vx, s.vy, s.vz) * e / 0.4);
     for (let i = 1; i <= steps; i++) {
-      const a = e * i / steps;
-      const next = { x: s.x + s.vx * a, y: s.y + s.vy * a - 0.5 * d.grav * a * a, z: s.z + s.vz * a };
+      flyShot(fly, s.kind, e / steps);
+      const next = { x: fly.x, y: fly.y, z: fly.z };
       if (solidAt(next.x, next.y, next.z)) { s.landed = true; break; } // never past the wall it is about to hit
       at = next;
     }

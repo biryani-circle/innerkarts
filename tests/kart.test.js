@@ -216,3 +216,25 @@ test('a frozen kart slides a little the way it was going, then stops, and cannot
   for (let i = 0; i < 40; i++) stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
   assert.ok(k.speed > 5, 'drives again once thawed');
 });
+
+test('a kart balances half over an edge, can drive back, and is carried over by its speed', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {
+  const x = 163, top = 3 * 2.72;
+  let edge = 0;
+  while (groundAt(x, edge + 0.05, 8.5) > 8) edge += 0.05;
+  const run = (k, n, throttle = 0) => { for (let i = 0; i < n; i++) stepKart(k, { throttle, steer: 0 }, 1 / 60); return k; };
+  const at = (off) => run(newKart(x, top, edge + off, 0), 120);
+  const leans = [-1, -0.5, 0, 0.4, 0.8].map((off) => {
+    const k = at(off);
+    assert.equal(k.y, top, 'still up there at ' + off);
+    assert.ok(Math.abs(k.z - edge - off) < 1e-6, 'does not creep');
+    return k.pitch;
+  });
+  for (let i = 1; i < leans.length; i++) assert.ok(leans[i] > leans[i - 1] + 0.05, 'leans further out: ' + leans);
+  assert.equal(at(1.6).y, 0, 'tips over past the balance point');
+  const back = run(at(0.8), 60, -1);
+  assert.ok(back.z < edge - 4 && back.y === top && Math.abs(back.pitch) < 0.05);
+  // Rolling up to it slowly stops there. At speed the same braking is too late.
+  const roll = (v) => { const k = newKart(x, top, edge - 1, 0); k.speed = k.vz = v; return run(k, 150); };
+  assert.equal(roll(6).y, top);
+  assert.equal(roll(14).y, 0);
+});

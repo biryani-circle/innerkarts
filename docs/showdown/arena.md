@@ -83,13 +83,13 @@ The [pickup table](../../README.md#pickups) lists the values used by this server
 | Attack | Local travel on level ground | Blast radius |
 | --- | --- | --- |
 | Cannonballs | About 8–100 units from the kart center depending on charge, plus the kart's own speed | 6.2 from the body |
-| Lob-Grenuke | Same as the cannon | 9.3 from the body |
+| Lob-Grenuke | Same as the cannon, then lies for up to 2.5 s | 9.3 from the body |
 | Rockets | 82 units/s for up to 5 s | 4.5 |
 | Nuke | 45 units/s plus the kart's forward speed, for up to 7 s | 12.4 from the body |
 | Bullets | 100 units/s for up to 1.25 s | None |
 | Snowball Blaster | 52 units/s for up to 1.4 s | None |
-| Machine Gun | 40 units with line of sight | None |
-| Lob Sentry | 40 units with line of sight, for 10 s | None |
+| Machine Gun | 32 units with line of sight | None |
+| Lob Sentry | 32 units with line of sight, for 10 s | None |
 | Airstrike | Flare thrown like the other lobs. Rockets fall within 12.7 units of it | 4.5 from the body, per rocket |
 | Mines and Fake Loot Box | Drop 2.8 units behind the kart. A mine is 0.38 of a kart wide and goes off when a kart's body touches it | 5 |
 

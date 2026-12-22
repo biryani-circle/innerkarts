@@ -3,10 +3,10 @@ import { cleanLook, presetLook, PRESETS, EMOTES, EMOTE_MS } from '../shared/gara
 import {
   ARENA, TEAMS, spawns, flagBases, boxSpots, groundAt, blocked, solidAt, KILL_Y,
 } from '../shared/map.js';
-import { newKart, stepKart, collideKarts, freezeKart } from '../shared/physics.js';
+import { newKart, stepKart, collideKarts, freezeKart, ramming } from '../shared/physics.js';
 import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
-  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, chargePower, lobLaunch, orbitBall,
+  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, chargePower, volleyPower, flyShot, settleSticky, lobLaunch, orbitBall,
 } from '../shared/weapons.js';
 import { BotBrain, TeamPlan, BOT_LEVELS, pickStyle } from './bots.js';
 
@@ -224,6 +224,7 @@ export class Game {
         } else this.fire(p, m, now);
         break;
       }
+      case 'ram': this.claimRam(p, m.v, now); break;
       case 'emote':
         if (this.phase !== 'playing' || !p.alive || now < (p.nextEmote ?? 0)) return;
         if (!Number.isInteger(m.index) || !EMOTES[m.index]) return;
@@ -433,11 +434,12 @@ export class Game {
         const end = a.t0 + WEAPONS[a.w].count * 1000;
         p.ammo = Math.max(0, Math.ceil((end - now) / 1000));
         if (now >= end) this.spend(p);
-        else if (a.w === 'orbit') this.orbitContacts(p, now - a.t0, now);
+        else p.ram = { how: a.w, at: now };
+        if (p.action && a.w === 'orbit') this.orbitContacts(p, now - a.t0, now);
       } else if (a.w === 'cannon') {
         while (now >= a.next && a.i < SEQ.cannonBalls) {
           this.events.push({ k: 'shoot', w: 'cannon', p: p.id, x: r2(k.x), z: r2(k.z) });
-          const s = lobLaunch(k, a.power);
+          const s = lobLaunch(k, volleyPower(a.power, a.i));
           this.spawnProj(p, 'shell', s.x, s.y, s.z, s.vx, s.vy, s.vz, a.volley, s.arm);
           a.i++;
           a.next += SEQ.cannonGap;
@@ -574,23 +576,41 @@ export class Game {
   }
 
   // Resolve lethal contact before ordinary kart separation.
+  // A driver's screen showed them running an enemy over. It counts if the two karts were
+  // about that close, so a wreck on that screen does not come back to life.
+  claimRam(p, id, now) {
+    const e = this.players.get(id);
+    if (!p.alive || !e?.alive || e.team === p.team || e.shieldUntil > now || this.phase !== 'playing') return;
+    const how = p.ram && now - p.ram.at < 350 ? p.ram.how : e.frozenUntil > now ? 'ram' : null;
+    if (!how || (how === 'orbit' && e.action?.w === 'orbit')) return;
+    const recent = (o) => [o.kart, ...o.trail.filter((s) => now - s.t < MAX_CATCH_UP_MS + VIEW_DELAY_MS + 100)];
+    const mine = recent(p).slice(0, 1).concat(p.trail.slice(-4));
+    const reach = how === 'orbit' ? 2.6 : 1.2;
+    const near = recent(e).some((o) => mine.some((k) => Math.abs(k.y - o.y) < 2.2 && bodiesTouch(k, o, reach)));
+    if (near && los(p.kart.x, p.kart.y + 0.8, p.kart.z, e.kart.x, e.kart.y + 0.8, e.kart.z)) this.runOver(e, p, how);
+  }
+
+  runOver(t, e, how) {
+    if (how === 'ram') {
+      t.frozenUntil = t.kart.iceT = 0;
+      if (!t.bot) this.sendTo(t, { t: 'freeze', d: 0 });
+      this.events.push({ k: 'shatter', v: t.id, x: r2(t.kart.x), y: r2(t.kart.y), z: r2(t.kart.z) });
+    }
+    this.damage(t, MAX_HP, e.id, how);
+  }
+
   updateContacts(now) {
     for (const t of this.players.values()) {
       if (!t.alive || t.shieldUntil > now) continue;
       for (const e of this.players.values()) {
         if (!e.alive || e.team === t.team) continue;
         const star = e.action?.w === 'shield' && e.shieldUntil > now;
-        if (!star && t.frozenUntil <= now) continue;
+        // Spikes reach past the bodywork, but nobody slips in between them either
+        const spiky = e.action?.w === 'orbit' && t.action?.w !== 'orbit';
+        if (!star && !spiky && t.frozenUntil <= now) continue;
         // Judged by the bodies, so nose and tail count as soon as they touch
         if (Math.abs(e.kart.y - t.kart.y) > 1.6 || !this.poses(t, e, now).some((o) => bodiesTouch(e.kart, o, 0.3))) continue;
-        if (star) {
-          this.damage(t, MAX_HP, e.id, 'shield');
-          break;
-        }
-        t.frozenUntil = t.kart.iceT = 0;
-        if (!t.bot) this.sendTo(t, { t: 'freeze', d: 0 });
-        this.events.push({ k: 'shatter', v: t.id, x: r2(t.kart.x), y: r2(t.kart.y), z: r2(t.kart.z) });
-        this.damage(t, MAX_HP, e.id, 'ram');
+        this.runOver(t, e, star ? 'shield' : spiky ? 'orbit' : 'ram');
         break;
       }
     }
@@ -785,9 +805,10 @@ export class Game {
   stepShot(pr, dt, now, when) {
     const d = PROJ[pr.kind];
     const boom = (x, y, z, target) => this.explode(x, y, z, pr.owner, pr.team, d, pr.how, target, pr);
-    if (pr.volley?.popped) { boom(pr.x, pr.y, pr.z); return true; }
     if (pr.stuck) {
-      if (when < pr.fuseAt) return false;
+      const near = when >= pr.liveAt && [...this.players.values()].some((e) => e.alive && e.team !== pr.team && e.shieldUntil <= now
+        && Math.abs(e.kart.y - pr.y) < 2 && bodyDist2(e.kart, pr) < (KART_RADIUS + STICKY.near) ** 2 && los(pr.x, pr.y + 0.5, pr.z, e.kart.x, e.kart.y + 0.8, e.kart.z));
+      if (when < pr.fuseAt && !near) return false;
       boom(pr.x, pr.y, pr.z);
       return true;
     }
@@ -799,7 +820,7 @@ export class Game {
     const ended = (x, y, z, c) => this.events.push({ k: 'spark', x: r2(x), y: r2(y), z: r2(z), c, i: pr.id, o: pr.owner, n: pr.tag });
     for (let i = 0; i < n; i++) {
       const px = pr.x, py = pr.y, pz = pr.z;
-      advanceProjectile(pr, d.grav, h);
+      flyShot(pr, pr.kind, h);
       pr.life -= h;
       pr.arm -= h;
 
@@ -820,7 +841,8 @@ export class Game {
         return true;
       }
       if (d.stick && hitWorld) {
-        Object.assign(pr, { x: px, y: py, z: pz, vx: 0, vy: 0, vz: 0, stuck: true, fuseAt: when + STICKY.fuseMs });
+        if (!settleSticky(pr, px, py, pz)) { if (pr.life > 0 && py > KILL_Y) continue; return true; }
+        Object.assign(pr, { x: px, y: py, z: pz, vx: 0, vy: 0, vz: 0, stuck: true, fuseAt: when + STICKY.fuseMs, liveAt: when + STICKY.armMs });
         this.events.push({ k: 'stick', x: r2(px), y: r2(py), z: r2(pz) });
         return false;
       }
@@ -837,8 +859,6 @@ export class Game {
       if (d.blast) {
         if (hitWorld) boom(px, py, pz);
         else boom(pr.x, pr.y, pr.z, target);
-        // Once one ball wrecks its target, the rest of the volley bursts in the air
-        if (pr.volley && target && !target.alive) pr.volley.popped = true;
       } else {
         ended(pr.x, pr.y, pr.z, pr.kind === 'frost' ? 1 : 0);
         if (target) {
@@ -919,8 +939,8 @@ export class Game {
       for (const [p, inp] of drivers) if (p.alive) stepKart(p.kart, inp, 1 / 60);
       // Measure the incoming ram before collision response removes the impact speed.
       if (playing) this.updateContacts(now);
-      const karts = all.filter(p => p.alive).map(p => p.kart);
-      for (const kart of karts) collideKarts(kart, karts);
+      const alive = all.filter((p) => p.alive);
+      for (const p of alive) collideKarts(p.kart, alive.filter((o) => o.team === p.team || !(ramming(p.kart) || ramming(o.kart))).map((o) => o.kart));
     }
 
     for (const p of all) {

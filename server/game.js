@@ -585,7 +585,7 @@ export class Game {
       const direct = e === target;
       if (!direct && (d > radius || !los(x, y, z, e.kart.x, e.kart.y + 0.6, e.kart.z))) continue;
       const core = spec.core ?? 2.5;
-      const f = Math.min(1, Math.max(0, (d - core) / (radius - core)));
+      const f = 1 - (1 - Math.min(1, Math.max(0, (d - core) / (radius - core)))) ** (spec.falloff ?? 1);
       const damage = direct || (spec.core && d <= core) ? spec.dmg : spec.splash[0] + (spec.splash[1] - spec.splash[0]) * f;
       const hd = Math.hypot(dx, dz) || 1;
       const kick = (how === 'cannon' ? 2 : 12) * (1 - f * 0.5);

@@ -126,22 +126,22 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 
 | Pickup | Item ID | Effect |
 | --- | --- | --- |
-| Nuke | `heavy` | One direct hit kills. Uses the [shared blast](#blasts). The wrecked kart explodes and takes nearby teammates with it. |
+| Nuke | `heavy` | One direct hit kills. Has the [widest blast](#blasts). The wrecked kart explodes and takes nearby teammates with it. |
 | Rockets | `rocket` | Three rockets that spread out over distance. Two direct hits at 50 each kill. Splash deals 10 to 25. |
 | Snowball Blaster | `frost` | Three shots, 7 damage each, reaching about 70 units. Touch a frozen opponent within three seconds to shatter them. Also knocks an active Spiky-Go-Round off. |
 | Bullets | `burst` | Nine groups of three, 7 damage per bullet. Fifteen hits kill. Steer between groups. |
 | Machine Gun | `minigun` | Tracks the nearest visible enemy within 40 units. Drive out of range to break the lock. Fires 175 rounds at 50 per second. 100 hits kill. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
 | Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 25% speed and acceleration and reduces nonlethal base damage by 10%. |
-| Lob-Grenuke | `sticky` | Sticks to walls or floors. Reaches under half as far as the cannon. Auto-launches after 0.8 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks faster and faster and goes off 1.2 seconds after landing. Uses the [shared blast](#blasts). |
-| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart. One direct hit kills. Uses the [shared blast](#blasts). Tap for a close shot or hold up to 1.2 seconds for maximum range, then release. Steer through the volley to spread the impacts. Once a ball wrecks its target, the rest burst in the air. |
+| Lob-Grenuke | `sticky` | Sticks to walls or floors. Reaches under half as far as the cannon. Auto-launches after 0.56 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks faster and faster and goes off 1.2 seconds after landing. Uses the [shared blast](#blasts). |
+| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart. One direct hit kills. Uses the [shared blast](#blasts). Tap for a close shot or hold up to 0.84 seconds for maximum range, then release. Steer through the volley to spread the impacts. Once a ball wrecks its target, the rest burst in the air. |
 | Invincibility | `shield` | For five seconds, adds 45% speed, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy within 30 units at 30 damage per second. Friendly sentries are green, enemy ones red. |
 
 ### Blasts
 
-The Nuke, Lob-Grenuke and Cannonballs share one blast. It reaches 6.2 units, 1.4 kart lengths, measured from the kart's body. Anything within 1 unit of the center dies. Damage then falls evenly to 20 at the edge.
+The Lob-Grenuke and Cannonballs share one blast. It reaches 6.2 units, 1.4 kart lengths, measured from the kart's body. Anything within 1 unit of the center dies. Damage then falls evenly to 20 at the edge. The Nuke reaches twice as far, 12.4 units, but drops off much faster: 65 damage at 3 units, 34 at 6 and 20 at the edge.
 
 Shots keep the speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
 

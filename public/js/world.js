@@ -1437,10 +1437,11 @@ export class World {
     this.dome(x, y, z, r, 0xffcf14);
     if (r > 3) this.shockwave(x, y, z, r, big ? 0xffffff : 0xffe9b0);
     if (big) {
-      // Solid fire in the lethal middle
-      this.dome(x, y, z, r * 0.62, 0xff5a10, 0.95);
-      this.dome(x, y, z, r * 0.4, 0xffe45c, 1);
-      this.particles.emit(x, y + 0.6, z, 0, 0, 0, 0.16, r * 1.5, r * 2.1, 0xfffbe6, 0, 1);
+      // Solid fire in the middle, kept small enough not to hide the karts around it
+      const fire = Math.min(r, 8);
+      this.dome(x, y, z, fire * 0.62, 0xff5a10, 0.95);
+      this.dome(x, y, z, fire * 0.4, 0xffe45c, 1);
+      this.particles.emit(x, y + 0.6, z, 0, 0, 0, 0.16, fire * 1.5, fire * 2.1, 0xfffbe6, 0, 1);
       for (let i = 0; i < 16; i++) { // burning debris
         const a = Math.random() * 6.28, s = rand(6, 15);
         this.particles.emit(x, y + 0.4, z, Math.cos(a) * s, rand(6, 15), Math.sin(a) * s, rand(0.5, 0.9), 0.55, 0.1, i % 2 ? 0xff7a1a : 0xffd84a, 26, 1);

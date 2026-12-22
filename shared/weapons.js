@@ -13,7 +13,7 @@ export const WEAPONS = {
   minigun: { family: 'seq', count: 175, weight: 6, label: 'Machine Gun', unit: 'Auto-targets nearby karts' },
   mine:    { family: 'seq', secret: true, count: 3, weight: 4, label: 'Mines', unit: 'Drop behind you' },
   orbit:   { family: 'seq', secret: true, count: 6, weight: 2, label: 'Spiky-Go-Round', unit: 'Ram opponents' },
-  sticky:  { family: 'lob', count: 1, weight: 4, label: 'Lob-Grenuke', unit: 'Hold to aim · auto at full power', autoAt: 0.8, reach: 0.52 },
+  sticky:  { family: 'lob', count: 1, weight: 4, label: 'Lob-Grenuke', unit: 'Hold to aim · auto at full power', autoAt: 0.56, reach: 0.52 },
   cannon:  { family: 'lob', count: 1, weight: 6, label: 'Cannonballs', unit: 'Hold for range · steer to spread' },
   shield:  { family: 'seq', secret: true, count: 5, weight: 1, label: 'Invincibility', unit: 'Ram opponents' },
   decoy:   { family: 'shot', secret: true, count: 1, weight: 1, label: 'Fake Loot Box', unit: 'Drop behind you' },
@@ -24,18 +24,20 @@ export const MAX_HP = 100;
 // Lobs fly the same arc 35% faster: velocity scales by the pace, gravity by its square.
 export const LOB_PACE = 1.35;
 export const LOB_GRAVITY = 36 * LOB_PACE ** 2;
-// Nuke, Lob-Grenuke and cannon share one blast, 1.4 kart lengths from the body.
+// Lob-Grenuke and cannon share one blast, 1.4 kart lengths from the body.
 // Anything within core dies, then damage falls to a fifth of a kart's health at the edge.
 export const KART_LENGTH = 4.42;
 export const BLAST_RADIUS = Math.round(KART_LENGTH * 1.4 * 10) / 10;
 const BLAST = { blast: BLAST_RADIUS, core: 1, splash: [MAX_HP, MAX_HP * 0.2], fromBody: true };
+// The Nuke reaches twice as far. falloff bends the drop: 1 is even, higher loses most of it early.
+const NUKE_BLAST = { ...BLAST, blast: BLAST_RADIUS * 2, falloff: 3 };
 
 // Direct hits and area damage are separate. splash is [close, at the blast edge].
 // Speeds and distances use arena units.
 export const PROJ = {
   bullet: { speed: 100, grav: 0, life: 1.25, r: 1.5, dmg: 7, blast: 0 },
   rocket: { speed: 82, grav: 0, life: 5, r: 1.7, dmg: 50, splash: [25, 10], blast: 4.5 },
-  heavy:  { speed: 45, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, ...BLAST, wreck: true },
+  heavy:  { speed: 45, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, ...NUKE_BLAST, wreck: true },
   frost:  { speed: 52, grav: 0, life: 1.4, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
   shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, ...BLAST },
   sticky: { grav: LOB_GRAVITY, life: 4, r: 1.6, dmg: MAX_HP, ...BLAST, stick: true, wreck: true },
@@ -58,7 +60,7 @@ export const TRAP_ARM_MS = 200;
 export const SENTRY = { lifeMs: 10000, startMs: 500, rate: 30, range: 30, height: 2.6 };
 export const PROJ_KINDS = Object.keys(PROJ);
 
-export const CHARGE_FULL = 1.2;
+export const CHARGE_FULL = 0.84;
 export const chargeFraction = (heldS, weapon) => Math.min(1, Math.max(0, heldS / (WEAPONS[weapon]?.autoAt ?? CHARGE_FULL)));
 // The Lob-Grenuke has the shortest reach, a little under half the cannon's.
 export const chargePower = (heldS, weapon) => chargeFraction(heldS, weapon) * (WEAPONS[weapon]?.reach ?? 1);

@@ -116,7 +116,7 @@ test('the aim preview ends where the thrown bomb sticks', () => {
   const k = { ...t.p.kart };
   t.give('sticky');
   t.fire(1);
-  t.run(600);
+  t.run(450);
   const held = (t.now - t.p.charge.t0) / 1000;
   const preview = lobPath(k, chargePower(held, 'sticky'));
   t.fire(0);

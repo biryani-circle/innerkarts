@@ -451,7 +451,7 @@ test('a Lob-Grenuke ticks for 1.2 seconds after landing, whoever is near', (t) =
   assert.ok(blue.alive && blue.hp < 100);
 });
 
-test('Nuke, dynamite and cannon share a blast: lethal in the middle, a fifth of the health at the edge', (t) => {
+test('blasts are lethal in the middle and take a fifth of the health at the edge; the Nuke reaches twice as far and drops off faster', (t) => {
   const { game, red, blue } = match(t);
   Object.assign(blue.kart, { x: 40, y: 40, z: 0, yaw: Math.PI / 2 });
   const hurt = (kind, gap) => {
@@ -461,12 +461,16 @@ test('Nuke, dynamite and cannon share a blast: lethal in the middle, a fifth of 
     return 100 - blue.hp;
   };
   for (const kind of ['heavy', 'sticky', 'shell']) {
-    assert.ok(Math.abs(PROJ[kind].blast / 4.42 - 1.4) < 0.01);
+    assert.ok(Math.abs(PROJ[kind].blast / 4.42 - (kind === 'heavy' ? 2.8 : 1.4)) < 0.02);
     assert.equal(hurt(kind, 0.9), 100);
     assert.ok(Math.abs(hurt(kind, PROJ[kind].blast - 0.01) - 20) < 0.5);
     assert.ok(hurt(kind, 2) > hurt(kind, 4));
     assert.equal(hurt(kind, PROJ[kind].blast + 0.05), 0);
   }
+  // Halfway out, an even drop would leave 60
+  const half = (kind) => hurt(kind, (1 + PROJ[kind].blast) / 2);
+  assert.ok(Math.abs(half('shell') - 60) < 0.5);
+  assert.ok(Math.abs(half('heavy') - 30) < 0.5);
 });
 
 test('a late command is skipped once its time was already covered, so input delay cannot build up', (t) => {

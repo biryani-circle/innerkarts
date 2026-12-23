@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { blocked, solidAt, ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
-import { newKart, stepKart, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashHits } from '../shared/weapons.js';
+import { newKart, stepKart, groundLift, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
+import { WEAPONS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashKart, slashHits } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 
 // Two human protocol endpoints on one match clock. Use an empty straight
@@ -864,6 +864,23 @@ test('a Sonic Slash jumps four karts ahead and kills everyone on its narrow line
   use(red, 'slash');
   assert.equal(blue.hp, 100);
   tick(3);
+});
+
+test('a Sonic Slash cuts up and down a slope, off its edges, and never through the floor', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {
+  const [x, z] = [19 * 2.72, 9 * 2.72], at = (X, Z, yaw, y = groundAt(X, Z, 20)) => newKart(X, y, Z, yaw); // the ramp climbs toward the middle
+  assert.ok(groundAt(x - 8, z, 20) - groundAt(x + 8, z, 20) > 3);
+  for (const [from, to] of [[8, -8], [-8, 8], [3, -7], [-5, 6]]) {
+    const yaw = Math.PI / 2 * Math.sign(to - from), me = at(x + from, z, yaw);
+    for (const turn of [0, 1, 2]) assert.ok(slashHits(slashPath(me), at(x + to, z, turn)), `${from} to ${to}`);
+    assert.ok(!slashHits(slashPath(me), at(x + to, z + 1.8, yaw)), 'still only on the line');
+    // In the air over the slope, looking down it
+    assert.ok(slashHits(slashPath({ ...me, y: me.y + 2.5, grounded: false }), at(x + to, z, 0)), 'from a jump');
+    const k = { ...me };
+    slashKart(k);
+    if (k.grounded) assert.ok(groundLift(k) < 0.12, `lies on the ground: ${groundLift(k)}`);
+  }
+  // Up on the flag platform and right below it: the floor is in the way
+  assert.ok(!slashHits(slashPath(at(160, 0, Math.PI / 2)), newKart(170, 0, 0, 0)));
 });
 
 test('nothing hits a kart in the middle of a Sonic Slash, and everything does once it is back', (t) => {

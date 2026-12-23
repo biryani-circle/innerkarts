@@ -4,6 +4,7 @@
 // A single activation with multiple simultaneous projectiles has no badge.
 import { groundAt, solidAt, blocked } from './map.js';
 import { bodyDist2, KART_RADIUS, KART_REACH } from './surfaces.js';
+import { groundTilt } from './physics.js';
 
 export const WEAPONS = {
   heavy:   { family: 'shot', count: 1, label: 'Nuke', unit: 'Wide blast' },
@@ -207,13 +208,13 @@ export function lobPreview(k, power, steps = 48) {
 // The Sonic Slash moves a kart this far ahead in an instant and cuts everyone on the way. Nothing
 // can hit the kart while it is away. half: how far from the line a kart's body may be, which is
 // half a kart's width and 5% of leeway.
-export const SLASH = { range: 4 * KART_LENGTH, awayMs: 140, half: KART_RADIUS * 1.05 };
+export const SLASH = { range: 4 * KART_LENGTH, awayMs: 140, steps: 40, half: KART_RADIUS * 1.05 };
 // The way it takes: straight along the nose, over ramps and curbs, until a wall stops it.
 // Past an edge it stays level, and the kart falls from where it comes out.
 export function slashPath(k) {
-  const n = 40, dx = Math.sin(k.yaw) * SLASH.range / n, dz = Math.cos(k.yaw) * SLASH.range / n;
+  const n = SLASH.steps, dx = Math.sin(k.yaw) * SLASH.range / n, dz = Math.cos(k.yaw) * SLASH.range / n;
   let { x, y, z, grounded } = k;
-  const path = [[x, y, z]];
+  const path = Object.assign([[x, y, z]], { yaw: k.yaw });
   for (let i = 0; i < n && !blocked(x + dx, z + dz, y, k.yaw); i++) {
     x += dx;
     z += dz;
@@ -229,14 +230,27 @@ export function slashPath(k) {
 export function slashKart(k) {
   const path = slashPath(k);
   [k.x, k.y, k.z] = path.at(-1);
+  // It comes out already lying on the slope there, instead of digging in until it has swung over
+  if (k.grounded && k.y - groundAt(k.x, k.z, k.y) < 0.1) Object.assign(k, groundTilt(k.x, k.y, k.z, k.yaw), { pitchV: 0, rollV: 0 });
   k.hops = (k.hops || 0) + 1;
   return path;
 }
-// The line has to pass close to the middle of a kart.
+// The line has to pass close to the middle of a kart. It cuts at the height the kart travels, and
+// also up or down a slope to anyone standing in plain sight of where it started, even if a lip
+// stopped the kart on the way or it left the ground. A kart that jumps over the line is safe.
 export function slashHits(path, k) {
-  const [x, y, z] = path.at(-1), [a, , b] = path[0], d = Math.hypot(x - a, z - b) || 1;
-  const nose = [0.5, 1].map((f) => [x + (x - a) / d * KART_REACH * f, y, z + (z - b) / d * KART_REACH * f]);
-  return [...path, ...nose].some(([px, py, pz]) => Math.abs(k.y - py) < 1.6 && bodyDist2(k, { x: px, z: pz }) < SLASH.half ** 2);
+  const [x, y, z] = path[0], yaw = path.yaw, sx = Math.sin(yaw), sz = Math.cos(yaw);
+  const along = Math.min(SLASH.range + KART_REACH, Math.max(0, (k.x - x) * sx + (k.z - z) * sz));
+  const near = [-1, -0.5, 0, 0.5, 1].map((f) => along + f * KART_REACH).filter((d) => d >= 0 && d <= SLASH.range + KART_REACH);
+  const d = near.find((v) => bodyDist2(k, { x: x + sx * v, z: z + sz * v }) < SLASH.half ** 2);
+  if (d === undefined) return false;
+  const step = SLASH.range / SLASH.steps, travelled = (path.length - 1) * step;
+  if (d <= travelled + KART_REACH && Math.abs(k.y - path[Math.min(path.length - 1, Math.round(d / step))][1]) < 1.6) return true;
+  if (Math.abs(k.y - y) > 1.6 + d * 0.4 || k.y - groundAt(k.x, k.z, k.y) > 1) return false;
+  for (let i = 1, n = Math.ceil(d / 0.3); i < n; i++) {
+    if (solidAt(x + (k.x - x) * i / n, y + 0.9 + (k.y - y) * i / n, z + (k.z - z) * i / n)) return false;
+  }
+  return true;
 }
 
 export const SEQ = {

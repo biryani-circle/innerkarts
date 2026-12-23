@@ -6,7 +6,7 @@ import { buildShowdown, MESAS } from './showdown.js';
 import { bakeArenaLight } from './arena-lighting.js';
 import * as THREE from 'three';
 import { referenceCamera } from './reference-camera.js';
-import { MAX_SPEED, tiltKart, supportAt } from '/shared/physics.js';
+import { MAX_SPEED, tiltKart, supportAt, groundTilt, groundLift } from '/shared/physics.js';
 import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, solidAt, KILL_Y } from '/shared/map.js';
 import { PROJ, PROJ_KINDS, MAX_HP, WEAPON_LIST, SEQ, WEAPONS, STRIKE, orbitBall } from '/shared/weapons.js';
 
@@ -1222,7 +1222,10 @@ export class World {
     k.root.visible = alive && !away;
     if (k.awayUntil && !away) { // back from a Sonic Slash
       k.awayUntil = 0;
-      if (alive && pose) this.sparkle(pose.x, pose.y, pose.z);
+      if (alive && pose) {
+        this.sparkle(pose.x, pose.y, pose.z);
+        k.tilt = { ...groundTilt(pose.x, pose.y, pose.z, pose.yaw), pitchV: 0, rollV: 0 };
+      }
     }
     if (k.bubble) {
       const t = (performance.now() - k.emoteStart) / EMOTE_MS;
@@ -1259,7 +1262,9 @@ export class World {
     k.dive = (k.dive || 0) + (push * -0.0022 - (k.dive || 0)) * Math.min(1, dt * 8);
     k.body.rotation.x = k.tilt.pitch + k.dive;
     k.body.rotation.z = k.tilt.roll;
-    k.body.position.y = -(k.tilt.dip || 0);
+    // Up at once where a part would be underground, then back down gently
+    k.lift = Math.max(groundLift({ x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: k.body.rotation.x, roll: k.body.rotation.z, dip: k.tilt.dip }), (k.lift || 0) * Math.exp(-dt * 12));
+    k.body.position.y = k.lift - (k.tilt.dip || 0);
     const ground = groundAt(pose.x,pose.z,pose.y);
     k.contact.visible = Number.isFinite(ground) && Math.abs(pose.y - ground) < .3;
     if (k.contact.visible) k.contact.position.y = ground - pose.y + .13;

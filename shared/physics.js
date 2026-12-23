@@ -101,6 +101,21 @@ export function groundTilt(x, y, z, yaw) {
   return { pitch: nose.lean, roll: -side.lean || 0, dip: Math.max(nose.past * Math.sin(Math.abs(nose.lean)), side.past * Math.sin(Math.abs(side.lean))) };
 }
 
+// Low points of the body: the four wheels, the bumpers and the belly, as [side, up, ahead]
+const LOW = [[1.15, 0, 1.15], [-1.15, 0, 1.15], [1.15, 0, -1.1], [-1.15, 0, -1.1], [0, 0.3, 1.95], [0, 0.35, -1.75], [0, 0.23, 0]];
+// How far a leaning kart has to be drawn higher, so that no part of it is under the ground.
+// It leans on a spring, so for a moment it does not match the slope below it.
+export function groundLift(k) {
+  const sy = Math.sin(k.yaw), cy = Math.cos(k.yaw), cp = Math.cos(k.pitch), sp = Math.sin(k.pitch), cr = Math.cos(k.roll), sr = Math.sin(k.roll);
+  let lift = 0;
+  for (const [a, b, c] of LOW) {
+    const side = a * cr - b * sr, h = a * sr + b * cr, up = h * cp - c * sp, ahead = h * sp + c * cp;
+    const g = groundAt(k.x + side * cy + ahead * sy, k.z + ahead * cy - side * sy, k.y);
+    lift = Math.max(lift, g - (k.y - (k.dip || 0) + up));
+  }
+  return Math.min(1.2, lift);
+}
+
 // Swing the body toward its resting angle. In the air the nose follows the arc instead,
 // and a kart that went over an edge keeps tipping the way it was going.
 export function tiltKart(s, dt) {

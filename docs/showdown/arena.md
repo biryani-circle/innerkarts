@@ -91,7 +91,7 @@ The [pickup table](../../README.md#pickups) lists the values used by this server
 | Machine Gun | 32 units with line of sight | None |
 | Lob Sentry | 32 units with line of sight, for 10 s | None |
 | Airstrike | Flare thrown like the other lobs. Rockets fall within 12.7 units of it | 4.5 from the body, per rocket |
-| Sonic Slash | 17.7 units (four kart lengths) at once, or up to the next wall. Cuts karts whose body comes within 1.37 units of the line. The kart cannot be hit for 0.14 s | None |
+| Sonic Slash | 17.7 units (four kart lengths) at once, or up to the next wall. Cuts karts whose body comes within 1.37 units of the line, also up or down a slope in plain sight. The kart cannot be hit for 0.14 s | None |
 | Mines and Fake Loot Box | Drop 2.8 units behind the kart. A mine is 0.38 of a kart wide and goes off when a kart's body touches it | 5 |
 
 ## Repeatable checks

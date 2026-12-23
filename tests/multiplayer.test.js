@@ -622,8 +622,9 @@ test('the game world only calls methods it has', () => {
 
 test('only a super user with the password can take any weapon', (t) => {
   const { game } = match(t);
-  const join = (name, password) => game.addHuman({ readyState: 1, send() {} }, name, 'auto', null, password);
-  const boss = join('Super User', 'super user'), fake = join('super user', 'guess'), other = join('Racer', 'super user');
+  const sent = [];
+  const join = (name, password, nick = name) => game.addHuman({ readyState: 1, send: (text) => sent.push(text) }, nick, 'auto', null, { name, password });
+  const boss = join('Super User', 'super user', 'Speedy'), fake = join('super user', 'guess'), other = join('Racer', 'super user');
   for (const w of WEAPON_LIST) {
     for (const p of [boss, fake, other]) game.onMessage(p, { t: 'give', w });
     assert.equal(boss.weapon, w);
@@ -631,6 +632,10 @@ test('only a super user with the password can take any weapon', (t) => {
     assert.equal(fake.weapon, null);
     assert.equal(other.weapon, null);
   }
+  // Everyone sees the nickname, never the login name, and a bare name unlocks nothing
+  assert.deepEqual([boss, fake, other].map((p) => p.name), ['Speedy', 'Racer', 'Racer']);
+  assert.ok(sent.some((m) => m.includes('Speedy')) && !sent.some((m) => /super ?user/i.test(m)));
+  for (const login of [undefined, null, 'super user', {}]) assert.equal(game.addHuman(null, 'super user', 'auto', null, login).superUser, false);
   for (const w of ['nope', 'constructor', undefined]) game.onMessage(boss, { t: 'give', w });
   assert.equal(boss.weapon, WEAPON_LIST.at(-1));
 });

@@ -8,6 +8,7 @@ import { FLAG_STATES, PHASES } from '../shared/ctf.js';
 import { FlagManager } from './flags.js';
 import { Match } from './match.js';
 import { isSuperUser } from './super.js';
+import { isSuperName } from '../shared/setup.js';
 import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
   WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, lobLaunch, orbitBall, SLASH, slashKart, slashHits,
@@ -119,13 +120,15 @@ export class Game {
     this.resetMatch();
   }
 
-  addHuman(ws, name, pref, look, password) {
+  // login: the name and password of the super user, who drives under the other name
+  addHuman(ws, name, pref, look, login) {
     name = String(name || '').replace(/[<>&"]/g, '').trim().slice(0, 16) || 'Racer';
+    if (isSuperName(name)) name = 'Racer'; // nobody gets to see the login name
     this.wake();
     const team = this.pickTeam(pref);
     const p = this.makePlayer(name, team, false);
     p.ws = ws;
-    p.superUser = isSuperUser(name, password);
+    p.superUser = isSuperUser(login?.name, login?.password);
     p.look = cleanLook(look);
     this.players.set(p.id, p);
     this.balanceBots();

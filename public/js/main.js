@@ -46,17 +46,20 @@ let fireSeq = 0, firePid = -1, chargeT0 = 0, frozenUntil = 0;
 
 // ---------- join ----------
 
-try { $('name').value = localStorage.getItem('innerkarts-name') || localStorage.getItem('sbk-name') || ''; } catch {}
+try {
+  const saved = localStorage.getItem('innerkarts-name') || localStorage.getItem('sbk-name') || '';
+  if (!isSuperName(saved)) $('name').value = $('nickname').value = saved;
+} catch {}
 $('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('play').click(); });
 // "Create game" first makes the room and shows its link, then PLAY enters it
 $('play').addEventListener('click', async () => { if (await superOk() && !(await lobby.create())) start(); });
-$('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('play').click(); });
+for (const id of ['password', 'nickname']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') $('play').click(); });
 $('name').addEventListener('input', askPassword);
 askPassword();
 
-// The debugging name needs a password
+// The debugging login needs a password, and drives under a nickname
 function askPassword() {
-  $('password').parentElement.hidden = !isSuperName($('name').value);
+  $('password').parentElement.hidden = $('nickname').parentElement.hidden = !isSuperName($('name').value);
   $('room-status').textContent = '';
 }
 async function superOk() {
@@ -75,7 +78,8 @@ function start(watch = false) {
   if (world || $('play').disabled) return;
   garage.close();
   document.activeElement?.blur();
-  const name = $('name').value.trim() || 'Racer';
+  const login = isSuperName($('name').value) ? { name: $('name').value, password: $('password').value } : undefined;
+  const name = $(login ? 'nickname' : 'name').value.trim() || 'Racer';
   try { localStorage.setItem('innerkarts-name', name); } catch {}
   const team = document.querySelector('input[name=team]:checked').value;
   sfx.init();
@@ -86,7 +90,7 @@ function start(watch = false) {
   world.strikeSound = (x, z) => sfx.play('explode', volAt(x, z) * 0.8);
   for (const key of Object.keys(settings)) applySetting(key);
   buildMinimapBase();
-  joinAs = { t: 'join', name, team, look: garage.look, ...(isSuperName(name) ? { password: $('password').value } : {}) };
+  joinAs = { t: 'join', name, team, look: garage.look, login };
   connect(watch ? { t: 'spectate' } : joinAs);
   requestAnimationFrame(loop);
 }

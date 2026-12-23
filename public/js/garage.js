@@ -35,23 +35,25 @@ function preview() {
   rim.position.set(-5, 3, -4);
   scene.add(light, rim, new THREE.HemisphereLight(0xfcfdff, 0x9ebce7, 1.9));
   const floor = new THREE.Group();
+  let glow;
   scene.add(floor);
   for (const [radius, y, color] of [
-    [2.89, -0.26, 0x102c61],
-    [2.85, -0.175, 0x47e5ff],
-    [2.8, -0.09, 0x173679],
-    [2.7, -0.052, 0x4485d4],
+    [2.89, -0.26, 0x21103f],
+    [2.85, -0.175, 0xffffff],
+    [2.8, -0.09, 0x3a1a75],
+    [2.7, -0.052, 0x7d4be0],
   ]) {
     const disk = new THREE.Mesh(
       new THREE.CylinderGeometry(radius, radius, 0.095, 72),
       new THREE.MeshStandardMaterial({ color }),
     );
     disk.position.y = y;
+    if (color === 0xffffff) glow = disk.material; // lit in the team's color
     floor.add(disk);
   }
   const shade = new THREE.Mesh(
     new THREE.CircleGeometry(1.85, 48),
-    new THREE.MeshBasicMaterial({ color: 0x0b2e67, transparent: true, opacity: 0.58 }),
+    new THREE.MeshBasicMaterial({ color: 0x1d0b3d, transparent: true, opacity: 0.58 }),
   );
   shade.rotation.x = -Math.PI / 2;
   shade.position.y = 0.004;
@@ -152,6 +154,8 @@ function preview() {
         scene.remove(racer.body);
         racer.dispose();
       }
+      glow.color.set(team === 'red' ? 0xff4d43 : 0x2f9bff);
+      glow.emissive.copy(glow.color).multiplyScalar(0.5);
       racer = createRacer(team, look);
       scene.add(racer.body);
       render();
@@ -269,7 +273,7 @@ export function bindGarage() {
       btn.textContent = label;
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', String(id === current));
-      btn.onclick = () => { pick(id); drawTabs(); say(''); };
+      btn.onclick = () => { pick(id); say(''); drawTabs(); };
       return btn;
     }));
     fill($('tabs'), Object.keys(TABS).map((t) => [t, t]), tab, (t) => { tab = t; slot = TABS[t][0] || null; });

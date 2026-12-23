@@ -105,7 +105,7 @@ const server = http.createServer((req, res) => {
         let html = data.toString().replace('data-build=""', `data-build="${readBuild()}"`);
         if (ARENA === 'stormspire') {
           html = html.replace('data-arena="showdown"', 'data-arena="stormspire"')
-            .replace('Showdown ·', 'Stormspire Isles ·');
+            .replace('Showdown arena', 'Stormspire Isles arena');
         }
         if (!game.botsEnabled) html = html.replace('Bots fill empty slots.', 'Bots are off.');
         res.end(html);
@@ -131,7 +131,7 @@ wss.on('connection', (ws, req) => {
     if (msg.t === 'join') {
       if (player) return;
       match.watchers.delete(ws);
-      player = match.addHuman(ws, msg.name, msg.team, msg.look, msg.password);
+      player = match.addHuman(ws, msg.name, msg.team, msg.look, msg.login);
     } else if (msg.t === 'spectate') {
       if (match.watchers.has(ws)) return;
       if (player) match.removePlayer(player.id);

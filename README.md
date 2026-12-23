@@ -89,7 +89,7 @@ Forward and reverse reach the same speed. Hold the opposite direction to brake, 
 
 Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its key on the number row (**1** to **=**), from "Khel khatam!" to "GG!". It appears above your kart for 2.5 seconds. You can send another when it disappears.
 
-For debugging, join as `super user` with the password `super user`. The emote menu then hands you any weapon. Set `SUPER_PASSWORD` on the server to use another password.
+For debugging, enter `super user` as your name. The start screen then asks for the password (`super user`) and a nickname, which is the only name other players see. The emote menu then hands you any weapon. Set `SUPER_PASSWORD` on the server to use another password.
 
 Press **Esc** to change volume, graphics quality, chase camera distance, camera shake and the minimap. Choices are saved in your browser. The match keeps running while the window is open.
 

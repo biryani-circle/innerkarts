@@ -20,5 +20,5 @@ export function describeSetup({ level, bots, captures, minutes }) {
   return `${crew} · First to ${captures} · ${minutes} min`;
 }
 
-// Playing under this name asks for a password and unlocks the weapon menu
+// Entering this name asks for a password and a nickname, and unlocks the weapon menu
 export const isSuperName = (name) => /^super ?user$/i.test(String(name).trim());

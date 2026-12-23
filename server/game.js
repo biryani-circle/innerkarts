@@ -844,7 +844,7 @@ export class Game {
         return (when >= pr.liveAt && gap < STICKY.near) || (leaving && gap < STICKY.reach);
       };
       const near = [...this.players.values()].some((e) => e.alive && e.team !== pr.team && e.shieldUntil <= now && e.awayUntil <= now
-        && Math.abs(e.kart.y - pr.y) < 1.95 && sets(e.kart) && los(pr.x, pr.y + 0.5, pr.z, e.kart.x, e.kart.y + 0.8, e.kart.z));
+        && Math.abs(e.kart.y - pr.y) < 2 && sets(e.kart) && los(pr.x, pr.y + 0.5, pr.z, e.kart.x, e.kart.y + 0.8, e.kart.z));
       if (when < pr.fuseAt && !near) return false;
       boom(pr.x, pr.y, pr.z);
       return true;

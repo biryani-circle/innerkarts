@@ -135,6 +135,12 @@ test('every pickup has a family the server handles', () => {
   }
 });
 
+test('a full Lob-Grenuke throw goes 5% less far than the other lobs', () => {
+  const far = (w) => lobRange(chargePower(9, w));
+  assert.ok(Math.abs(far('sticky') - far('cannon') * 0.95) < 1e-9 && far('sentry') === far('cannon'));
+  assert.equal(chargePower(0, 'sticky'), 0);
+});
+
 test('the Lob-Grenuke auto-launches once at full charge', () => {
   const t = setup();
   t.give('sticky');

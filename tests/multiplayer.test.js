@@ -648,12 +648,12 @@ test('cannonballs deal 100, 76 and 44 in three rings, a Lob-Grenuke fades like a
     assert.deepEqual([core - 0.05, core + 0.05, mid - 0.05, mid + 0.05, edge - 0.05, edge + 0.05].map((d) => hurt(kind, d)), [100, 76, 76, 44, 44, 0], kind);
   }
   assert.ok(PROJ.sticky.blast > PROJ.shell.blast);
-  assert.ok(Math.abs(PROJ.sticky.blast / PROJ.heavy.blast - 0.655) < 0.001);
-  const nuke = (d) => hurt('heavy', d / 0.655);
-  assert.equal(hurt('sticky', 1.9), 100);
-  for (let d = 2.1; d < 4.7; d += 0.2) assert.ok(Math.abs(hurt('sticky', d) - nuke(d)) <= 2, `like the Nuke above 50: ${d}`);
-  for (let d = 5.6; d < 8.4; d += 0.3) assert.ok(hurt('sticky', d) < nuke(d) - 2, `steeper below 50: ${d}`);
-  assert.equal(hurt('sticky', 8.7), 0);
+  assert.ok(Math.abs(PROJ.sticky.blast / PROJ.heavy.blast - 0.69) < 0.001);
+  const nuke = (d) => hurt('heavy', d / 0.69);
+  assert.equal(hurt('sticky', 2), 100);
+  for (let d = 2.2; d < 4.9; d += 0.2) assert.ok(Math.abs(hurt('sticky', d) - nuke(d)) <= 2, `like the Nuke above 50: ${d}`);
+  for (let d = 5.8; d < 8.8; d += 0.3) assert.ok(hurt('sticky', d) < nuke(d) - 2, `steeper below 50: ${d}`);
+  assert.equal(hurt('sticky', 9.1), 0);
   for (let d = 0; d < 6; d += 0.13) assert.ok(Number.isInteger(hurt('rocket', d)));
 });
 

@@ -6,9 +6,6 @@
 //!   "reckless driving rarely leaves Showdown and never gets a kart stuck in a wall" make no
 //!   `Game`. They test `shared/physics.js` and `shared/map.js`, which the golden suites
 //!   (`physics.rs`, `drive.rs`, `surfaces.rs`) hold to the JavaScript.
-//! * Of "without bots nobody can stack a team, and full teams stay full", the count of
-//!   eight karts in a match with bots is a test of its own here and ignored, because the
-//!   Rust game hires no bots yet.
 //!
 //! Changed: "a flag carrier drives as fast as everyone else" compares, in JavaScript, a
 //! fresh kart with the carrier's kart object after copying the fresh one over it, which
@@ -665,7 +662,6 @@ fn without_bots_nobody_can_stack_a_team_and_full_teams_stay_full() {
 /// The last line of the JavaScript test above: with five people in, bots fill both teams
 /// of four.
 #[test]
-#[ignore = "bots are not in the Rust game yet: a game configured with bots creates none"]
 fn full_teams_stay_full() {
     in_each_arena(|arena| {
         let mut mixed = mixed_match(arena);

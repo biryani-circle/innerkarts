@@ -33,7 +33,7 @@ impl Game {
         at: [f64; 3],
         owner: u32,
         team: Team,
-        spec: &'static Blast,
+        spec: &Blast,
         how: Cause,
         target: Option<usize>,
         shot: Option<&Shot>,

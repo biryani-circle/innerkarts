@@ -85,6 +85,8 @@ mod tests {
         assert_eq!(net.tick_ms, 1000.0 / f64::from(net.tick_hz));
         assert_eq!(net.snapshot_ms, net.tick_ms * f64::from(net.snapshot_every));
         assert_eq!(net.bot_step, net.step * f64::from(net.bot_think_every));
+        // The game counts ticks modulo these two.
+        assert!(net.snapshot_every > 0 && net.bot_think_every > 0);
     }
 
     #[test]

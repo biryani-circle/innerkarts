@@ -102,6 +102,7 @@ impl Game {
         self.cancel_actions(slot);
         // Out of the middle, keeping the others in the order they joined.
         let p = self.players.remove(slot);
+        self.bots.dismiss(id);
         if let Some(seat) = p.conn.and_then(|conn| self.seats.get_mut(&conn)) {
             seat.role = Role::Nobody;
         }
@@ -171,9 +172,7 @@ impl Game {
         match &mut p.bot {
             Some(bot) => {
                 bot.held = None;
-                if let Some(brain) = &mut bot.brain {
-                    brain.reset();
-                }
+                self.bots.respawn(p.id, &mut self.rng);
             }
             None => self.tell_respawn(slot, best),
         }

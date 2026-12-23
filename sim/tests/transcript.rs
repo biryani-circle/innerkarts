@@ -1,11 +1,13 @@
 //! Whole matches, played once on the JavaScript server and again here, message for
 //! message.
 //!
-//! `tools/export/golden/transcript.mjs` plays four kinds of game on `server/game.js` in
-//! each arena and writes down everything that went into it and everything it sent: a match
+//! `tools/export/retired/transcript.mjs` played four kinds of game on `server/game.js` in
+//! each arena and wrote down everything that went into it and everything it sent: a match
 //! of two against two from the first join to the start of the next match, two super users
 //! working through every weapon, a lobby of people coming, going and sending nonsense, and
-//! one driver alone who fetches the flag.
+//! one driver alone who fetches the flag. `transcript-bots.mjs` beside it did the same for
+//! games with the server's own bots in them: the quick match of four bots a side, and a
+//! private room whose bots make way for people who come and go.
 //! This test sends [`Game`] the same text at the same ticks, from the same seed, and holds
 //! every frame it sends against the recording. The format is described there.
 //!
@@ -13,6 +15,23 @@
 //! may differ by [`CLOSE`]: a sine or a cosine is not the same to the last bit in V8 and
 //! here (see `innerkarts_sim::js`), and a kart's position carries that along. The largest
 //! difference met is printed (`cargo test --test transcript -- --nocapture`).
+//!
+//! # Bots, and the last bit
+//!
+//! People in a recording drive by the messages that were written down. Bots steer by what
+//! they see, so a last bit that differs comes back around, and sooner or later one bot
+//! decides otherwise and the two matches part for good. The recordings with bots are two
+//! minutes long, and the two languages play those the same with nothing done to either.
+//! Matches of ten minutes parted in five cases of sixteen, the first after 76 seconds:
+//! there the first number to differ was one kart's speed, by one unit in its last place
+//! (1.4e-17) a second into the match, which grew to 4e-8 in seventy seconds and then
+//! turned one bot's wheel the other way.
+//!
+//! That this is all there is to it was shown with a grid. A recording may ask (in its
+//! first row) that every kart is rounded to so many decimals after every tick, on both
+//! sides: at six decimals the differing bit is gone before a bot can steer by it, and all
+//! sixteen matches were the same for their ten minutes, compared no less strictly than
+//! the others. [`how_long_recordings_agree`] plays such recordings from any folder.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
@@ -22,6 +41,8 @@ use innerkarts_sim::game::{ConnId, Game, GameConfig};
 use innerkarts_sim::js;
 use innerkarts_sim::net::net;
 use innerkarts_sim::rng::Rng;
+use innerkarts_sim::setup::Level;
+use innerkarts_sim::team::PerTeam;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -50,6 +71,13 @@ struct Options {
     flag_return_seconds: f64,
     always_run: bool,
     items: Option<Vec<innerkarts_sim::rules::Weapon>>,
+    /// The recordings without bots leave these three out.
+    #[serde(default)]
+    bots: bool,
+    #[serde(default)]
+    bot_count: Option<u32>,
+    #[serde(default)]
+    bot_level: PerTeam<Level>,
 }
 
 impl Options {
@@ -58,7 +86,9 @@ impl Options {
             team_size: self.team_size,
             cap_limit: self.cap_limit,
             match_seconds: self.match_seconds,
-            bots: false,
+            bots: self.bots,
+            bot_count: self.bot_count,
+            bot_level: self.bot_level,
             countdown_seconds: self.countdown_seconds,
             overtime_seconds: self.overtime_seconds,
             flag_return_seconds: self.flag_return_seconds,
@@ -69,6 +99,14 @@ impl Options {
             ..GameConfig::default()
         }
     }
+}
+
+/// What a recording's first row says of how it was played, after the options and the seed.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct How {
+    /// The decimals every kart is rounded to after every tick.
+    grid: Option<i32>,
 }
 
 /// The largest difference between a number here and in the recording, and where.
@@ -138,7 +176,7 @@ fn agree(got: &Value, want: &Value, path: &str, worst: &mut Worst) -> Result<(),
 }
 
 /// Everything in a snapshot that is a whole number, as one line: `digestText` of
-/// `tools/export/golden/transcript.mjs`. Change both or neither.
+/// `tools/export/digest.mjs`. Change both or neither.
 fn digest_text(m: &Value) -> String {
     fn show(v: &Value) -> String {
         match v {
@@ -226,11 +264,20 @@ fn hash(seed: u32, text: &str) -> u32 {
 
 const FNV: u32 = 2_166_136_261;
 
+/// Where a replay stopped agreeing with its recording.
+#[derive(Debug)]
+struct Parted {
+    row: usize,
+    ticks: u64,
+    what: String,
+}
+
 struct Replay {
-    label: String,
     game: Game,
     now: f64,
     ticks: u64,
+    /// Ten to the number of decimals each kart is rounded to after every tick.
+    grid: Option<f64>,
     /// What the game has sent and no row has accounted for yet, in the order it was sent.
     sent: VecDeque<(u64, Value)>,
     /// The snapshot each socket got last.
@@ -243,32 +290,55 @@ struct Replay {
 impl Replay {
     fn collect(&mut self) {
         for (conn, frame) in self.game.drain_outbox() {
-            let frame = serde_json::from_str(&frame).unwrap_or_else(|error| {
-                panic!("{}: sent what is not JSON ({error}): {frame}", self.label)
-            });
+            let frame = serde_json::from_str(&frame)
+                .unwrap_or_else(|error| panic!("sent what is not JSON ({error}): {frame}"));
             self.sent.push_back((conn.0, frame));
         }
     }
 
-    fn fail(&self, row: usize, what: &str) -> ! {
-        panic!(
-            "{} row {row}, tick {} ({:.2} s): {what}",
-            self.label,
-            self.ticks,
-            self.ticks as f64 * net().step
-        )
+    fn tick(&mut self, count: u64) {
+        for _ in 0..count {
+            self.now += net().tick_ms;
+            self.ticks += 1;
+            self.game.tick(self.now);
+            if let Some(grid) = self.grid {
+                let mut lab = self.game.lab();
+                for id in lab.drivers() {
+                    let k = lab.kart_mut(id);
+                    // Whatever comes out of a sine, a cosine or an arc tangent, directly
+                    // or by way of the others: `DRIFTING` of the recorder.
+                    for v in [
+                        &mut k.x,
+                        &mut k.y,
+                        &mut k.z,
+                        &mut k.yaw,
+                        &mut k.vx,
+                        &mut k.vy,
+                        &mut k.vz,
+                        &mut k.speed,
+                        &mut k.corner,
+                        &mut k.pitch,
+                        &mut k.roll,
+                        &mut k.pitch_v,
+                        &mut k.roll_v,
+                        &mut k.dip,
+                    ] {
+                        *v = js::round(*v * grid) / grid;
+                    }
+                }
+            }
+        }
     }
 
     /// One row of the recording.
-    fn row(&mut self, index: usize, row: &[Value]) {
+    fn row(&mut self, row: &[Value]) -> Result<(), String> {
         let conn = || ConnId(row[1].as_u64().expect("a socket's number"));
         let kind = row[0].as_str().expect("a row starts with its kind");
         let acts = !matches!(kind, "got" | "snaps" | "whole" | "congest");
         if acts && let Some((to, frame)) = self.sent.front() {
-            self.fail(
-                index,
-                &format!("JavaScript sent nothing more, but socket {to} got {frame}"),
-            );
+            return Err(format!(
+                "JavaScript sent nothing more, but socket {to} got {frame}"
+            ));
         }
         match kind {
             "connect" => self.game.connect(conn()),
@@ -283,13 +353,8 @@ impl Replay {
                 let text = json!({ "t": "input", "q": row[2], "s": row[3], "n": row[4], "throttle": row[5], "steer": row[6] });
                 self.game.receive(conn(), &text.to_string(), self.now);
             }
-            "tick" => {
-                for _ in 0..row[1].as_u64().expect("a number of ticks") {
-                    self.now += net().tick_ms;
-                    self.ticks += 1;
-                    self.game.tick(self.now);
-                }
-            }
+            "tick" => self.tick(row[1].as_u64().expect("a number of ticks")),
+            "quiet" => return self.quiet(row),
             "got" => {
                 let to: Vec<u64> = match &row[1] {
                     Value::Array(list) => list.iter().filter_map(Value::as_u64).collect(),
@@ -297,51 +362,59 @@ impl Replay {
                 };
                 for want_to in to {
                     let Some((to, frame)) = self.sent.pop_front() else {
-                        self.fail(
-                            index,
-                            &format!(
-                                "nothing sent here, JavaScript sent socket {want_to} {}",
-                                row[2]
-                            ),
-                        );
+                        return Err(format!(
+                            "nothing sent here, JavaScript sent socket {want_to} {}",
+                            row[2]
+                        ));
                     };
                     if to != want_to {
-                        self.fail(
-                            index,
-                            &format!(
-                                "socket {to} got {frame}, in JavaScript socket {want_to} got {}",
-                                row[2]
-                            ),
-                        );
+                        return Err(format!(
+                            "socket {to} got {frame}, in JavaScript socket {want_to} got {}",
+                            row[2]
+                        ));
                     }
-                    if let Err(what) = agree(&frame, &row[2], "", &mut self.worst) {
-                        self.fail(index, &format!("to socket {to}: {what}"));
-                    }
+                    agree(&frame, &row[2], "", &mut self.worst)
+                        .map_err(|what| format!("to socket {to}: {what}"))?;
                     self.compared[0] += 1;
                 }
             }
-            "snaps" => self.snaps(index, row),
+            "snaps" => {
+                let none = json!([]);
+                let events = row.get(2).unwrap_or(&none);
+                let (all, texts) = self.snaps(events, row.get(3))?;
+                if Some(u64::from(all)) != row[1].as_u64() {
+                    return Err(format!(
+                        "the whole numbers of {} snapshots differ from the JavaScript's. Here they are\n{}\n  (per player: id, hp, flags, weapon, ammo, respawn, pickup)",
+                        texts.len(),
+                        texts.join("\n")
+                    ));
+                }
+            }
             "whole" => {
                 let to = row[1].as_u64().expect("a socket's number");
                 let Some(frame) = self.snapshots.get(&to) else {
-                    self.fail(index, &format!("socket {to} got no snapshot"));
+                    return Err(format!("socket {to} got no snapshot"));
                 };
-                if let Err(what) = agree(frame, &row[2], "", &mut self.worst) {
-                    self.fail(index, &format!("snapshot to socket {to}: {what}"));
-                }
+                agree(frame, &row[2], "", &mut self.worst)
+                    .map_err(|what| format!("snapshot to socket {to}: {what}"))?;
                 self.compared[2] += 1;
             }
-            other => panic!("{}: a row of kind {other:?}", self.label),
+            other => panic!("a row of kind {other:?}"),
         }
         if acts {
             self.collect();
         }
+        Ok(())
     }
 
-    /// The snapshots of one tick: a checksum over all of them, and their events in full.
-    fn snaps(&mut self, index: usize, row: &[Value]) {
-        let none = json!([]);
-        let events = row.get(2).unwrap_or(&none);
+    /// The snapshots of one tick, taken off what was sent: the checksum over all of them
+    /// and what went into it. Their events must be `events`, or what `others` holds for
+    /// a socket that had some catching up to do.
+    fn snaps(
+        &mut self,
+        events: &Value,
+        others: Option<&Value>,
+    ) -> Result<(u32, Vec<String>), String> {
         let mut all = FNV;
         let mut texts = Vec::new();
         self.snapshots.clear();
@@ -355,88 +428,121 @@ impl Replay {
             };
             let text = digest_text(&frame);
             all = hash(all, &format!("{to}:{};", hash(FNV, &text)));
-            let want = row
-                .get(3)
+            let want = others
                 .and_then(|others| others.get(to.to_string()))
                 .unwrap_or(events);
-            if let Err(what) = agree(&frame["e"], want, "e", &mut self.worst) {
-                self.fail(
-                    index,
-                    &format!(
-                        "events to socket {to}: {what}\n  here       {}\n  JavaScript {want}",
-                        frame["e"]
-                    ),
-                );
-            }
+            agree(&frame["e"], want, "e", &mut self.worst).map_err(|what| {
+                format!(
+                    "events to socket {to}: {what}\n  here       {}\n  JavaScript {want}",
+                    frame["e"]
+                )
+            })?;
             texts.push(format!("  socket {to}: {text}"));
             self.snapshots.insert(to, frame);
             self.compared[1] += 1;
         }
-        if Some(u64::from(all)) != row[1].as_u64() {
-            self.fail(
-                index,
-                &format!(
-                    "the whole numbers of {} snapshots differ from the JavaScript's. Here they are\n{}\n  (per player: id, hp, flags, weapon, ammo, respawn, pickup)",
-                    texts.len(),
-                    texts.join("\n")
-                ),
-            );
+        Ok((all, texts))
+    }
+
+    /// `["quiet", n, k, d]`: n times over, k ticks and then snapshots in which nothing
+    /// happened. `d` is a checksum over the checksums that n "snaps" rows would carry.
+    fn quiet(&mut self, row: &[Value]) -> Result<(), String> {
+        let [n, k] = [1, 2].map(|i| row[i].as_u64().expect("a count"));
+        let (mut all, from) = (FNV, self.ticks);
+        for _ in 0..n {
+            self.tick(k);
+            self.collect();
+            let (one, _) = self.snaps(&json!([]), None)?;
+            if let Some((to, frame)) = self.sent.front() {
+                return Err(format!(
+                    "JavaScript sent only snapshots, but socket {to} got {frame}"
+                ));
+            }
+            all = hash(all, &format!("{one},"));
         }
+        if Some(u64::from(all)) == row[3].as_u64() {
+            return Ok(());
+        }
+        Err(format!(
+            "the whole numbers of some snapshot since tick {from} differ from the JavaScript's"
+        ))
     }
 }
 
-fn replay(name: &str) {
-    for arena_name in Arena::NAMES {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/golden")
-            .join(format!("transcript-{name}-{arena_name}.json"));
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-            panic!(
-                "{}: {error}. Run `node tools/export-golden.mjs`.",
-                path.display()
-            )
-        });
-        let recording: Recording = serde_json::from_str(&text)
-            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        assert_eq!(recording.arena, arena_name);
-        assert_eq!(recording.suite, format!("transcript-{name}"));
-
-        let first = &recording.script[0];
-        assert_eq!(first[0], "game", "a recording starts with its game");
-        let options: Options =
-            serde_json::from_value(first[1].clone()).expect("the game's options");
-        let seed = first[2].as_u64().expect("a seed") as u32;
-        let arena = Arena::named(arena_name).expect("a listed arena");
-        let mut replay = Replay {
-            label: format!("{name} on {arena_name}"),
-            game: Game::new(options.config(), arena, Rng::from_seed(seed), START),
-            now: START,
-            ticks: 0,
-            sent: VecDeque::new(),
-            snapshots: BTreeMap::new(),
-            worst: Worst::default(),
-            compared: [0; 3],
-        };
-        for (index, row) in recording.script.iter().enumerate().skip(1) {
-            replay.row(index, row);
+/// Plays a recording until it ends or the game sends something else than was recorded.
+fn play(recording: &Recording) -> (Replay, Result<(), Parted>) {
+    let first = &recording.script[0];
+    assert_eq!(first[0], "game", "a recording starts with its game");
+    let options: Options = serde_json::from_value(first[1].clone()).expect("the game's options");
+    let seed = first[2].as_u64().expect("a seed") as u32;
+    let how: How = first.get(3).map_or_else(How::default, |how| {
+        serde_json::from_value(how.clone()).expect("how the recording was played")
+    });
+    let arena = Arena::named(&recording.arena).expect("a listed arena");
+    let mut replay = Replay {
+        game: Game::new(options.config(), arena, Rng::from_seed(seed), START),
+        now: START,
+        ticks: 0,
+        grid: how.grid.map(|digits| 10f64.powi(digits)),
+        sent: VecDeque::new(),
+        snapshots: BTreeMap::new(),
+        worst: Worst::default(),
+        compared: [0; 3],
+    };
+    replay.collect();
+    for (index, row) in recording.script.iter().enumerate().skip(1) {
+        if let Err(what) = replay.row(row) {
+            let parted = Parted {
+                row: index,
+                ticks: replay.ticks,
+                what,
+            };
+            return (replay, Err(parted));
         }
-        assert!(
-            replay.sent.is_empty(),
-            "{}: more was sent than JavaScript sent",
-            replay.label
-        );
+    }
+    assert!(replay.sent.is_empty(), "more was sent than JavaScript sent");
+    (replay, Ok(()))
+}
+
+fn load(directory: &std::path::Path, name: &str, arena: &str) -> Recording {
+    let path = directory.join(format!("transcript-{name}-{arena}.json"));
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let recording: Recording =
+        serde_json::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert_eq!(recording.arena, arena);
+    assert_eq!(recording.suite, format!("transcript-{name}"));
+    recording
+}
+
+fn golden() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
+}
+
+fn seconds(ticks: u64) -> f64 {
+    ticks as f64 * net().step
+}
+
+fn replay(name: &str) {
+    for arena in Arena::NAMES {
+        let label = format!("{name} on {arena}");
+        let (replay, outcome) = play(&load(&golden(), name, arena));
+        if let Err(Parted { row, ticks, what }) = outcome {
+            panic!(
+                "{label} row {row}, tick {ticks} ({:.2} s): {what}",
+                seconds(ticks)
+            );
+        }
         let [messages, snapshots, whole] = replay.compared;
         println!(
-            "{}: {:.0} s, {messages} messages, {snapshots} snapshots ({whole} in full). Largest difference {:e} ({})",
-            replay.label,
-            replay.ticks as f64 * net().step,
+            "{label}: {:.0} s, {messages} messages, {snapshots} snapshots ({whole} in full). Largest difference {:e} ({})",
+            seconds(replay.ticks),
             replay.worst.gap,
             replay.worst.at,
         );
         assert!(
             messages > 20 && snapshots > 1000 && whole > 5,
-            "{}: compared too little",
-            replay.label
+            "{label}: compared too little"
         );
     }
 }
@@ -459,4 +565,44 @@ fn a_lone_driver_captures_the_flag_as_on_the_javascript_server() {
 #[test]
 fn coming_going_and_nonsense_are_handled_as_on_the_javascript_server() {
     replay("lobby");
+}
+
+#[test]
+fn four_bots_a_side_play_the_match_they_play_on_the_javascript_server() {
+    replay("skirmish");
+}
+
+#[test]
+fn bots_make_way_for_people_as_on_the_javascript_server() {
+    replay("room");
+}
+
+/// Recordings from somewhere else than `tests/golden`, played as far as they agree, to
+/// look into where and why a long match parts from the JavaScript's:
+/// `TRANSCRIPTS=<directory> NAMES=marathon-s1,marathon-s2 cargo test --test transcript -- --ignored --nocapture`.
+/// `tools/export/retired/transcript-bots.mjs` says how to make them.
+#[test]
+#[ignore = "needs recordings made by tools/export/retired/transcript-bots.mjs"]
+fn how_long_recordings_agree() {
+    let directory = PathBuf::from(std::env::var("TRANSCRIPTS").expect("TRANSCRIPTS"));
+    let names = std::env::var("NAMES").unwrap_or_else(|_| "skirmish,room".to_owned());
+    for name in names.split(',') {
+        for arena in Arena::NAMES {
+            let (replay, outcome) = play(&load(&directory, name, arena));
+            let [messages, snapshots, whole] = replay.compared;
+            println!(
+                "{name} on {arena}: {messages} messages, {snapshots} snapshots ({whole} in full). Largest difference {:e} ({})",
+                replay.worst.gap, replay.worst.at,
+            );
+            match outcome {
+                Ok(()) => println!("  agrees to the end, {:.2} s", seconds(replay.ticks)),
+                Err(Parted { row, ticks, what }) => {
+                    println!(
+                        "  parts at row {row}, tick {ticks} ({:.2} s): {what}",
+                        seconds(ticks)
+                    );
+                }
+            }
+        }
+    }
 }

@@ -1,31 +1,36 @@
-//! The game's side of the bots: how many there should be, and the one place per tick where
-//! a bot's hands are put on the wheel.
+//! The game's side of the bots: how many there should be, what they are shown of the
+//! match, and the one place per tick where a bot's hands are put on the wheel.
 //!
-//! **The brains are not ported yet.** [`Brain`] and [`Plan`] stand where `BotBrain` and
-//! `TeamPlan` of `server/bots.js` will plug in, and until they do [`BRAINS_PORTED`] keeps
-//! [`Game::balance_bots`] from hiring anyone: a game configured with bots has none.
-//! Everything around them is already the JavaScript's: how many bots each side is owed,
-//! which leave first when a human arrives, how a team is chosen with bots in mind, the
-//! `bot` flag of the scoreboard, and the rhythm in which bots think.
+//! The brains themselves are [`crate::bots`]. A game owns one [`Bots`] and makes the calls
+//! `server/game.js` makes, where it makes them: every roll of the dice is the game's own
+//! [`Rng`], so the order of these calls decides whether a match played from a seed is the
+//! match the JavaScript plays from it (`tests/transcript.rs` holds it to that).
 //!
-//! To plug the brains in: give [`Brain`] and [`Plan`] their real insides (or replace them
-//! with the types of `crate::bots`), make [`Brain::think`] and [`Plan::update`] take the
-//! view of the game they need, and set [`BRAINS_PORTED`]. A brain is taken out of its
-//! player while it thinks (see [`Game::bot_input`]), so it can be handed the whole game.
+//! # How a bot looks at the game
+//!
+//! The bots read the match through [`crate::bots::World`], which [`Field`] implements: a
+//! view of everything in a [`Game`] but its bots and its dice, borrowed field by field by
+//! [`Game::bots_and_field`]. So a brain can be handed the live match to look at, the dice
+//! to roll and itself to change, all at once and with nothing taken out of the game or
+//! copied. What a bot then asks for (a press, a release, giving up) comes back as an
+//! [`Act`], which the game carries out once the view is gone and before the next bot
+//! thinks.
 
 use super::Game;
+use super::boxes::LootBox;
+use super::events::Cause;
+use super::flags::Flags;
+use super::phase::MatchClock;
 use super::player::Player;
+use super::shots::Shot;
+use super::traps::{Barrage, Trap, Turret};
+use crate::bots::{self, Act, Bots, Driver, DriverId, Hazard, World};
 use crate::garage::preset_look;
-use crate::js;
 use crate::net::net;
 use crate::physics::Input;
 use crate::rng::Rng;
-use crate::rules::{FlagState, rules};
-use crate::setup::Level;
+use crate::rules::{Phase, rules};
 use crate::team::{PerTeam, Team};
-
-/// Whether [`Brain`] can drive. While it cannot, no bot is created.
-pub(super) const BRAINS_PORTED: bool = false;
 
 /// The names bots take, first come first served (`BOT_NAMES`).
 const BOT_NAMES: [&str; 16] = [
@@ -33,114 +38,123 @@ const BOT_NAMES: [&str; 16] = [
     "Tempest", "Drizzle", "Haze", "Stratus", "Vortex", "Breeze", "Thunder",
 ];
 
-/// Stands in for `BotBrain` of `server/bots.js`: what decides where a bot steers and when
-/// it fires.
-#[derive(Debug)]
-pub(super) struct Brain {
-    /// How well it drives.
-    level: Level,
-}
-
-impl Brain {
-    /// `new BotBrain(game, player, level, pickStyle(styles of its teammates))`.
-    ///
-    /// The real one rolls dice here, and before the game picks the bot's kart: first
-    /// `pickStyle`, then the brain's own nerve and lane.
-    fn new(level: Level, _styles_on_the_team: &[&'static str]) -> Self {
-        Brain { level }
-    }
-
-    /// `brain.update(BOT_STEP, now)`: what the bot does with the wheel until it thinks
-    /// again. The real one also presses and releases the use button on the way.
-    fn think(&mut self, _dt: f64, _now: f64) -> Input {
-        let _ = self.level;
-        Input::STILL
-    }
-
-    /// `brain.reset()`: the kart was put back on the track.
-    pub fn reset(&mut self) {}
-
-    /// `brain.style.name`, which `pickStyle` reads to give a team different characters.
-    fn style_name(&self) -> &'static str {
-        "allround"
-    }
-
-    /// `brain.style.label`: the `st` of the scoreboard.
-    pub fn style_label(&self) -> &'static str {
-        "All-round"
-    }
-}
-
-/// A bot: its brain, and where it left the wheel.
-#[derive(Debug)]
+/// What marks a driver as a bot, and where it left the wheel. Its brain is with the
+/// game's [`Bots`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Bot {
-    /// Decides. Taken out while it thinks, so it can look at the whole game.
-    pub brain: Option<Brain>,
     /// The controls it chose last. Bots decide on every few ticks and hold in between.
     pub held: Option<Input>,
 }
 
-/// What a plan was last made for: the state and the carrier of both flags, and how many of
-/// the team are on the track. `TeamPlan.key`.
-type Situation = (FlagState, FlagState, u32, u32, usize);
-
-/// Stands in for `TeamPlan` of `server/bots.js`: who of a team's bots attacks and who
-/// defends.
-///
-/// One part of it is real already, because it shows even with no bot in the match: a plan
-/// is revised on a rhythm of its own, sooner when the flags change hands, and every
-/// revision rolls one die for the lanes it hands out. A match is only the same match as
-/// the JavaScript's if those dice are rolled here at the same moments.
-#[derive(Debug)]
-pub(super) struct Plan {
-    /// How well this team's bots drive (`levels[team]`).
-    pub level: Level,
-    /// When the plan is next revised (`plan.next`).
-    next: f64,
-    /// What the plan was last made for.
-    key: Option<Situation>,
+/// The match as bots see it: everything in a [`Game`] that [`World`] is asked about.
+pub(super) struct Field<'a> {
+    players: &'a [Player],
+    flags: &'a Flags,
+    score: PerTeam<u32>,
+    clock: &'a MatchClock,
+    boxes: &'a [LootBox],
+    shots: &'a [Shot],
+    traps: &'a [Trap],
+    turrets: &'a [Turret],
+    barrages: &'a [Barrage],
 }
 
-impl Plan {
-    /// `new TeamPlan(game, team, level)`.
-    pub fn new(level: Level) -> Self {
-        Plan {
-            level,
-            next: 0.0,
-            key: None,
+/// A driver's number, or nobody where the game writes 0.
+fn somebody(id: u32) -> Option<DriverId> {
+    (id != 0).then_some(id)
+}
+
+impl World for Field<'_> {
+    fn drivers(&self) -> impl Iterator<Item = Driver<'_>> {
+        self.players.iter().map(|p| Driver {
+            id: p.id,
+            team: p.team,
+            alive: p.alive,
+            kart: &p.kart,
+            hp: p.hp,
+            weapon: p.weapon,
+            running: p.acting(),
+            charging: p.charge.is_some(),
+            carrying: p.carrying.is_some(),
+            cooldown_until: p.cd_until,
+            shield_until: p.shield_until,
+            frozen_until: p.frozen_until,
+            kills: p.kills,
+            deaths: p.deaths,
+            captures: p.caps,
+            killed_by: somebody(p.killed_by),
+            last_attacker: somebody(p.last_attacker),
+        })
+    }
+
+    fn flag(&self, team: Team) -> bots::Flag {
+        let flag = &self.flags.of[team];
+        bots::Flag {
+            state: flag.state,
+            carrier: somebody(flag.carrier),
+            x: flag.x,
+            y: flag.y,
+            z: flag.z,
         }
     }
 
-    /// A new match: plan afresh at the first chance (`plan.next = 0`).
-    pub fn restart(&mut self) {
-        self.next = 0.0;
+    fn score(&self, team: Team) -> u32 {
+        self.score[team]
     }
 
-    /// Milliseconds before news of a flag registers, and between two revisions when there
-    /// is none: `react` and `plan` of `BOT_LEVELS`.
-    fn pace(&self) -> (f64, f64) {
-        match self.level {
-            Level::Easy => (750.0, 4000.0),
-            Level::Normal => (380.0, 1200.0),
-            Level::Hard => (170.0, 500.0),
-        }
+    fn phase(&self) -> Phase {
+        self.clock.phase
     }
 
-    /// `plan.update(now)`: hand out the jobs again, once it is time. The jobs themselves
-    /// wait for the brains.
-    fn update(&mut self, situation: Situation, now: f64, rng: &mut Rng) {
-        let (react, plan) = self.pace();
-        // Flag news is announced to everyone, so a plan can follow it after a short delay.
-        if self.key != Some(situation) {
-            self.key = Some(situation);
-            self.next = js::min(self.next, now + react);
-        }
-        if now < self.next {
-            return;
-        }
-        self.next = now + plan;
-        // `first`, the lane the team's free bots are spread out from.
-        rng.random();
+    fn match_ms(&self) -> f64 {
+        self.clock.match_ms
+    }
+
+    fn started_at(&self) -> f64 {
+        self.clock.start_t
+    }
+
+    fn boxes(&self) -> impl Iterator<Item = bots::LootBox> {
+        self.boxes.iter().map(|b| bots::LootBox {
+            x: b.at.x,
+            y: b.at.y,
+            z: b.at.z,
+            active: b.active,
+        })
+    }
+
+    fn shots(&self) -> impl Iterator<Item = bots::Shot> {
+        self.shots.iter().map(|shot| bots::Shot {
+            id: shot.id,
+            team: shot.team,
+            stuck: shot.stuck,
+            x: shot.flight.x,
+            z: shot.flight.z,
+            vx: shot.flight.vx,
+            vz: shot.flight.vz,
+        })
+    }
+
+    fn mines(&self) -> impl Iterator<Item = Hazard> {
+        let hazard = |trap: &Trap| Hazard {
+            team: trap.team,
+            x: trap.at[0],
+            z: trap.at[2],
+        };
+        self.traps.iter().map(hazard)
+    }
+
+    fn sentries(&self) -> impl Iterator<Item = Hazard> {
+        let hazard = |turret: &Turret| Hazard {
+            team: turret.team,
+            x: turret.at[0],
+            z: turret.at[2],
+        };
+        self.turrets.iter().map(hazard)
+    }
+
+    fn strikes(&self) -> impl Iterator<Item = Hazard> {
+        self.barrages.iter().map(Barrage::hazard)
     }
 }
 
@@ -201,58 +215,58 @@ impl Game {
                     self.remove_player(id, true, now);
                 }
             }
-            while bots.len() < want && BRAINS_PORTED {
-                bots.push(self.add_bot(team, &bots, now));
+            while bots.len() < want {
+                bots.push(self.add_bot(team, now));
             }
         }
     }
 
     /// Puts one more bot on a team and returns its id: the body of the loop in
-    /// `balanceBots`. The dice are rolled in the JavaScript's order: the brain's, the
-    /// kart's look, then the spawn's.
-    fn add_bot(&mut self, team: Team, teammates: &[u32], now: f64) -> u32 {
+    /// `balanceBots`. The dice are rolled in the JavaScript's order: the brain's (its
+    /// style, its nerve, its lane), the kart's look, then the spawn's.
+    fn add_bot(&mut self, team: Team, now: f64) -> u32 {
         let taken = |name: &str| self.players.iter().any(|p| p.name == name);
         let name = BOT_NAMES
             .iter()
             .find(|name| !taken(name))
             .map_or_else(|| format!("Bot{}", self.next_id), |name| (*name).to_owned());
         let id = self.take_id();
-        // `pickStyle` is told the styles already on the team.
-        let styles: Vec<_> = teammates
-            .iter()
-            .filter_map(|id| self.player(*id)?.bot.as_ref()?.brain.as_ref())
-            .map(Brain::style_name)
-            .collect();
-        let brain = Brain::new(self.plans[team].level, &styles);
+        self.bots.enlist(id, team, &mut self.rng);
         let karts = &rules().garage.presets;
         let look = karts
             .keys()
             .nth(self.rng.below(karts.len()))
             .map_or_else(Default::default, |kart| preset_look(kart));
         let mut bot = Player::new(id, name, team, look);
-        bot.bot = Some(Bot {
-            brain: Some(brain),
-            held: None,
-        });
+        bot.bot = Some(Bot::default());
         self.players.push(bot);
         self.send_looks(None, Some(id));
         self.spawn(self.players.len() - 1, now);
         id
     }
 
-    /// The jobs of each team's bots, revised before the karts move.
+    /// The game split three ways for a call into its bots: the bots, the match they look
+    /// at and the dice they roll.
+    fn bots_and_field(&mut self) -> (&mut Bots, Field<'_>, &mut Rng) {
+        let field = Field {
+            players: &self.players,
+            flags: &self.flags,
+            score: self.score,
+            clock: &self.phase,
+            boxes: &self.boxes,
+            shots: &self.shots,
+            traps: &self.traps,
+            turrets: &self.turrets,
+            barrages: &self.barrages,
+        };
+        (&mut self.bots, field, &mut self.rng)
+    }
+
+    /// The jobs of each team's bots, revised before the karts move: `plans[t].update`.
     pub(super) fn plan_teams(&mut self, now: f64) {
         for team in Team::ALL {
-            let (own, enemy) = (&self.flags.of[team], &self.flags.of[team.other()]);
-            let on_track = self.players.iter().filter(|p| p.alive && p.team == team);
-            let situation = (
-                own.state,
-                enemy.state,
-                own.carrier,
-                enemy.carrier,
-                on_track.count(),
-            );
-            self.plans[team].update(situation, now, &mut self.rng);
+            let (bots, field, rng) = self.bots_and_field();
+            bots.plan(&field, team, now, rng);
         }
     }
 
@@ -260,21 +274,24 @@ impl Game {
     ///
     /// A bot decides on every few ticks and holds the wheel where it left it in between.
     /// Their turns are spread out by their ids, so they do not all think in the same tick.
+    /// Whatever a bot asks for while it thinks is done here and now, so the next bot to
+    /// think in this tick already sees the shot or the wreck.
     pub(super) fn bot_input(&mut self, slot: usize, now: f64, driving: bool) -> Option<Input> {
-        let turn = self.ticks + u64::from(self.players[slot].id);
-        let thinks = turn % u64::from(net().bot_think_every) == 0;
-        let bot = self.players[slot].bot.as_mut()?;
+        let id = self.players[slot].id;
+        let turn = self.ticks + u64::from(id);
         if !driving {
-            bot.held = None;
-        } else if thinks {
-            // Out of the player while it thinks: this is where the real brain is handed
-            // the game to look at and to act on.
-            let mut brain = bot.brain.take();
-            let held = brain.as_mut().map(|brain| brain.think(net().bot_step, now));
-            let bot = self.players[slot].bot.as_mut()?;
-            bot.brain = brain;
-            bot.held = held;
+            self.players[slot].bot.as_mut()?.held = None;
+        } else if turn % u64::from(net().bot_think_every) == 0 {
+            let (bots, field, rng) = self.bots_and_field();
+            let thought = bots.think(&field, id, net().bot_step, now, rng);
+            match thought.act {
+                Some(Act::Press) => self.press(slot, 0.0, false, now),
+                Some(Act::Release) => self.release(slot, false, now),
+                Some(Act::GiveUp) => self.kill(slot, None, Cause::Reset, now),
+                None => {}
+            }
+            self.players[slot].bot.as_mut()?.held = Some(thought.input);
         }
-        self.players[slot].bot.as_ref()?.held
+        self.players[slot].bot?.held
     }
 }

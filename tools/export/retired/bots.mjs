@@ -3,8 +3,8 @@
 // out the work. Whole matches, think by think, are in brains.mjs.
 import * as map from '../../../shared/map.js';
 import { WEAPON_LIST } from '../../../shared/weapons.js';
-import { Recorder, seeded } from './recorder.mjs';
-import { place, short } from './karts.mjs';
+import { Recorder, seeded } from '../golden/recorder.mjs';
+import { place, short } from '../golden/karts.mjs';
 import { staged, withChance } from './stage.mjs';
 import * as bots from './bots-private.mjs';
 

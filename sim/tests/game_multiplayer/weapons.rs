@@ -503,3 +503,32 @@ fn a_mine_goes_off_when_the_body_touches_it_not_before() {
         assert!(!mine(2.9, 0.0) && !mine(0.0, 2.0));
     });
 }
+
+#[test]
+fn a_full_speed_ram_shatters_ice_once_across_different_contact_timings() {
+    in_each_arena(|arena| {
+        let mut d = Duel::new(arena);
+        let (red, blue) = (d.red, d.blue);
+        let (start, z) = Duel::straight(arena);
+        // Commands that take the kart up to full speed and through the ice.
+        let drive = net().ticks_in(1830.0);
+        for i in 0..40 {
+            d.put(red, Kart::new(start, 0.0, z, PI / 2.0));
+            let ice = start + 20.0 + f64::from(i) * 0.04;
+            d.put(blue, Kart::new(ice, 0.0, z, 0.0));
+            let now = d.now();
+            let mut lab = d.table.lab();
+            lab.set_hp(blue.id, 100.0);
+            lab.set_alive(blue.id, true);
+            lab.freeze(blue.id, 3000.0, now);
+            for j in 1..=drive {
+                d.input(red, drive * i + j);
+                d.tick(1);
+            }
+            assert_eq!(d.hp(blue), 0.0, "contact offset {i}");
+            assert_eq!(d.driver(blue).frozen_until, 0.0);
+            let shattered = d.heard(red, "shatter").len();
+            assert_eq!(shattered, i as usize + 1, "contact offset {i}");
+        }
+    });
+}

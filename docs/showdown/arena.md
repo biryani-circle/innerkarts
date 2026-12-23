@@ -44,7 +44,7 @@ One kart width is 2.72 world units, measured across the outside of the rear tire
 
 The server ticks 128 times a second and moves every kart by one step per tick. Browsers get an update after every second tick (rates and limits live in `shared/net.js`). The client sends one sequenced command per step, a frame's worth in one message, predicts each step and reconciles unacknowledged commands against its own snapshot. The server ignores client position reports. After 250 ms without fresh controls the kart coasts.
 
-Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and camera fit. In the local model, holding W for 1.25 seconds covers 12.61 units. Coasting for another two seconds brings the total to 30.88. The recordings do not establish the original game's exact acceleration.
+Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and camera fit. In the local model, holding W for 1.25 seconds covers 12.42 units at the game's 128 steps a second. Coasting for another two seconds brings the total to 30.79. The recordings do not establish the original game's exact acceleration.
 
 ## Combat and movement
 

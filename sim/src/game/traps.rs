@@ -16,7 +16,7 @@ use crate::team::Team;
 /// A mine lies this far behind the middle of the kart that dropped it.
 const DROP_BEHIND: f64 = 2.8;
 /// A mine nobody drove over is gone after this long, with a small puff this wide.
-const TRAP_LIFE_MS: f64 = 40000.0;
+pub(super) const TRAP_LIFE_MS: f64 = 40000.0;
 const FIZZLE_RADIUS: f64 = 1.5;
 /// A Fake Loot Box goes off where a real one would be collected.
 const BOX_REACH: f64 = 2.7;
@@ -30,7 +30,7 @@ pub(super) struct Trap {
     /// Its number in snapshots.
     pub id: u32,
     /// The id of the driver who dropped it.
-    owner: u32,
+    pub owner: u32,
     /// Whose side it is on.
     pub team: Team,
     /// Where it lies.
@@ -38,7 +38,7 @@ pub(super) struct Trap {
     /// From when it goes off.
     pub arm_at: f64,
     /// When it is gone if nobody set it off.
-    expire: f64,
+    pub expire: f64,
     /// A Fake Loot Box.
     pub decoy: bool,
 }
@@ -67,8 +67,22 @@ pub(super) struct Turret {
 pub(super) struct Barrage {
     owner: u32,
     team: Team,
+    /// Where the flare landed: the middle of the circle the rockets fall in.
+    x: f64,
+    z: f64,
     /// Where each rocket still to come lands and when, as `[x, y, z, ms]`, soonest first.
     drops: VecDeque<[f64; 4]>,
+}
+
+impl Barrage {
+    /// The circle to keep out of, as a bot is shown it.
+    pub fn hazard(&self) -> crate::bots::Hazard {
+        crate::bots::Hazard {
+            team: self.team,
+            x: self.x,
+            z: self.z,
+        }
+    }
 }
 
 impl Game {
@@ -238,9 +252,9 @@ impl Game {
     /// The flare landed: rockets fall on the ground around it, spread over the whole
     /// circle: `callStrike`. Browsers get every landing spot and time up front, so they
     /// can mark and draw them on time.
-    pub(super) fn call_strike(&mut self, flare: &Shot, now: f64) {
+    pub(super) fn call_strike(&mut self, at: [f64; 3], owner: u32, team: Team, now: f64) {
         let spec = &rules().weapons.strike;
-        let (fx, fy, fz) = (flare.flight.x, flare.flight.y, flare.flight.z);
+        let [fx, fy, fz] = at;
         let rockets = spec.rockets as usize;
         // 6.28 and not a full turn to the last digit: it is what the JavaScript multiplies
         // by, and the same dice must give the same spots.
@@ -280,8 +294,10 @@ impl Game {
             drops: drops.iter().copied().collect(),
         });
         self.barrages.push(Barrage {
-            owner: flare.owner,
-            team: flare.team,
+            owner,
+            team,
+            x: fx,
+            z: fz,
             drops,
         });
     }

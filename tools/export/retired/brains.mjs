@@ -27,7 +27,7 @@ import { BotBrain, TeamPlan } from '../../../server/bots.js';
 import { ARENA, boxSpots } from '../../../shared/map.js';
 import { TICK_MS } from '../../../shared/net.js';
 import { isLive } from '../../../shared/ctf.js';
-import { Recorder } from './recorder.mjs';
+import { Recorder } from '../golden/recorder.mjs';
 import { chance, driverRow, kartRow, worldRows } from './stage.mjs';
 
 const TEAMS = ['red', 'blue'];
@@ -145,7 +145,7 @@ export function recordMatch({ seed, seconds, red, blue, teamSize, precise = fals
 // The match that is checked in for each arena, as long as half a megabyte allows. Between
 // them the two play every level. Stormspire Isles is small and its match is all fights and
 // flags. Showdown is large: in the time there is, its bots find their way, arm themselves and
-// take up their posts, and little more. tools/bots-match.mjs records as long a match as you like.
+// take up their posts, and little more. bots-match.mjs records as long a match as you like.
 const MATCHES = {
   showdown: { seed: 11, seconds: 28, red: 'normal', blue: 'hard', teamSize: 2 },
   stormspire: { seed: 14, seconds: 17, red: 'easy', blue: 'hard', teamSize: 3 },

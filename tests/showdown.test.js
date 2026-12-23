@@ -17,7 +17,7 @@ import {
 import { W, FLAG_HEIGHT, DECK_HEIGHT } from '../shared/showdown.js';
 import { newKart, stepKart } from '../shared/physics.js';
 import { STEP } from '../shared/net.js';
-import { lineClear } from '../server/bots.js';
+import { lineClear } from './support/line-clear.js';
 import { buildShowdown, railChains } from '../public/js/showdown.js';
 
 const arena = ARENA === 'showdown' ? test : test.skip;

@@ -219,7 +219,7 @@ impl Game {
                 }
                 if shot.kind == ProjKind::Airstrike {
                     self.spark(shot, false);
-                    self.call_strike(shot, now);
+                    self.call_strike(shot.at(), shot.owner, shot.team, now);
                 }
                 return true;
             }

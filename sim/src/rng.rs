@@ -3,6 +3,12 @@
 //! Nothing in this crate rolls dice of its own. Whoever runs a game hands it one of these,
 //! so a match can be played again from its seed, in Rust or in JavaScript.
 
+/// The numbers of the generator: each step is `seed * MULTIPLIER + INCREMENT`, cut to 32
+/// bits, and what it shows is that seed as a fraction of all 2^32 of them.
+const MULTIPLIER: u32 = 1_664_525;
+const INCREMENT: u32 = 1_013_904_223;
+const RANGE: f64 = 4_294_967_296.0;
+
 /// The generator `server/simtest.js` puts in place of `Math.random` when it is given a
 /// SEED: `seed = (imul(seed, 1664525) + 1013904223) >>> 0`, then `seed / 2 ** 32`.
 ///
@@ -36,13 +42,27 @@ impl Rng {
         self.seed
     }
 
+    /// A generator whose next [`Rng::random`] is `value`, to within the 2^-32 between two
+    /// numbers it can give, and whose rolls after that follow from it. What a test puts
+    /// in place of `Math.random = () => value`.
+    pub const fn next_is(value: f64) -> Self {
+        // The generator's step run backwards from the seed that shows `value`. The
+        // multiplier is odd, so it has an inverse among the 32-bit numbers, and Newton's
+        // iteration doubles the bits of it that are right with each round: 3, 6, ... 48.
+        let mut inverse = MULTIPLIER;
+        let mut round = 0;
+        while round < 4 {
+            inverse = inverse.wrapping_mul(2u32.wrapping_sub(MULTIPLIER.wrapping_mul(inverse)));
+            round += 1;
+        }
+        let shown = (value * RANGE) as u32;
+        Self::from_seed(shown.wrapping_sub(INCREMENT).wrapping_mul(inverse))
+    }
+
     /// `Math.random()`: at least 0 and less than 1.
     pub fn random(&mut self) -> f64 {
-        self.seed = self
-            .seed
-            .wrapping_mul(1_664_525)
-            .wrapping_add(1_013_904_223);
-        f64::from(self.seed) / 4_294_967_296.0
+        self.seed = self.seed.wrapping_mul(MULTIPLIER).wrapping_add(INCREMENT);
+        f64::from(self.seed) / RANGE
     }
 
     /// `Math.floor(Math.random() * count)`: a place in a list that long.
@@ -65,6 +85,16 @@ mod tests {
             assert!(rng.below(3) < 3);
         }
         assert_eq!(rng.below(0), 0);
+    }
+
+    #[test]
+    fn the_next_roll_can_be_chosen() {
+        for value in [0.0, 0.25, 0.5, 0.999, 1.0 / 3.0] {
+            let mut rng = Rng::next_is(value);
+            let rolled = rng.random();
+            assert!((rolled - value).abs() < 1.0 / RANGE, "{rolled} for {value}");
+            assert!(rolled <= value);
+        }
     }
 
     #[test]

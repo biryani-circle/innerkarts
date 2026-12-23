@@ -1,6 +1,6 @@
 //! The fingerprint of the rules and maps that the server and the browser must agree on.
 //!
-//! `server/build.js` in Rust. The browser's scripts carry the fingerprint the page was
+//! The browser's scripts carry the fingerprint the page was
 //! served with, and `welcome` carries the one the server runs. When they differ the
 //! browser reloads, so nobody predicts their kart with rules the server no longer plays by.
 
@@ -17,10 +17,10 @@ const LENGTH: usize = 12;
 /// Reads the fingerprint of the scripts in `shared`, the directory of that name.
 ///
 /// It is the start of a SHA-1 over every `*.js` file there, in the order of their names:
-/// each file's name, then its bytes. That is what `readBuild()` computes, and the two must
-/// agree, since a page served by this server may talk to a Node one and the other way
-/// round. JavaScript sorts names by UTF-16 code unit and this sorts them by byte, which is
-/// the same order for the plain names these files have.
+/// each file's name, then its bytes. The Node tests compute the same in JavaScript
+/// (`tests/support/build.js`) and expect this server to report it. JavaScript sorts names
+/// by UTF-16 code unit and this sorts them by byte, which is the same order for the plain
+/// names these files have.
 pub fn read_build(shared: &Path) -> io::Result<String> {
     let mut names = Vec::new();
     for entry in fs::read_dir(shared)? {
@@ -48,7 +48,6 @@ pub fn read_build(shared: &Path) -> io::Result<String> {
 mod tests {
     use super::*;
     use crate::testing::{TempDir, repository};
-    use std::process::Command;
 
     #[test]
     fn hashes_names_and_bytes_in_name_order() {
@@ -56,15 +55,10 @@ mod tests {
         dir.write("b.js", "two");
         dir.write("a.js", "one");
         dir.write("notes.txt", "not a script");
-        // sha1("a.js" + "one" + "b.js" + "two")
-        let mut hash = Sha1::new();
-        hash.update(b"a.jsoneb.jstwo");
-        let expected: String = hash
-            .finalize()
-            .iter()
-            .take(6)
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        // The first twelve digits of sha1("a.js" + "one" + "b.js" + "two"), as Node's
+        // crypto module gives them. The Node tests compare the fingerprint this server
+        // reports with their own reading of shared/ (tests/support/build.js).
+        let expected = "b8ddc0559da7";
         assert_eq!(read_build(dir.path()).unwrap(), expected);
 
         dir.write("a.js", "changed");
@@ -77,24 +71,9 @@ mod tests {
     }
 
     #[test]
-    fn agrees_with_node_on_this_repository() {
-        let root = repository();
-        let node = Command::new("node")
-            .current_dir(&root)
-            .args([
-                "--input-type=module",
-                "-e",
-                "import { readBuild } from './server/build.js'; process.stdout.write(readBuild());",
-            ])
-            .output()
-            .expect("node has to be installed to compare fingerprints");
-        assert!(
-            node.status.success(),
-            "{}",
-            String::from_utf8_lossy(&node.stderr)
-        );
-        let ours = read_build(&root.join("shared")).unwrap();
-        assert_eq!(ours, String::from_utf8(node.stdout).unwrap());
+    fn this_repository_has_a_fingerprint() {
+        let ours = read_build(&repository().join("shared")).unwrap();
         assert_eq!(ours.len(), LENGTH);
+        assert!(ours.bytes().all(|c| c.is_ascii_hexdigit()));
     }
 }

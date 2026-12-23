@@ -49,7 +49,7 @@ fn splash_falls_off_and_cannot_pass_through_a_divider() {
         [92.0, 1.0, -4.0],
         red.id,
         Team::Red,
-        wide,
+        &wide,
         Cause::Heavy,
         None,
         now,

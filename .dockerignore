@@ -1,3 +1,24 @@
-node_modules
+# The Dockerfile copies what it needs by name: Cargo.toml, Cargo.lock, sim/Cargo.toml,
+# sim/src, sim/data, server/Cargo.toml, server/src, package.json, package-lock.json,
+# public and shared. Everything below only makes the upload to the builder smaller.
 .git
+.gitignore
+.DS_Store
+**/.DS_Store
+
+# Built or installed inside the image
+target
+node_modules
+
+# Tests and their recordings
+tests
+sim/tests
+
+# Documentation, tools and the recording extension
+docs
+tools
+extension
+README.md
+*.zip
+*.csv
 *.log

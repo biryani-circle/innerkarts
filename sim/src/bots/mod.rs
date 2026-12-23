@@ -14,7 +14,7 @@
 //! |-----------------------------------------------|---------------------|
 //! | `new TeamPlan(...)` for both teams            | [`Bots::new`]       |
 //! | `new BotBrain(..., pickStyle(...))`           | [`Bots::enlist`]    |
-//! | removing a bot                                | [`Bots::dismiss`]   |
+//! | removing a player, bot or not                 | [`Bots::dismiss`]   |
 //! | `p.brain.reset()` in `spawn`                  | [`Bots::respawn`]   |
 //! | `plans[t].next = 0` in `resetMatch`           | [`Bots::restart`]   |
 //! | `plans[t].update(now)` each live tick         | [`Bots::plan`]      |
@@ -112,9 +112,17 @@ impl Bots {
         style
     }
 
-    /// Forgets a bot that has left the game.
+    /// Forgets a driver who has left the game: its brain if it was a bot, where either
+    /// team last saw it, and every bot's note of having noticed it. The game calls this
+    /// for everyone who leaves, human or bot, so that a server that runs for weeks keeps
+    /// nothing of the thousands who passed through.
     pub fn dismiss(&mut self, id: DriverId) {
         self.brains.remove(&id);
+        self.plans.red.trails.remove(&id);
+        self.plans.blue.trails.remove(&id);
+        for brain in self.brains.values_mut() {
+            brain.forget(id);
+        }
     }
 
     /// A bot starts a new life: `p.brain.reset()`. Draws once, for its lane.

@@ -8,10 +8,10 @@
 use super::Game;
 use super::events::{Cause, Event};
 use super::messages::{Drive, Fire, Inbound};
-use super::player::{Command, Queued, Trigger};
+use super::player::{Command, Player, Queued, Trigger};
 use crate::js;
 use crate::net::net;
-use crate::physics::{Input, collide_all, ramming, step_kart};
+use crate::physics::{Input, Stood, collide_karts, ramming, step_kart};
 use crate::rules::rules;
 use crate::team::Team;
 
@@ -161,14 +161,16 @@ impl Game {
     /// One step for every kart, then what touching each other does to them: `moveKarts`.
     pub(super) fn move_karts(&mut self, now: f64, playing: bool) {
         let step = net().step;
-        // Everyone's controls first: a bot that fires while it thinks can wreck a kart
-        // that has not moved yet, and that kart then stays where it was.
+        // Who is on the track is settled first, and then everyone's controls, before any
+        // kart moves. A bot that fires while it thinks can wreck a kart further down the
+        // list: that kart is still asked for its controls (a bot still thinks, a human's
+        // queue still moves on), as in the JavaScript, and then stays where it was.
         let mut steering = std::mem::take(&mut self.steering);
         steering.clear();
-        for slot in 0..self.players.len() {
-            if self.players[slot].alive {
-                steering.push((slot, self.input_for(slot, now, playing)));
-            }
+        let on_track = |(slot, p): (usize, &Player)| p.alive.then_some((slot, Input::STILL));
+        steering.extend(self.players.iter().enumerate().filter_map(on_track));
+        for (slot, input) in &mut steering {
+            *input = self.input_for(*slot, now, playing);
         }
         for &(slot, input) in &steering {
             let p = &mut self.players[slot];
@@ -181,26 +183,32 @@ impl Game {
         if playing {
             self.update_contacts(now);
         }
-        // Karts of one team bump into each other. So do enemies, unless one of them has
-        // spikes or a star and runs the other over instead. Two small lists a tick: the
-        // karts have to be borrowed all at once, and the test must not borrow them again.
-        let sides: Vec<(Team, bool)> = self
-            .players
-            .iter()
-            .filter(|p| p.alive)
-            .map(|p| (p.team, ramming(&p.kart)))
-            .collect();
-        let mut karts: Vec<_> = self
-            .players
-            .iter_mut()
-            .filter(|p| p.alive)
-            .map(|p| &mut p.kart)
-            .collect();
-        let bumps = |a: usize, b: usize| {
-            let ((team_a, rams_a), (team_b, rams_b)) = (sides[a], sides[b]);
-            team_a == team_b || !(rams_a || rams_b)
-        };
-        collide_all(self.arena, &mut karts, bumps, step);
+        self.bump_karts(step);
+    }
+
+    /// Karts that touch push each other apart: `collideAll`, as [`collide_all`] does it.
+    ///
+    /// Each gives way to the others as they stood before anyone was moved. Karts of one
+    /// team bump into each other. So do enemies, unless one of them has spikes or a star
+    /// and runs the other over instead.
+    ///
+    /// [`collide_all`]: crate::physics::collide_all
+    fn bump_karts(&mut self, step: f64) {
+        let mut stood = std::mem::take(&mut self.stood);
+        stood.clear();
+        let on_track = |p: &&Player| p.alive;
+        let standing = |p: &Player| (Stood::from(&p.kart), p.team, ramming(&p.kart));
+        stood.extend(self.players.iter().filter(on_track).map(standing));
+        let karts = self.players.iter_mut().filter(|p| p.alive);
+        for (i, p) in karts.enumerate() {
+            let (_, team, rams) = stood[i];
+            let bumps = |&(j, &(_, other, other_rams)): &(usize, &(Stood, Team, bool))| {
+                j != i && (team == other || !(rams || other_rams))
+            };
+            let others = stood.iter().enumerate().filter(bumps).map(|(_, o)| o.0);
+            collide_karts(self.arena, &mut p.kart, others, step);
+        }
+        self.stood = stood;
     }
 
     /// What steers a kart in this tick: `inputFor`. Nobody drives outside a match or on

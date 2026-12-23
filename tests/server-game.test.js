@@ -1,21 +1,20 @@
 // The whole way through the Rust server: a driver joins over a real WebSocket, drives out
 // to the other flag, shoots on the way, brings the flag home and wins the match.
 //
-// What it sends is a recording (sim/tests/golden/transcript-solo-*.json, see
-// tools/export/golden/transcript.mjs) of that same session played on the JavaScript
-// server. So this also checks that the binary answers as server/game.js did: every message,
-// every event, and the whole numbers of every snapshot.
+// What it sends is a recording (sim/tests/golden/transcript-solo-*.json, written down by
+// tools/export/retired/transcript.mjs) of that same session played on the retired
+// JavaScript server. So this also checks that the binary still answers as that one did:
+// every message, every event, and the whole numbers of every snapshot.
 //
 // It runs on the manual clock, with one socket that both drives and steps the time, so the
-// order of everything is certain. See tests/support/rust-server.js for how the binary is
-// found (it is not built implicitly).
+// order of everything is certain.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ARENA } from '../shared/map.js';
-import { digest } from '../tools/export/golden/transcript.mjs';
-import { needsRustServer, startRustServer, connect, ROOT } from './support/rust-server.js';
+import { digest } from '../tools/export/digest.mjs';
+import { startRustServer, connect, ROOT } from './support/rust-server.js';
 
 const EPOCH = 1_700_000_000_000; // MANUAL_EPOCH_MS in server/src/clock.rs
 const RECORDED_AT = 1e9; // where a recording's clock starts
@@ -33,7 +32,6 @@ function same(got, want, where = '') {
 }
 
 test('rust server: a driver joins, drives, shoots, captures the flag and wins, as on the JavaScript server', async (t) => {
-  if (needsRustServer(t)) return;
   const file = path.join(ROOT, `sim/tests/golden/transcript-solo-${ARENA}.json`);
   const { script } = JSON.parse(fs.readFileSync(file, 'utf8'));
   const [, options, seed] = script[0];

@@ -54,7 +54,7 @@
 //! * `flags`, `phase`: the two flags, and the life of a match.
 //! * `boxes`: loot.
 //! * `snapshot`, `events`, `wire`: what goes out.
-//! * `bots`: where the bots' brains will plug in.
+//! * `bots`: how many bots there are, what they see of the match and when they think.
 //!
 //! Drivers are kept in the order they joined and named by their **slot**, their place in
 //! that order. A slot stays good for as long as nobody joins or leaves, which never
@@ -91,13 +91,13 @@ pub use events::{Cause, Event, FlagNews, ShotInfo, Winner};
 pub use outbox::{ConnId, Frame, Outbox};
 
 use crate::arena::{Arena, kill_y};
+use crate::bots::Bots;
 use crate::js;
 use crate::net::net;
-use crate::physics::Input;
+use crate::physics::{Input, Stood};
 use crate::rng::Rng;
 use crate::rules::{Weapon, rules};
 use crate::team::{PerTeam, Team};
-use bots::Plan;
 use boxes::LootBox;
 use flags::Flags;
 use phase::MatchClock;
@@ -175,12 +175,14 @@ pub struct Game {
     volleys: Vec<Volley>,
     next_volley: u32,
 
-    /// Each team's plan for its bots.
-    plans: PerTeam<Plan>,
+    /// The brains of the bots, and each team's plan for them.
+    bots: Bots,
     /// Kept between ticks so that a tick allocates nothing for them: the buffer a
-    /// snapshot is written into, and who steers how in this tick.
+    /// snapshot is written into, who steers how in this tick, and where each kart stood
+    /// before they were pushed apart, with its team and whether it rams.
     wire: Wire,
     steering: Vec<(usize, Input)>,
+    stood: Vec<(Stood, Team, bool)>,
 }
 
 impl Game {
@@ -194,13 +196,10 @@ impl Game {
         } else {
             config.items.clone()
         };
-        let plans = PerTeam {
-            red: Plan::new(config.bot_level.red),
-            blue: Plan::new(config.bot_level.blue),
-        };
         let mut game = Game {
             flags: Flags::new(arena, config.flag_return_seconds * 1000.0),
             phase: MatchClock::new(&config, now_ms),
+            bots: Bots::new(arena, config.bot_level),
             config,
             arena,
             rng,
@@ -223,9 +222,9 @@ impl Game {
             barrages: Vec::new(),
             volleys: Vec::new(),
             next_volley: 0,
-            plans,
             wire: Wire::with_capacity(4096),
             steering: Vec::new(),
+            stood: Vec::new(),
         };
         game.reset_match(now_ms);
         game.balance_bots(now_ms);
@@ -329,9 +328,7 @@ impl Game {
         self.phase.begin(staffed, now_ms);
         self.boxes = self.arena.box_spots.iter().map(LootBox::at).collect();
         self.clear_field();
-        for team in Team::ALL {
-            self.plans[team].restart();
-        }
+        self.bots.restart();
         for p in &mut self.players {
             (p.kills, p.deaths, p.caps, p.returns, p.assists) = (0, 0, 0, 0, 0);
             // So nobody avoids where a kart stood in the last match.
@@ -450,9 +447,14 @@ impl Game {
     }
 
     /// The next id for a driver or for something on the field.
+    ///
+    /// The ids of one game are never used twice, and 0 means nobody. A match would have to
+    /// hand out four thousand million of them to run out, which play does not do in years.
+    /// Should it happen all the same, the match ends here, loudly, and the shell starts a
+    /// new one: carrying on with ids that name two things at once would be worse.
     fn take_id(&mut self) -> u32 {
         let id = self.next_id;
-        self.next_id += 1;
+        self.next_id = id.checked_add(1).expect("this game has used up its ids");
         id
     }
 

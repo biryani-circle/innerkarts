@@ -5,6 +5,7 @@
 //!
 //! * [`config`] reads the environment.
 //! * [`engine`] owns every match, keeps time ([`clock`]) and measures itself ([`stats`]).
+//!   For tests it can be told when time moves ([`control`]).
 //! * [`rooms`] are the private matches, and [`random`] names them.
 //! * [`http`] answers browsers, with files from [`statics`], stamped with the
 //!   [`fingerprint`] of the rules.
@@ -19,6 +20,7 @@
 
 mod clock;
 mod config;
+mod control;
 mod engine;
 mod fingerprint;
 mod http;

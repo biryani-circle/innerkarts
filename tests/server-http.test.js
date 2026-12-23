@@ -1,16 +1,18 @@
-// The Rust server over HTTP, from the outside: every route and status of server/index.js,
-// and the same bytes as the Node server for the files a browser loads.
-// See tests/support/rust-server.js for how the binary is found (it is not built implicitly).
+// The Rust server over HTTP, from the outside: every route and status it has, and for the
+// files a browser loads the exact status, headers and bytes.
+// See tests/support/rust-server.js for how the binary is found.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readBuild } from '../server/build.js';
-import { needsRustServer, startRustServer, startNodeServer, request } from './support/rust-server.js';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { readBuild } from './support/build.js';
+import { ROOT, startRustServer, request } from './support/rust-server.js';
 
 const json = (res) => JSON.parse(res.body.toString());
 const post = (base, target, body, headers) => request(base, target, { method: 'POST', body, headers });
 
 test('rust server: health, and the banner says what is being played', async (t) => {
-  if (needsRustServer(t)) return;
   // Named, so the test says the same under `ARENA=stormspire npm test`
   const server = await startRustServer(t, { ARENA: 'showdown' });
   assert.match(server.stdout, /^\n  Inner Karts: showdown CTF\n  Local:   http:\/\/localhost:\d+\n(  LAN:     http:\/\/[\d.]+:\d+\n)?  Teams of 4, bots on, first to 3 captures\n\n$/);
@@ -26,7 +28,6 @@ test('rust server: health, and the banner says what is being played', async (t) 
 });
 
 test('rust server: the super user check answers 204 or 403', async (t) => {
-  if (needsRustServer(t)) return;
   const server = await startRustServer(t, { SUPER_PASSWORD: 'open sesame' });
   const check = async (body) => (await post(server.base, '/api/super', body)).status;
   assert.equal(await check('{"name":"Super User","password":"open sesame"}'), 204);
@@ -44,7 +45,6 @@ test('rust server: the super user check answers 204 or 403', async (t) => {
 });
 
 test('rust server: rooms are created, looked up and refused over HTTP', async (t) => {
-  if (needsRustServer(t)) return;
   const server = await startRustServer(t);
   const made = await post(server.base, '/api/rooms', '{"bots":2,"captures":5,"level":"easy","minutes":99}');
   assert.equal(made.status, 201);
@@ -90,7 +90,6 @@ test('rust server: rooms are created, looked up and refused over HTTP', async (t
 });
 
 test('rust server: the forty-first room is refused', async (t) => {
-  if (needsRustServer(t)) return;
   const server = await startRustServer(t);
   const codes = new Set();
   for (let i = 0; i < 40; i++) {
@@ -109,39 +108,64 @@ const seen = ({ status, headers, body }) => ({
   status, type: headers['content-type'], cache: headers['cache-control'], etag: headers.etag, body: body.toString('base64'),
 });
 
-test('rust server: files are byte for byte what the Node server sends', async (t) => {
-  if (needsRustServer(t)) return;
+// What the server has to answer, in the same terms. These are the answers of the Node
+// server this one replaced, which browsers and their caches were used to.
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
+};
+const NOT_FOUND = { status: 404, type: undefined, cache: undefined, etag: undefined, body: Buffer.from('Not found').toString('base64') };
+// A file of the repository as it is on disk, with the weak ETag of its bytes
+const file = (name) => {
+  const data = fs.readFileSync(path.join(ROOT, name));
+  const etag = `W/"${crypto.createHash('sha1').update(data).digest('base64url')}"`;
+  return { status: 200, type: TYPES[path.extname(name)], cache: 'no-cache', etag, body: data.toString('base64') };
+};
+const unchanged = (name) => ({ ...file(name), status: 304, body: '' });
+// The page is filled in for the build, the arena and the bots, and has no ETag
+const page = (env) => {
+  let html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8').replace('data-build=""', `data-build="${readBuild()}"`);
+  if (env.ARENA === 'stormspire') html = html.replace('data-arena="showdown"', 'data-arena="stormspire"').replace('Showdown arena', 'Stormspire Isles arena');
+  if (env.BOTS === '0') html = html.replace('Bots fill empty slots.', 'Bots are off.');
+  return { status: 200, type: TYPES['.html'], cache: 'no-cache', etag: undefined, body: Buffer.from(html).toString('base64') };
+};
+const THREE = 'node_modules/three/build/three.module.js';
+// Each path a browser may ask for, and the file it gets. PAGE is the page, null is "Not found".
+const PAGE = Symbol('the page');
+const TARGETS = [
+  ['/', PAGE], ['/index.html', PAGE], ['/?room=ABCDE', PAGE], ['/%69ndex.html', PAGE], ['/js/../index.html', PAGE],
+  ['/style.css', 'public/style.css'], ['/menu.css', 'public/menu.css'], ['/favicon.svg', 'public/favicon.svg'],
+  ['/js/main.js', 'public/js/main.js'], ['/js/./main.js', 'public/js/main.js'], ['/js//main.js', 'public/js/main.js'],
+  ['/shared/net.js', 'shared/net.js'], ['/shared/physics.js', 'shared/physics.js'], ['/vendor/three.module.js', THREE],
+  ['/nope.js', null], ['/js', null], ['/js/', null], ['/shared', null], ['/shared/', null], ['/vendor/', null], ['/js/main.js/', null],
+  ['/api', null], ['/api/rooms/', null], ['/api/rooms/AB-CD', null],
+  // Ways out of the mounted directories, which must all end at "Not found"
+  ['/../package.json', null], ['/..%2fpackage.json', null], ['/js/..%2f..%2fpackage.json', null], ['/shared/..%2fpackage.json', null],
+  ['/shared/%2e%2e/package.json', null], ['/vendor/..%2f..%2f..%2fpackage.json', null], ['/shared/..%2fpublic/index.html', null],
+  // Back inside the same directory by a detour, which is served
+  ['/shared/..%2fshared/net.js', 'shared/net.js'], ['/js/..%2fstyle.css', 'public/style.css'],
+];
+
+test('rust server: files are sent byte for byte, with the status and headers browsers know', async (t) => {
   for (const env of [{ ARENA: 'showdown' }, { ARENA: 'stormspire', BOTS: '0' }]) {
-    const [rust, node] = await Promise.all([startRustServer(t, env), startNodeServer(t, env)]);
-    const targets = [
-      '/', '/index.html', '/?room=ABCDE', '/%69ndex.html', '/js/../index.html',
-      '/style.css', '/menu.css', '/favicon.svg', '/js/main.js', '/js/./main.js', '/js//main.js',
-      '/shared/net.js', '/shared/physics.js', '/vendor/three.module.js',
-      '/nope.js', '/js', '/js/', '/shared', '/shared/', '/vendor/', '/js/main.js/', '/api', '/api/rooms/', '/api/rooms/AB-CD',
-      // Ways out of the mounted directories, which must all end at "Not found"
-      '/../package.json', '/..%2fpackage.json', '/js/..%2f..%2fpackage.json', '/shared/..%2fpackage.json',
-      '/shared/%2e%2e/package.json', '/vendor/..%2f..%2f..%2fpackage.json', '/shared/..%2fpublic/index.html',
-      // Back inside the same directory by a detour, which Node serves
-      '/shared/..%2fshared/net.js', '/js/..%2fstyle.css',
-    ];
-    for (const target of targets) {
-      const [ours, theirs] = await Promise.all([request(rust.base, target), request(node.base, target)]);
-      assert.deepEqual(seen(ours), seen(theirs), `GET ${target} with ${JSON.stringify(env)}`);
+    const rust = await startRustServer(t, env);
+    for (const [target, name] of TARGETS) {
+      const expected = name === PAGE ? page(env) : name ? file(name) : NOT_FOUND;
+      assert.deepEqual(seen(await request(rust.base, target)), expected, `GET ${target} with ${JSON.stringify(env)}`);
     }
-    const page = (await request(rust.base, '/')).body.toString();
-    assert.ok(page.includes(`data-build="${readBuild()}"`), 'the page carries the fingerprint of shared/');
-    assert.equal(page.includes('data-arena="stormspire"'), env.ARENA === 'stormspire');
-    assert.equal(page.includes('Bots are off.'), env.BOTS === '0');
+    const html = (await request(rust.base, '/')).body.toString();
+    assert.ok(html.includes(`data-build="${readBuild()}"`), 'the page carries the fingerprint of shared/');
+    assert.equal(html.includes('data-arena="stormspire"'), env.ARENA === 'stormspire');
+    assert.equal(html.includes('Bots are off.'), env.BOTS === '0');
 
     // The browser asks again with the ETag it has and is told nothing changed
-    for (const target of ['/style.css', '/shared/net.js', '/vendor/three.module.js']) {
+    for (const [target, name] of [['/style.css', 'public/style.css'], ['/shared/net.js', 'shared/net.js'], ['/vendor/three.module.js', THREE]]) {
       const { etag } = (await request(rust.base, target)).headers;
       assert.match(etag, /^W\/"[\w-]{27}"$/);
       for (const sent of [etag, etag.slice(2), '"something else"', `${etag}, "x"`]) {
-        const headers = { 'If-None-Match': sent };
-        const [ours, theirs] = await Promise.all([request(rust.base, target, { headers }), request(node.base, target, { headers })]);
-        assert.deepEqual(seen(ours), seen(theirs), `GET ${target} If-None-Match: ${sent}`);
-        assert.equal(ours.status, sent === etag || sent === etag.slice(2) ? 304 : 200);
+        const same = sent === etag || sent === etag.slice(2);
+        const ours = await request(rust.base, target, { headers: { 'If-None-Match': sent } });
+        assert.deepEqual(seen(ours), same ? unchanged(name) : file(name), `GET ${target} If-None-Match: ${sent}`);
+        assert.equal(ours.status, same ? 304 : 200);
       }
     }
     const always = await request(rust.base, '/', { headers: { 'If-None-Match': '*' } });
@@ -154,15 +178,12 @@ test('rust server: files are byte for byte what the Node server sends', async (t
 });
 
 test('rust server: a path that cannot be decoded is a bad request, not a crash', async (t) => {
-  if (needsRustServer(t)) return;
   const server = await startRustServer(t);
   for (const target of ['/%', '/%zz', '/%ff', '/js/%c3']) assert.equal((await request(server.base, target)).status, 400, target);
   assert.equal((await request(server.base, '/health')).status, 200);
 });
 
 test('rust server: it serves from STATIC_DIR wherever it is started', async (t) => {
-  if (needsRustServer(t)) return;
-  const { ROOT } = await import('./support/rust-server.js');
   const server = await startRustServer(t, { STATIC_DIR: ROOT }, { cwd: '/' });
   const page = await request(server.base, '/');
   assert.equal(page.status, 200);
@@ -170,7 +191,6 @@ test('rust server: it serves from STATIC_DIR wherever it is started', async (t) 
 });
 
 test('rust server: it refuses to start on settings it cannot use, and says why', async (t) => {
-  if (needsRustServer(t)) return;
   const fails = async (env, options, message) => {
     const server = await startRustServer(t, env, { ...options, expectExit: true });
     const [code] = await server.exited;
@@ -184,7 +204,6 @@ test('rust server: it refuses to start on settings it cannot use, and says why',
 });
 
 test('rust server: a taken port is retried, then reported', async (t) => {
-  if (needsRustServer(t)) return;
   const first = await startRustServer(t);
   const began = Date.now();
   const second = await startRustServer(t, { PORT: first.port }, { expectExit: true });

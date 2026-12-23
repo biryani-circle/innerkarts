@@ -20,7 +20,7 @@
 // caused it, in the order it was sent. Written out in full, the snapshots alone would fill
 // megabytes, so the snapshots of one tick make one "snaps" row: d is a checksum over each
 // socket's number and the checksum of everything in its snapshot that is a whole number
-// (see `digest`), which the Rust test computes the same way. e is the snapshot's events in
+// (see ../digest.mjs), which the Rust test computes the same way. e is the snapshot's events in
 // full, left out when there are none, and others holds the events of any socket that got a
 // different list because it had missed some. Positions are checked by the events, which
 // carry plenty, and by one snapshot in FULL_EVERY per socket that is written out whole.
@@ -34,38 +34,15 @@ import { Game } from '../../../server/game.js';
 import { BotBrain, BOT_LEVELS } from '../../../server/bots.js';
 import { WEAPONS, WEAPON_LIST } from '../../../shared/weapons.js';
 import { TICK_MS, BOT_THINK_EVERY, BOT_STEP, TICK_HZ } from '../../../shared/net.js';
+import { digest } from '../digest.mjs';
 
 const FULL_EVERY = 512; // one whole snapshot in this many, per socket: every eight seconds
 const START = 1e9;
 
 const lcg = (seed) => () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 
-// Everything in a snapshot that is a whole number, as one line of text, hashed. The same
-// function is in sim/tests/transcript.rs: change both or neither.
-export function digestText(m) {
-  const parts = [m.ph, m.w ?? '-', m.tl, m.sc[0], m.sc[1], '|'];
-  for (const p of m.p) parts.push(p[0], p[5], p[6], p[7], p[8], p[9], p[10], ';');
-  parts.push('|');
-  for (const f of m.f) parts.push(f[0], f[4], f[5], ';');
-  parts.push('|', m.b, '|');
-  for (const r of m.r) parts.push(r[0], r[1], r[8], r[9], r[10], r[11], r[12], r.length > 13 ? 1 : 0, ';');
-  parts.push('|');
-  for (const t of m.m) parts.push(t[0], t[4], t[5], t[6], ';');
-  parts.push('|');
-  for (const g of m.g) parts.push(g[0], g[4], ';');
-  parts.push('|', m.e.length);
-  if (m.self) parts.push('|', m.self.q, m.self.ack, m.self.gives, m.self.owed, m.self.kart.grounded ? 1 : 0, m.self.kart.hops);
-  return parts.join(',');
-}
-
-export function digest(m) {
-  let hash = 2166136261;
-  for (const c of digestText(m)) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619) >>> 0;
-  return hash;
-}
-
 // One game on a clock of its own, and a record of everything that goes in and comes out.
-class Stage {
+export class Stage {
   constructor(options, seed) {
     this.now = START;
     this.real = { now: Date.now, random: Math.random };
@@ -218,7 +195,7 @@ class Stage {
 
 // Someone at a browser, played by a bot's brain. It sees the game as a bot does and acts on
 // it as a person does: one `input` per tick, and `fire` for the use button.
-class Pilot {
+export class Pilot {
   constructor(stage, c, { name, team, level = 'hard', job = null, login = null, look = undefined, lag = 0, view = undefined, arsenal = null }) {
     Object.assign(this, { stage, c, job, lag, view, arsenal });
     this.sock = stage.connect(c);
@@ -290,7 +267,7 @@ class Pilot {
 }
 
 const SUPER = { name: 'superuser', password: 'super user' };
-const base = { teamSize: 4, capLimit: 3, matchSeconds: 480, countdownSeconds: 0, overtimeSeconds: 120, flagReturnSeconds: 20, alwaysRun: false, items: null };
+export const base = { teamSize: 4, capLimit: 3, matchSeconds: 480, countdownSeconds: 0, overtimeSeconds: 120, flagReturnSeconds: 20, alwaysRun: false, items: null };
 
 // A whole match, two against two: boxes, fights, the flag, the final whistle, the results
 // and the start of the next one.
@@ -418,7 +395,7 @@ function lobby(seed) {
 }
 
 // Each scenario with the seed it is played from in each arena. The seeds are picked for
-// what happens in the match: run `node tools/export-golden.mjs` to see the tally.
+// what happens in the match: run `node tools/export/retired/record.mjs` to see the tally.
 const SCENARIOS = {
   match: { play: match, seeds: { showdown: 10, stormspire: 10 } },
   arsenal: { play: arsenal, seeds: { showdown: 1, stormspire: 5 } },
@@ -426,7 +403,7 @@ const SCENARIOS = {
   solo: { play: solo, seeds: { showdown: 1, stormspire: 4 } },
 };
 
-// One recording, as arena-worker.mjs wants it: the file, and a line for the terminal.
+// One recording, as ../arena-worker.mjs wants it: the file, and a line for the terminal.
 export function record(arena, name, seed = SCENARIOS[name].seeds[arena]) {
   const stage = SCENARIOS[name].play(seed), rows = stage.done();
   const counts = Object.entries(stage.counts).sort().map(([k, n]) => `${k} ${n}`).join(', ');

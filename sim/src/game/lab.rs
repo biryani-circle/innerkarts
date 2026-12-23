@@ -528,7 +528,7 @@ impl Lab<'_> {
     }
 }
 
-// ---------- added while porting tests/ctf, weapons, netcode, garage, firing, smooth ----------
+// ---------- a driver's queues ----------
 impl Lab<'_> {
     /// When the throw being aimed was started, on the server's clock (`p.charge.t0`).
     pub fn charge_since(&self, id: u32) -> Option<f64> {
@@ -550,7 +550,7 @@ impl Lab<'_> {
     }
 }
 
-// ---------- added while porting tests/multiplayer ----------
+// ---------- more of a driver, the field and the dice ----------
 impl Lab<'_> {
     // A driver's state, set directly.
 
@@ -577,14 +577,10 @@ impl Lab<'_> {
         self.game.players[slot].view = ms;
     }
 
-    /// `p.bot = yes`: the driver counts as a bot, one without a brain. Enough for what
-    /// asks whether a kart is a bot's, not for a tick.
+    /// `p.bot = yes`: the driver counts as a bot, one without a brain, which holds still.
     pub fn set_bot(&mut self, id: u32, yes: bool) {
         let slot = self.slot(id);
-        self.game.players[slot].bot = yes.then_some(super::bots::Bot {
-            brain: None,
-            held: None,
-        });
+        self.game.players[slot].bot = yes.then(super::bots::Bot::default);
     }
 
     /// `p.trail.push({ t, x, y, z, yaw })`: the kart was there then.
@@ -609,17 +605,7 @@ impl Lab<'_> {
     /// `Math.random = () => v`, for the game's next roll: it comes out as `v`, to within
     /// the 2^-32 between two numbers the dice can show. The rolls after it follow from it.
     pub fn roll_next(&mut self, v: f64) {
-        // The dice are `seed = seed * A + C`, shown as `seed / 2^32`. Run one step back
-        // from the seed that shows `v`: A is odd, so it can be divided by.
-        const A: u32 = 1_664_525;
-        const C: u32 = 1_013_904_223;
-        let wanted = (v * 4_294_967_296.0) as u32;
-        let mut a_inverse = A;
-        for _ in 0..5 {
-            a_inverse = a_inverse.wrapping_mul(2u32.wrapping_sub(A.wrapping_mul(a_inverse)));
-        }
-        let seed = wanted.wrapping_sub(C).wrapping_mul(a_inverse);
-        self.game.rng = crate::rng::Rng::from_seed(seed);
+        self.game.rng = crate::rng::Rng::next_is(v);
     }
 
     /// `game.projectiles = []`.
@@ -649,61 +635,56 @@ impl Lab<'_> {
     }
 
     /// `game.callStrike({ x, y, z, owner, team }, now)`: the flare of this driver's
-    /// Airstrike has landed at `at`. The flare is a real one, so it costs the game an id.
+    /// Airstrike has landed at `at`.
     pub fn call_strike(&mut self, owner: u32, at: [f64; 3], now: f64) {
-        let slot = self.slot(owner);
-        let [x, y, z] = at;
-        let flight = Flight {
-            x,
-            y,
-            z,
-            vx: 0.0,
-            vy: 0.0,
-            vz: 0.0,
-        };
-        // Without lag, so the flare is not flown on the way to being made.
-        let lag = std::mem::take(&mut self.game.players[slot].lag);
-        self.game
-            .spawn_shot(slot, ProjKind::Airstrike, flight, None, 0.0, None, now);
-        self.game.players[slot].lag = lag;
-        let mut flare = self.game.shots.pop().expect("the flare just made");
-        flare.flight = flight; // a wall between the kart and the spot does not move it
-        self.game.call_strike(&flare, now);
+        let team = self.game.players[self.slot(owner)].team;
+        self.game.call_strike(at, owner, team, now);
     }
 
     /// `game.mines.push({ owner, team, x, y, z, armAt: 0, ... })`: a mine of this driver
     /// lies at `at`, live at once, for 40 seconds.
     pub fn plant_mine(&mut self, owner: u32, at: [f64; 3], now: f64) {
-        let slot = self.slot(owner);
-        // A mine has no way in but being dropped. A Fake Loot Box let go in the air
-        // stays wherever it is, with or without ground below, so drop one of those, and
-        // make it a mine where it is wanted.
-        let grounded = std::mem::replace(&mut self.game.players[slot].kart.grounded, false);
-        self.game.drop_trap(slot, now, true);
-        self.game.players[slot].kart.grounded = grounded;
-        self.game.events.pop(); // nobody heard it drop
-        let mine = self.game.traps.last_mut().expect("the trap just dropped");
-        mine.at = at;
-        mine.arm_at = 0.0;
-        mine.decoy = false;
+        let team = self.game.players[self.slot(owner)].team;
+        let id = self.game.take_id();
+        self.game.traps.push(super::traps::Trap {
+            id,
+            owner,
+            team,
+            at,
+            arm_at: 0.0,
+            expire: now + super::traps::TRAP_LIFE_MS,
+            decoy: false,
+        });
     }
 
     /// `explode(x, y, z, ownerId, team, spec, how, target)` with a spec that is in no
-    /// table: `{ ...PROJ.heavy, blast: 14 }`. The spec is never freed.
+    /// table: `{ ...PROJ.heavy, blast: 14 }`.
     #[allow(clippy::too_many_arguments)]
     pub fn explode_with(
         &mut self,
         at: [f64; 3],
         owner: u32,
         team: Team,
-        spec: Blast,
+        spec: &Blast,
         how: Cause,
         target: Option<u32>,
         now: f64,
     ) {
         let target = target.map(|id| self.slot(id));
-        let spec: &'static Blast = Box::leak(Box::new(spec));
         self.game
             .explode(at, owner, team, spec, how, target, None, now);
+    }
+}
+
+// ---------- bots ----------
+impl Lab<'_> {
+    /// The brain of a bot (`p.brain`). A human has none.
+    pub fn brain(&self, id: u32) -> Option<&crate::bots::Brain> {
+        self.game.bots.brain(id)
+    }
+
+    /// Where a bot holds the wheel between two thoughts (`p.held`).
+    pub fn held(&self, id: u32) -> Option<crate::physics::Input> {
+        self.game.players[self.slot(id)].bot?.held
     }
 }

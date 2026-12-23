@@ -35,7 +35,7 @@ fn point(x: f64, y: f64, z: f64) -> Point {
     Point { x, y, z }
 }
 
-/// The cost of arriving at each waypoint that `tools/export/golden/bots.mjs` makes up.
+/// The cost of arriving at each waypoint that `tools/export/retired/bots.mjs` makes up.
 fn danger(nav: &Nav, salt: f64) -> Vec<f64> {
     let cost = |i: usize| ((i as f64 * 7.0 + salt) % 13.0) * 3.0;
     (0..nav.points().len()).map(cost).collect()

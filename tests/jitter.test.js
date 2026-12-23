@@ -1,9 +1,9 @@
 // Nothing on screen may twitch: not the other karts when their updates are late, not your own
 // kart when frames or the connection are uneven, not two karts that lean on each other.
-// Real drivers with the real parts of the browser, against a real server on a fake clock.
+// Real drivers with the real parts of the browser, against the real server on its manual
+// clock (tests/support/table.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Game } from '../server/game.js';
 import { Prediction } from '../public/js/prediction.js';
 import { ServerClock } from '../public/js/clock.js';
 import { Track, spinStart, BUFFER_MS } from '../public/js/remote.js';
@@ -13,6 +13,7 @@ import { newKart, stepKart, collideKarts, collideAll, MAX_SPEED } from '../share
 import { ARENA, groundAt } from '../shared/map.js';
 import { VIEW_DELAY_MS, MAX_VIEW_DELAY_MS } from '../shared/weapons.js';
 import { STEP, TICK_MS, SNAPSHOT_MS, LONGEST_FRAME_MS } from '../shared/net.js';
+import { openTable } from './support/table.js';
 
 // The same uneven numbers on every run
 const random = (seed) => () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -28,32 +29,38 @@ const STILL = { throttle: 0, steer: 0 };
 // (fixes: those large enough to see, off: every one).
 // lag: ms there and back. uneven: up to this many ms more, each way. stall: this share of all
 // messages hangs for stallMs, and holds up everything behind it, the way one connection does.
-function match(t, { drivers, fps = 60, frames = null, lag = 60, uneven = 0, stall = 0, stallMs = 120, seconds = 8 }) {
-  let now = 1e9, order = 0;
-  t.mock.method(Date, 'now', () => now);
+async function match(t, { drivers, fps = 60, frames = null, lag = 60, uneven = 0, stall = 0, stallMs = 120, seconds = 8 }) {
+  const table = await openTable(t, { BOTS: '0', COUNTDOWN_SECONDS: '0' });
+  let now = table.now, order = 0;
   const rnd = random(7), start = now, queue = [];
   const at = (when, run) => queue.push({ at: when, n: order++, run });
-  const game = new Game({ bots: false, countdownSeconds: 0 });
-  game.boxes = [];
 
-  const clients = drivers.map((d, i) => {
+  const clients = [];
+  for (const [i, d] of drivers.entries()) {
     const c = { ...d, kart: null, prediction: null, timing: new ServerClock(), tracks: new Map(), alive: new Set(), fixes: [], off: [], drawn: [], seen: new Map() };
     const arrival = { up: 0, down: 0 };
-    const post = (way, run) => {
+    c.post = (way, run) => {
       arrival[way] = Math.max(arrival[way], now + lag / 2 + rnd() * uneven + (rnd() < stall ? stallMs : 0));
       at(arrival[way], run);
     };
-    c.player = game.addHuman({ readyState: 1, send: (text) => { const m = JSON.parse(text); post('down', () => hear(c, m, post)); } }, 'driver' + i, d.team);
-    c.player.kart = newKart(...[d.at[0], 0, d.at[1], d.at[2]]);
-    c.player.shieldUntil = 0;
-    return c;
-  });
+    c.player = await table.join(t, 'driver' + i, d.team);
+    clients.push(c);
+  }
+  // Each kart is put in its place behind the driver's back: the browser first hears of a
+  // spawn point, and is set right by its first update.
+  await table.lab({ op: 'clear_boxes' }, ...clients.flatMap((c) => [
+    { op: 'put', id: c.player.id, kart: newKart(c.at[0], 0, c.at[1], c.at[2]) },
+    { op: 'unshield', id: c.player.id },
+  ]));
+  // Everything the server has sent sets out for the browsers now
+  const deliver = () => { for (const c of clients) for (const m of c.player.take()) c.post('down', () => hear(c, m, c.post)); };
+  deliver();
 
   // What main.js does with a message
   function hear(c, m, post) {
     if (m.t === 'respawn') {
       c.kart = newKart(m.x, m.y, m.z, m.yaw);
-      c.prediction = new Prediction(m.seq, (cmd) => post('up', () => game.onMessage(c.player, cmd)));
+      c.prediction = new Prediction(m.seq, (cmd) => post('up', () => c.player.send(cmd)));
     }
     if (m.t !== 's') return;
     c.timing.arrived(now, m.st);
@@ -85,7 +92,8 @@ function match(t, { drivers, fps = 60, frames = null, lag = 60, uneven = 0, stal
     c.drawn.push({ ...c.prediction.pose(c.kart, dt, c.prediction.part), t: now, into });
   }
 
-  const tick = () => { game.tick(); at(now + TICK_MS, tick); };
+  // What has arrived by now is heard before the tick
+  const tick = async () => { await table.step(); deliver(); at(now + TICK_MS, tick); };
   at(now + TICK_MS, tick);
   for (const c of clients) {
     const gap = frames || (() => 1000 / fps * (0.9 + 0.2 * rnd())); // a screen is never perfectly even
@@ -98,7 +106,7 @@ function match(t, { drivers, fps = 60, frames = null, lag = 60, uneven = 0, stal
     for (let i = 1; i < queue.length; i++) if (queue[i].at < queue[first].at || (queue[i].at === queue[first].at && queue[i].n < queue[first].n)) first = i;
     const [job] = queue.splice(first, 1);
     now = job.at;
-    job.run();
+    await job.run();
   }
   return clients;
 }
@@ -221,9 +229,9 @@ test('saw blades turn by the server clock, not by when updates arrive', () => {
   assert.equal(spinStart(undefined, 1000, 0), 1000);
 });
 
-test('another kart is drawn evenly over a connection that stalls now and then', { skip }, (t) => {
+test('another kart is drawn evenly over a connection that stalls now and then', { skip }, async (t) => {
   for (const fps of [30, 60, 144]) {
-    const [me] = match(t, { fps, lag: 80, uneven: 10, stall: 0.03, seconds: 12, drivers: [
+    const [me] = await match(t, { fps, lag: 80, uneven: 10, stall: 0.03, seconds: 12, drivers: [
       { team: 'red', at: [X - 18, Z, Math.PI / 2], input: () => STILL },
       { team: 'blue', at: [X, Z, Math.PI / 2], input: eight },
     ] });
@@ -249,9 +257,9 @@ function paced144() {
   };
 }
 
-test('my kart moves evenly at any frame rate, on an uneven connection', { skip }, (t) => {
+test('my kart moves evenly at any frame rate, on an uneven connection', { skip }, async (t) => {
   for (const [name, options] of [['30', { fps: 30 }], ['45', { fps: 45 }], ['60', { fps: 60 }], ['144', { fps: 144 }], ['60 on a 144 Hz screen', { frames: paced144() }]]) {
-    const [me] = match(t, { ...options, lag: 80, uneven: 30, stall: 0.05, seconds: 12, drivers: [{ team: 'red', at: [X, Z, Math.PI / 2], input: eight }] });
+    const [me] = await match(t, { ...options, lag: 80, uneven: 30, stall: 0.05, seconds: 12, drivers: [{ team: 'red', at: [X, Z, Math.PI / 2], input: eight }] });
     assert.ok(me.drawn.filter(after(1000)).every((p) => p.y === 0 && Math.hypot(p.x - X, p.z - Z) < 20), 'stayed on the level ground');
     const path = me.drawn.filter(after(4500)), { speeds, pushes } = motion(path);
     // Full lock at full speed pulls about 70 units per second squared. A step of 0.1 units
@@ -277,8 +285,8 @@ test('a correction eases the whole pose, tilt included', () => {
   for (const key of ['x', 'yaw', 'pitch', 'roll', 'dip']) assert.ok(Math.abs(later[key] - server[key]) < 1e-3, key + ' gets there');
 });
 
-test('several updates between two frames are taken in once, the newest of them', { skip }, (t) => {
-  const [me] = match(t, { fps: 20, seconds: 5, drivers: [{ team: 'red', at: [X, Z, Math.PI / 2], input: (ms) => (ms > 3000 ? { throttle: 1, steer: 0 } : STILL) }] });
+test('several updates between two frames are taken in once, the newest of them', { skip }, async (t) => {
+  const [me] = await match(t, { fps: 20, seconds: 5, drivers: [{ team: 'red', at: [X, Z, Math.PI / 2], input: (ms) => (ms > 3000 ? { throttle: 1, steer: 0 } : STILL) }] });
   const client = me.prediction, kart = { ...me.kart }, state = (ack) => ({ q: client.q, ack, owed: 0, frozen: 0, kart: { ...kart, x: kart.x + ack } });
   let replays = 0;
   const reconcile = client.reconcile.bind(client);
@@ -412,10 +420,10 @@ test('a kart pressed against a wall cannot give way, and the one pushing it bare
 });
 
 const press = (ms) => (ms > 3000 ? { throttle: 1, steer: 0 } : STILL);
-test('karts that lean on each other are not corrected', { skip }, (t) => {
+test('karts that lean on each other are not corrected', { skip }, async (t) => {
   // Head on, both pushing, and the same with the drivers the other way round
   for (const [first, second] of [['red', 'blue'], ['blue', 'red']]) for (const fps of [60, 144]) {
-    const clients = match(t, { fps, lag: 80, uneven: 3, seconds: 9, drivers: [
+    const clients = await match(t, { fps, lag: 80, uneven: 3, seconds: 9, drivers: [
       { team: first, at: [X - 7, Z, Math.PI / 2], input: press },
       { team: second, at: [X + 7, Z, -Math.PI / 2], input: press },
     ] });
@@ -431,11 +439,11 @@ test('karts that lean on each other are not corrected', { skip }, (t) => {
   }
 });
 
-test('driving into a parked kart is not corrected', { skip }, (t) => {
+test('driving into a parked kart is not corrected', { skip }, async (t) => {
   // The parked one joined first in one match and second in the other
   for (const parkedFirst of [true, false]) {
     const drivers = [{ team: 'red', at: [X - 8, Z, Math.PI / 2], input: press }, { team: 'blue', at: [X, Z, 0], input: () => STILL }];
-    const clients = match(t, { lag: 80, uneven: 3, seconds: 9, drivers: parkedFirst ? drivers.reverse() : drivers });
+    const clients = await match(t, { lag: 80, uneven: 3, seconds: 9, drivers: parkedFirst ? drivers.reverse() : drivers });
     for (const c of clients) {
       const fixes = c.fixes.filter(after(1000)), off = most(c.off.filter(after(1000)), (f) => f.error);
       // The parked kart gives way under the first touch before either browser hears of it

@@ -1,7 +1,7 @@
 //! Whole matches: `innerkarts_sim::bots` plays again what the bots of `server/bots.js`
 //! did in a recorded JavaScript match, call by call, in both arenas.
 //!
-//! The recording (`tools/export/golden/brains.mjs`) is a log of every call the game made
+//! The recording (`tools/export/retired/brains.mjs`) is a log of every call the game made
 //! into its bots: each brain that was created, each respawn, each team plan and each
 //! think, with what the match looked like at that moment and what came of the call. Here
 //! a [`Stage`] stands in for the game. It shows the bots the recorded match, and a
@@ -20,7 +20,7 @@
 //! ```
 //!
 //! To hold the bots to a longer match than the ones checked in, record one with
-//! `node tools/bots-match.mjs` and name the file in `BOTS_MATCH`.
+//! `node tools/export/retired/bots-match.mjs` and name the file in `BOTS_MATCH`.
 
 mod bots_stage;
 mod support;
@@ -358,7 +358,7 @@ fn the_bots_play_the_recorded_matches_again() {
     });
 }
 
-/// A longer match, recorded with `node tools/bots-match.mjs` into the file `BOTS_MATCH`.
+/// A longer match, recorded with `node tools/export/retired/bots-match.mjs` into the file `BOTS_MATCH`.
 #[test]
 fn the_bots_play_a_match_of_your_own_again() {
     let Ok(path) = std::env::var("BOTS_MATCH") else {

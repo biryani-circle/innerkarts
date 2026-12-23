@@ -6,8 +6,8 @@
 //!   holds to the JavaScript.
 //! * "the browser sends one message per frame and replays one step per command" is a test
 //!   of the browser's `Prediction` (`public/js/prediction.js`).
-//! * "bots think 32 times a second, not all at once, and hold the wheel in between":
-//!   the Rust game has no bots yet.
+//! * "bots think 32 times a second, not all at once, and hold the wheel in between" is in
+//!   `game_bots.rs`.
 //! * Of "a count that makes no sense is one command, and a huge one cannot flood the
 //!   queue", the counts `NaN` and `Infinity`. The JavaScript test hands `onMessage` an
 //!   object. Here a message is text, as it is on the wire, and JSON cannot write either.

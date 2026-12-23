@@ -9,6 +9,10 @@
 //! second and, after each tick and each command, moves what the games want sent into the
 //! queues of the connections it is for. It never waits for a socket.
 //!
+//! A test replaces the timer by its own word: on the manual clock time moves only when a
+//! socket sends a `step`, and a `lab` message reaches into a match. Both are described in
+//! [`crate::control`], and neither exists on the real clock.
+//!
 //! [`Net::tick_hz`]: innerkarts_sim::net::Net::tick_hz
 
 use std::collections::HashMap;
@@ -27,6 +31,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::clock::Clock;
+use crate::control::{self, Control, LabOp, Step};
 use crate::outbound::{Close, Outbound};
 use crate::random;
 use crate::rooms::Rooms;
@@ -35,8 +40,6 @@ use crate::stats::TickStats;
 /// Commands that may wait in the channel. A socket that finds it full waits its turn,
 /// which slows down exactly the connections that are flooding and nobody else's ticks.
 const COMMAND_QUEUE: usize = 1024;
-/// The most ticks one `step` of the manual clock runs: a minute and a bit of match.
-const MAX_STEP: u64 = 10_000;
 /// How long a shutdown waits for the sockets to say goodbye.
 const GOODBYE: Duration = Duration::from_secs(1);
 
@@ -270,12 +273,11 @@ impl Engine {
             } => {
                 let _ = reply.send(self.open(room, outbound));
             }
-            Command::Text { conn, text } => match self.step_request(&text) {
-                Some(ticks) => self.step(conn, ticks),
-                None => {
-                    let now_ms = self.clock.now_ms();
-                    self.with_game_of(conn, |game| game.receive(conn, &text, now_ms));
-                }
+            Command::Text { conn, text } => match self.control_request(&text) {
+                Some(Ok(Control::Step(step))) => self.step(conn, &step),
+                Some(Ok(Control::Lab { ops })) => self.lab(conn, &ops),
+                Some(Err(why)) => self.answer(conn, &control::error(&why)),
+                None => self.receive(conn, &text),
             },
             Command::Closed { conn } => self.drop_conn(conn, None),
             Command::CreateRoom { raw, reply } => {
@@ -300,6 +302,12 @@ impl Engine {
             Command::Shutdown { .. } => {}
         }
         self.flush();
+    }
+
+    /// Hands a match what one of its sockets sent.
+    fn receive(&mut self, conn: ConnId, text: &str) {
+        let now_ms = self.clock.now_ms();
+        self.with_game_of(conn, |game| game.receive(conn, text, now_ms));
     }
 
     fn open(&mut self, room: Option<String>, outbound: Outbound) -> Option<ConnId> {
@@ -400,31 +408,50 @@ impl Engine {
         }
     }
 
-    /// With the manual clock, the number of ticks a `{"t":"step","n":…}` message asks
-    /// for. `None` for every other message, and always with the real clock, so that in
-    /// production the word "step" means nothing.
-    fn step_request(&self, text: &str) -> Option<u64> {
+    /// With the manual clock, what a message asks of the engine itself: see
+    /// [`crate::control`]. `None` for every other message, and always with the real
+    /// clock, so that in production the words "step" and "lab" mean nothing.
+    fn control_request(&self, text: &str) -> Option<Result<Control, String>> {
         if !self.clock.is_manual() {
             return None;
         }
-        let message: Value = serde_json::from_str(text).ok()?;
-        if message.get("t")?.as_str()? != "step" {
-            return None;
-        }
-        let ticks = message.get("n").and_then(Value::as_u64).unwrap_or(1);
-        Some(ticks.clamp(1, MAX_STEP))
+        control::parse(text)
     }
 
-    /// Runs `ticks` ticks of test time and tells the connection that asked when it is
-    /// done. The answer is queued after everything those ticks sent.
-    fn step(&mut self, conn: ConnId, ticks: u64) {
-        for _ in 0..ticks {
+    /// Hands over the messages a test wants heard first, runs its ticks of test time and
+    /// says when it is done. The answer is queued after everything all of that sent.
+    fn step(&mut self, asker: ConnId, step: &Step) {
+        for (conn, text) in &step.first {
+            self.receive(ConnId(*conn), text);
+        }
+        for _ in 0..step.ticks() {
             self.clock.step();
             self.tick();
         }
-        if let Some(conn) = self.conns.get(&conn) {
-            let stepped = json!({ "t": "stepped", "now": Num(self.clock.now_ms()) });
+        self.flush();
+        let now = Num(self.clock.now_ms());
+        let told = |conn: &ConnId| step.all || *conn == asker;
+        for (id, conn) in self.conns.iter().filter(|(id, _)| told(id)) {
+            let stepped = json!({ "t": "stepped", "now": now, "conn": id.0 });
             conn.outbound.send(stepped.to_string().into());
+        }
+    }
+
+    /// Lets a test reach into the match of the socket that asks, and answers it.
+    fn lab(&mut self, asker: ConnId, ops: &[LabOp]) {
+        let now_ms = self.clock.now_ms();
+        let mut answer = control::error("lab: this socket is in no match");
+        self.with_game_of(asker, |game| {
+            answer = control::run(&mut game.lab(), ops, now_ms)
+        });
+        self.flush();
+        self.answer(asker, &answer);
+    }
+
+    /// Sends a socket an answer of the engine's own.
+    fn answer(&self, conn: ConnId, message: &Value) {
+        if let Some(conn) = self.conns.get(&conn) {
+            conn.outbound.send(message.to_string().into());
         }
     }
 
@@ -565,6 +592,8 @@ mod tests {
     fn build() -> (Engine, EngineHandle) {
         let config = GameConfig {
             build: "test-build".to_owned(),
+            // These tests count messages, and bots would add their own.
+            bots: false,
             ..GameConfig::default()
         };
         let rooms = Rooms::new(MAX_ROOMS, config.clone(), Arena::showdown());
@@ -625,6 +654,139 @@ mod tests {
         };
         assert_eq!(snapshots, 4, "a snapshot every second tick");
         assert_eq!(stepped["now"], json!(MANUAL_EPOCH_MS + 8.0 * net().tick_ms));
+        assert_eq!(stepped["conn"], json!(conn.0));
+    }
+
+    /// Everything waiting for a socket up to its next `stepped`, and that answer.
+    async fn until_stepped(pending: &mut Pending) -> (Vec<Value>, Value) {
+        let mut before = Vec::new();
+        loop {
+            let message = next_json(pending).await;
+            if message["t"] == "stepped" {
+                return (before, message);
+            }
+            before.push(message);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_step_hands_over_the_messages_of_other_sockets_first_and_in_its_order() {
+        let engine = start();
+        let (to_a, mut a) = outbound::channel();
+        let (to_b, mut b) = outbound::channel();
+        let (to_c, mut c) = outbound::channel();
+        let conn_a = engine.open(None, to_a).await.unwrap();
+        let conn_b = engine.open(None, to_b).await.unwrap();
+        let conn_c = engine.open(None, to_c).await.unwrap();
+        // B joins before A although A's socket asks, and C only watches.
+        let first = json!([
+            [
+                conn_b.0,
+                r#"{"t":"join","name":"second socket","team":"red"}"#
+            ],
+            [
+                conn_a.0,
+                r#"{"t":"join","name":"first socket","team":"red"}"#
+            ],
+            [conn_c.0, r#"{"t":"spectate"}"#],
+            [999, r#"{"t":"join","name":"nobody"}"#],
+        ]);
+        let step = json!({ "t": "step", "n": 0, "first": first, "all": true });
+        engine.text(conn_a, step.to_string()).await;
+
+        let (to_a, stepped_a) = until_stepped(&mut a).await;
+        let (to_b, stepped_b) = until_stepped(&mut b).await;
+        let (to_c, stepped_c) = until_stepped(&mut c).await;
+        assert_eq!(to_a[0]["t"], "welcome");
+        assert_eq!(to_b[0]["t"], "welcome");
+        assert!(
+            to_b[0]["id"].as_u64() < to_a[0]["id"].as_u64(),
+            "B got its seat first: {} and {}",
+            to_b[0]["id"],
+            to_a[0]["id"]
+        );
+        assert!(to_c.iter().any(|m| m["t"] == "roster"));
+        // No time has passed, and each socket learns its own number.
+        for (stepped, conn) in [
+            (stepped_a, conn_a),
+            (stepped_b, conn_b),
+            (stepped_c, conn_c),
+        ] {
+            assert_eq!(stepped["now"].as_f64(), Some(MANUAL_EPOCH_MS));
+            assert_eq!(stepped["conn"], json!(conn.0));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_lab_sets_a_match_up_and_reads_it_and_refuses_what_it_cannot_do() {
+        let engine = start();
+        let (outbound, mut pending) = outbound::channel();
+        let conn = engine.open(None, outbound).await.unwrap();
+        engine
+            .text(conn, r#"{"t":"join","name":"Ada"}"#.to_owned())
+            .await;
+        let id = next_json(&mut pending).await["id"].as_u64().unwrap();
+        for kind in ["look", "respawn", "roster"] {
+            assert_eq!(next_json(&mut pending).await["t"], kind);
+        }
+
+        let ops = json!([
+            { "op": "give", "id": id, "weapon": "rocket" },
+            { "op": "clear_boxes" },
+            { "op": "driver", "id": id },
+        ]);
+        engine
+            .text(conn, json!({ "t": "lab", "ops": ops }).to_string())
+            .await;
+        let answer = next_json(&mut pending).await;
+        assert_eq!(answer["t"], "lab");
+        assert_eq!(answer["r"][0], Value::Null);
+        assert_eq!(answer["r"][2]["weapon"], "rocket");
+        assert_eq!(answer["r"][2]["alive"], true);
+        assert!(answer["r"][2]["kart"]["x"].is_number());
+
+        for bad in [
+            json!({ "t": "lab", "ops": [{ "op": "give", "id": id + 50, "weapon": "rocket" }] }),
+            json!({ "t": "lab", "ops": [{ "op": "conjure" }] }),
+            json!({ "t": "step", "n": "many" }),
+        ] {
+            engine.text(conn, bad.to_string()).await;
+            let answer = next_json(&mut pending).await;
+            assert_eq!(answer["t"], "error", "{bad}: {answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn on_the_real_clock_step_and_lab_are_words_no_match_knows() {
+        let config = GameConfig::default();
+        let rooms = Rooms::new(MAX_ROOMS, config.clone(), Arena::showdown());
+        let (mut engine, _handle) =
+            Engine::new(Clock::real(), None, Arena::showdown(), config, rooms);
+        let (outbound, mut pending) = outbound::channel();
+        let conn = engine.open(None, outbound).unwrap();
+        let before = engine.clock.now_ms();
+        for text in [
+            r#"{"t":"step","n":500}"#,
+            r#"{"t":"lab","ops":[{"op":"clear_boxes"}]}"#,
+            r#"{"t":"step","n":"many"}"#,
+        ] {
+            assert!(engine.control_request(text).is_none(), "{text}");
+            engine.handle(Command::Text {
+                conn,
+                text: text.to_owned(),
+            });
+        }
+        assert!(
+            engine.clock.now_ms() - before < 1000.0,
+            "no time was made up"
+        );
+        assert!(!engine.quick.occupied(), "and nobody joined");
+        // The socket was told nothing: the next thing it hears is the answer to this.
+        engine.handle(Command::Text {
+            conn,
+            text: r#"{"t":"spectate"}"#.to_owned(),
+        });
+        assert_eq!(next_json(&mut pending).await["t"], "welcome");
     }
 
     #[tokio::test]

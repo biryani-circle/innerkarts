@@ -2,7 +2,7 @@
 
 A multiplayer **Capture the Flag** kart game that runs in your browser. Race across floating arenas, pick up weapons, and bring the enemy flag home. Start a match solo with bots or invite friends to join the same server.
 
-**2 arenas** · **12 pickups** · **4v4 by default** · **Three.js, Node.js and WebSockets**
+**2 arenas** · **14 pickups** · **4v4 by default** · **Three.js, Rust and WebSockets**
 
 ![A blue kart sliding past its home flag on Showdown while a red kart rams a smoking wreck](docs/showdown/gameplay.jpg)
 
@@ -16,14 +16,14 @@ A multiplayer **Capture the Flag** kart game that runs in your browser. Race acr
 
 ## Quick start
 
-Use Node.js 18.11 or newer, npm, and a desktop browser with WebGL support. From the project root, run
+You need [Rust](https://rustup.rs) 1.85 or newer for the server, Node.js 20 or newer with npm for three.js and the tests, and a desktop browser with WebGL support. From the project root, run
 
 ```bash
-npm ci
+npm install
 npm start
 ```
 
-Open [localhost:3000](http://localhost:3000), enter a name, choose **Auto**, **Red**, or **Blue**, and click **Play**. Bots fill empty team slots. Press **Ctrl+C** in the terminal to stop the server. It restarts by itself when the game's code changes. Refresh the browser afterwards.
+The first start compiles the server, so it takes a while. Open [localhost:3000](http://localhost:3000), enter a name, choose **Auto**, **Red**, or **Blue**, and click **Play**. Bots fill empty team slots. Press **Ctrl+C** in the terminal to stop the server. After changing the game's code, stop it and run `npm start` again, since restarting by itself would need one more tool such as cargo-watch. Refresh the browser afterwards.
 
 **Play with friends on the same network.** Start the server on one computer and share the address printed beside `LAN`. Everyone who opens that address joins the same match.
 
@@ -89,9 +89,9 @@ Forward and reverse reach the same speed. Hold the opposite direction to brake, 
 
 Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its key on the number row (**1** to **=**), from "Khel khatam!" to "GG!". It appears above your kart for 2.5 seconds. You can send another when it disappears.
 
-For debugging, enter `super user` as your name. The start screen then asks for the password (`super user`) and a nickname, which is the only name other players see. The emote menu then hands you any weapon. A panel on the left shows live FPS, ping, jitter, late updates, prediction corrections and server load, and names the likeliest cause of uneven movement. The game's connection resends lost packets by itself, so packet loss shows up there as late updates. A shot is drawn on the shooter's screen at once. If the server refuses it, it tells the shooter and the shot disappears again. On an uneven connection the other karts are drawn up to 200 ms in the past instead of 66, so they keep moving evenly. Set `SUPER_PASSWORD` on the server to use another password.
+For debugging, enter `super user` as your name. The start screen then asks for the password (`super user`) and a nickname, which is the only name other players see. The emote menu then hands you any weapon. A panel on the left shows live FPS, ping, jitter, late updates, prediction corrections and server load, and names the likeliest cause of uneven movement. The game's connection resends lost packets by itself, so packet loss shows up there as late updates. A shot is drawn on the shooter's screen at once. If the server refuses it, it tells the shooter and the shot disappears again. On an uneven connection the other karts are drawn up to 200 ms in the past instead of 32, so they keep moving evenly. Set `SUPER_PASSWORD` on the server to use another password.
 
-Press **Esc** to change volume, graphics quality, chase camera distance, camera shake and the minimap. Choices are saved in your browser. The match keeps running while the window is open.
+Press **Esc** to change volume, graphics quality, frame rate, chase camera distance, camera shake and the minimap. **Frame rate** is **60** unless you choose **Max**, which draws on every refresh of your screen. **Ping and FPS** shows both numbers at the top left while you play. Choices are saved in your browser. The match keeps running while the window is open.
 
 ### Spectating
 
@@ -206,24 +206,39 @@ PORT=8080 npm start
 | `OVERTIME_SECONDS` | `120` | Longest overtime after a tie. `0` ends a tied match as a draw. |
 | `COUNTDOWN_SECONDS` | `3` | Countdown before each match. `0` also skips waiting for both teams. |
 | `FLAG_RETURN_SECONDS` | `20` | How long a dropped flag lies there before it goes home. |
-| `ITEMS` | All 12 | Comma-separated item IDs from the pickup table. |
-| `PORT` | `3000` | Shared HTTP and WebSocket port. |
+| `ITEMS` | All 14 | Comma-separated item IDs from the pickup table. |
+| `PORT` | `3000` | Shared HTTP and WebSocket port, on every address of the machine. |
 | `PRESET` | Unset | `showdown` sets a 20-capture limit, 15-minute matches, and bots off. |
+| `SUPER_PASSWORD` | `super user` | Password for the `super user` debugging name. |
+| `STATIC_DIR` | `.` | Directory that holds `public/`, `shared/` and `node_modules/three/build/`. The Docker image sets it. |
+| `MANUAL_CLOCK` | Unset | Tests only. With `1`, time stands still until a test steps it, so nobody can play. |
+| `SEED` | Unset | Tests only. With `MANUAL_CLOCK=1`, fixes the dice of every match. |
 
-**`ARENA` selects the map. `PRESET` changes match rules.** Explicit values for `BOTS`, `CAPTURE_LIMIT`, and `MATCH_SECONDS` override the preset.
+**`ARENA` selects the map. `PRESET` changes match rules.** Explicit values for `BOTS`, `CAPTURE_LIMIT`, and `MATCH_SECONDS` override the preset. A value the server cannot use falls back to the default, except a `PORT` that is no port, which stops it with a message.
 
 ## Development
 
-The Node.js server owns movement, collisions, weapons, and scoring. It updates the match 30 times per second, with two physics steps per update. The browser predicts local movement and replays unacknowledged inputs when a server update arrives.
+The Rust server owns movement, collisions, weapons, and scoring. It runs the match 128 times per second and sends each browser 64 updates per second. The browser sends one drive command per step, predicts its own kart with the same step, and replays unacknowledged commands when an update arrives. The rates live in [shared/net.js](shared/net.js).
+
+The rules exist twice. The JavaScript in [shared/](shared/) is what the browser predicts with, and it is where every rule is written down. [sim/](sim/) is the same game in Rust, as a library with no network and no clock. [server/](server/) puts HTTP, WebSockets and the clock around it. The Rust side does not read `shared/*.js`: it embeds an export of the arenas and rule tables ([sim/data/](sim/data/)), and its tests replay recordings of what the JavaScript answers ([sim/tests/golden/](sim/tests/golden/)).
 
 | Command | Purpose |
 | --- | --- |
-| `npm test` | Test routes, movement prediction, combat, flag captures, and Kart Scope. |
+| `npm test` | Build the Rust server, then run the Node tests: routes, movement prediction, combat, flag captures, and Kart Scope. |
+| `npm run test:rust` | Run the Rust tests (`cargo test -j 3`), which replay the recordings. |
+| `npm run test:all` | Both of the above. |
 | `ARENA=stormspire npm test` | Run applicable tests on Stormspire Isles. |
+| `npm run golden` | Export `sim/data` and record `sim/tests/golden` again from `shared/*.js`. |
 | `SEED=11 npm run simtest -- 600` | Simulate ten minutes of 4v4 bot play and report captures, deaths, and item use. |
 | `RED=hard BLUE=easy npm run simtest -- 600` | Play two bot levels against each other. |
 | `npm run icons` | Redraw the pickup badges from the weapon models. Needs Chrome. |
 | `node docs/showdown/check-scale.mjs` | Check camera framing and measure acceleration and coasting. |
+
+The Node tests start the real server binary on a manual clock and drive the browser's own prediction, shot and clock code against it. A missing binary, or one older than the Rust sources, is an error and not a skipped test.
+
+**To change a rule**, edit `shared/*.js`, make the same change in `sim/`, run `npm run golden`, then run both test suites. [tools/export-rules.mjs](tools/export-rules.mjs) writes `sim/data` and [tools/export-golden.mjs](tools/export-golden.mjs) writes the recordings. [tests/export.test.js](tests/export.test.js) fails while either is out of date.
+
+Some recordings cannot be made again. The match transcripts and the bot recordings were taken from the Node server this one replaced, and they are kept as they are. [tools/export/frozen.mjs](tools/export/frozen.mjs) lists them and [tools/export/retired/](tools/export/retired/README.md) keeps their recorders and says which commit they ran on. The Rust tests that replay them now guard the Rust game against changing by accident.
 
 Rendering is capped at 1.5x pixel density. If frames run slow, the game lowers its resolution in steps and halves the shadow refresh rate.
 
@@ -232,10 +247,11 @@ Rendering is capped at 1.5x pixel density. If frames run slow, the game lowers i
 | Location | What lives there |
 | --- | --- |
 | [public/js/](public/js/) | Three.js rendering, cameras, input prediction, HUD, and audio |
-| [server/](server/) | HTTP and WebSocket server, match phases ([match.js](server/match.js)), flags ([flags.js](server/flags.js)), combat, bots, and simulation tools |
-| [shared/](shared/) | Arena layouts, collision queries, kart physics, flag rules, and item definitions |
-| [tools/](tools/) | Renders the pickup badges |
-| [tests/](tests/) | Automated tests for the game and recording extension |
+| [server/](server/) | The Rust server around the game: HTTP, WebSockets, rooms, the 128-tick clock, and the `simtest` tool |
+| [sim/](sim/) | The game in Rust: match phases, flags, combat, bots, and the recordings its tests replay |
+| [shared/](shared/) | The rules in JavaScript: arena layouts, collision queries, kart physics, flag rules, item definitions, and network rates |
+| [tools/](tools/) | Exports the rules and recordings for `sim/`, and renders the pickup badges |
+| [tests/](tests/) | Node tests for the browser code, the running server, and the recording extension |
 | [docs/showdown/](docs/showdown/) | Map previews, reference frames, and the [illustrated recording study](docs/showdown/Showdown-guide.pdf) |
 | [extension/](extension/README.md) | Kart Scope, an optional Chrome extension for recording and reviewing Smash Karts gameplay |
 
@@ -246,4 +262,6 @@ docker build -t innerkarts .
 docker run --rm -p 3000:3000 innerkarts
 ```
 
-One server hosts the quick match and up to 40 created games, all on the same arena. Match state lives in memory and resets when the process restarts. If you use a reverse proxy, enable WebSocket upgrades on the same port as HTTP. The health check is [GET /health](http://localhost:3000/health).
+The [Dockerfile](Dockerfile) compiles the server in release mode and leaves a small image with the binary, `public/`, `shared/` and three.js. Node is not in it. The server listens on `PORT` and stops cleanly on `SIGTERM`. The image has no shell, so it carries no health check of its own: point your platform's check at [GET /health](http://localhost:3000/health).
+
+One server hosts the quick match and up to 40 created games, all on the same arena. Match state lives in memory and resets when the process restarts. If you use a reverse proxy, enable WebSocket upgrades on the same port as HTTP.

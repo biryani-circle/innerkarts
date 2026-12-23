@@ -1,20 +1,25 @@
 {
   "name": "innerkarts",
   "version": "1.0.0",
-  "description": "Multiplayer kart-battle Capture the Flag on Showdown and Stormspire Isles, with bots.",
+  "description": "Multiplayer kart-battle Capture the Flag on Showdown and Stormspire Isles, with bots. The server is Rust (server/, sim/). Node runs the tests and brings three.js.",
   "type": "module",
-  "main": "server/index.js",
   "scripts": {
-    "start": "node --watch server/index.js",
-    "simtest": "node server/simtest.js",
+    "start": "cargo run -j 3 -p innerkarts-server",
+    "build": "cargo build -j 3 -p innerkarts-server",
+    "simtest": "cargo run -j 3 -p innerkarts-server --bin simtest --",
     "icons": "node tools/render-icons.mjs",
-    "test": "node --test tests/*.test.js"
+    "golden": "node tools/export-rules.mjs && node tools/export-golden.mjs",
+    "test": "npm run build && node --test tests/*.test.js",
+    "test:rust": "cargo test -j 3",
+    "test:all": "npm test && npm run test:rust"
   },
   "engines": {
-    "node": ">=18.11"
+    "node": ">=20"
   },
   "dependencies": {
-    "three": "0.160.0",
+    "three": "0.160.0"
+  },
+  "devDependencies": {
     "ws": "8.23.4"
   }
 }

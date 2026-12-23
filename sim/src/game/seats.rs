@@ -224,9 +224,8 @@ impl Game {
                             o.key("name").string(&p.name);
                             o.key("team").string(p.team.name());
                             o.key("bot").boolean(p.is_bot());
-                            let brain = p.bot.as_ref().and_then(|bot| bot.brain.as_ref());
-                            if let Some(brain) = brain {
-                                o.key("st").string(brain.style_label());
+                            if let Some(brain) = self.bots.brain(p.id) {
+                                o.key("st").string(brain.style().label());
                             }
                             o.key("k").int(p.kills);
                             o.key("d").int(p.deaths);

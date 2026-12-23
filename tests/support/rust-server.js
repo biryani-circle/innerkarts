@@ -1,13 +1,12 @@
-// Starts the Rust server (and, to compare, the Node one) for the black-box tests in
-// tests/server-*.test.js, and holds the small tools those tests share.
+// Starts the Rust server for the tests that talk to it, and holds the small tools those
+// tests share.
 //
-// Nothing here compiles Rust unless it is asked to:
-//   RUST_SERVER_BUILD=1   run `cargo build -j 3 -p innerkarts-server` once before the first start
+// The server is the binary cargo built last: `npm test` runs `cargo build` first, and
+// nothing here compiles Rust. A binary that is missing, or older than the Rust sources, is
+// an error and not a skip: nearly every test of the game itself runs against this server,
+// so passing without it, or against old code, would prove nothing.
 //   RUST_SERVER_BIN=path  test this binary instead of target/debug/innerkarts-server
-// Without a binary, or with one that is older than the Rust sources, the tests are skipped
-// and say how to get a fresh one: passing against old code would prove nothing, and a plain
-// `npm test` should neither compile Rust nor fail for want of it.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -28,30 +27,16 @@ const newest = (file) => {
   return Math.max(0, ...fs.readdirSync(file).map((name) => newest(path.join(file, name))));
 };
 
-let checked = null; // null: not looked yet. Otherwise { skip: why }, { error: why } or {} for ready.
-function binaryState() {
-  if (checked) return checked;
-  if (process.env.RUST_SERVER_BUILD === '1') {
-    console.error(`# building the Rust server: ${BUILD.join(' ')}`);
-    const built = spawnSync(BUILD[0], BUILD.slice(1), { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
-    if (built.status !== 0) return (checked = { error: `\`${BUILD.join(' ')}\` failed${built.error ? `: ${built.error.message}` : ''}` });
-  }
-  if (!fs.existsSync(BINARY)) {
-    return (checked = { skip: `no Rust server at ${path.relative(ROOT, BINARY)}: build it with \`${BUILD.join(' ')}\` or set RUST_SERVER_BUILD=1` });
-  }
+let checked = false;
+// Throws unless there is a server to test that was built from the sources as they are.
+function checkBinary() {
+  if (checked) return;
+  const name = path.relative(ROOT, BINARY), how = `Build it with \`npm run build\` (${BUILD.join(' ')}), or run \`npm test\`, which does.`;
+  if (!fs.existsSync(BINARY)) throw new Error(`There is no Rust server at ${name}. ${how}`);
   if (!process.env.RUST_SERVER_BIN && fs.statSync(BINARY).mtimeMs < Math.max(...SOURCES.map((s) => newest(path.join(ROOT, s))))) {
-    return (checked = { skip: `${path.relative(ROOT, BINARY)} is older than the Rust sources: rebuild it with \`${BUILD.join(' ')}\` or set RUST_SERVER_BUILD=1` });
+    throw new Error(`${name} is older than the Rust sources. ${how}`);
   }
-  return (checked = {});
-}
-
-// Call first in every test that needs the Rust server: `if (needsRustServer(t)) return;`
-// Skips the test when there is no fresh binary and fails it when a requested build failed.
-export function needsRustServer(t) {
-  const { skip, error } = binaryState();
-  if (error) throw new Error(error);
-  if (skip) t.skip(skip);
-  return Boolean(skip);
+  checked = true;
 }
 
 // A port nobody listens on right now.
@@ -67,6 +52,7 @@ export async function freePort() {
 // Starts a server and waits for its banner. Never hangs: a server that exits or stays
 // silent fails the test with what it wrote to stderr.
 async function start(t, command, args, env, options = {}) {
+  checkBinary();
   const port = env.PORT ?? await freePort();
   const child = spawn(command, args, { cwd: options.cwd || ROOT, env: { ...process.env, MANUAL_CLOCK: '', SEED: '', ...env, PORT: String(port) } });
   let stdout = '', stderr = '';
@@ -90,7 +76,6 @@ async function start(t, command, args, env, options = {}) {
 }
 
 export const startRustServer = (t, env = {}, options) => start(t, BINARY, [], env, options);
-export const startNodeServer = (t, env = {}) => start(t, process.execPath, ['server/index.js'], env);
 
 // One HTTP request with the path sent exactly as written. `fetch` would tidy it up first.
 export function request(base, target, { method = 'GET', headers = {}, body } = {}) {

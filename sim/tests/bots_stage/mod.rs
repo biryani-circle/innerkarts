@@ -1,5 +1,5 @@
 //! A match set up by hand for the bots to look at: a [`World`] made of the rows that
-//! `tools/export/golden/stage.mjs` writes. `tests/bots.rs` stages frozen situations with it
+//! `tools/export/retired/stage.mjs` writes. `tests/bots.rs` stages frozen situations with it
 //! and `tests/bots_brain.rs` a whole recorded match, row by row.
 
 // Each test file uses its own part of this.

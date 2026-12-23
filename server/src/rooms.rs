@@ -174,6 +174,7 @@ mod tests {
     use super::*;
     use innerkarts_sim::game::ConnId;
     use innerkarts_sim::setup::Level;
+    use innerkarts_sim::team::PerTeam;
 
     const T0: f64 = 1e9;
     const MINUTE: f64 = 60_000.0;
@@ -285,6 +286,40 @@ mod tests {
         assert!(rooms.find(&kept).is_some());
         rooms.tick(T0 + 22.0 * MINUTE, |_, _| {});
         assert!(rooms.find(&kept).is_none());
+    }
+
+    #[test]
+    fn a_room_has_its_bots_before_anyone_joins() {
+        let mut rooms = rooms(2);
+        let code = create(&mut rooms, json!({ "bots": 3, "level": "hard" }), T0).unwrap();
+        let bots = |rooms: &mut Rooms| rooms.game_mut(&code).unwrap().lab().drivers().len();
+        assert_eq!(bots(&mut rooms), 3);
+        // And keeps them, standing still, while nobody is there.
+        rooms.tick(T0 + 9.0 * MINUTE, |_, _| unreachable!("nobody is in it"));
+        assert_eq!(bots(&mut rooms), 3);
+    }
+
+    #[test]
+    fn a_room_that_was_played_in_and_left_starts_over() {
+        let mut rooms = rooms(1);
+        let code = create(&mut rooms, json!({ "bots": 0, "captures": 1 }), T0).unwrap();
+        join(&mut rooms, &code, ConnId(1), T0);
+        rooms.tick(T0 + 8.0, |_, game| game.tick(T0 + 8.0));
+        let score = |rooms: &mut Rooms| rooms.game_mut(&code).unwrap().lab().score();
+        let red_leads = PerTeam { red: 1, blue: 0 };
+        rooms.game_mut(&code).unwrap().lab().set_score(red_leads);
+        rooms
+            .game_mut(&code)
+            .unwrap()
+            .disconnect(ConnId(1), T0 + 16.0);
+        assert_eq!(score(&mut rooms), red_leads);
+        rooms.tick(T0 + 24.0, |_, _| unreachable!("nobody is in it"));
+        let fresh = PerTeam { red: 0, blue: 0 };
+        assert_eq!(
+            score(&mut rooms),
+            fresh,
+            "the next visitor gets a fresh match"
+        );
     }
 
     #[test]

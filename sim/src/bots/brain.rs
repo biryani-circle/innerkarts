@@ -177,6 +177,8 @@ pub struct Brain {
     pub(super) judged: HashMap<ShotId, f64>,
     /// Where the kart stood when it last got anywhere: `moved`.
     moved: Option<Stand>,
+    /// How often it has thought, in all its lives.
+    thoughts: u64,
 }
 
 impl Brain {
@@ -227,6 +229,7 @@ impl Brain {
             lined: 0.0,
             judged: HashMap::new(),
             moved: None,
+            thoughts: 0,
         };
         brain.reset(nav, rng);
         brain
@@ -264,6 +267,11 @@ impl Brain {
         self.moved = None;
     }
 
+    /// A driver has left the game: it is no longer among those this one has noticed.
+    pub(super) fn forget(&mut self, id: DriverId) {
+        self.seen.retain(|(seen, _)| *seen != id);
+    }
+
     /// What it is doing for its team.
     pub fn job(&self) -> Job {
         self.job
@@ -297,6 +305,11 @@ impl Brain {
     /// How eagerly it picks fights, from 0.75 to 1.25.
     pub fn nerve(&self) -> f64 {
         self.nerve
+    }
+
+    /// How often it has thought so far.
+    pub fn thoughts(&self) -> u64 {
+        self.thoughts
     }
 
     /// `setJob(job)`. A new job makes it think again soon, after its reaction time.
@@ -439,6 +452,7 @@ impl Brain {
         rng: &mut Rng,
     ) -> Thought {
         let (k, skill) = (scene.me.kart, self.skill);
+        self.thoughts += 1;
         self.think_in -= dt;
         if self.think_in <= 0.0 {
             self.think_in = skill.think * (0.8 + rng.random() * 0.4);

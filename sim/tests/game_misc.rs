@@ -8,8 +8,8 @@
 //!
 //! Left out of `tests/rooms.test.js`:
 //! * "game rules are clamped to safe values" tests `cleanSetup` of `shared/setup.js`.
-//! * "a custom game keeps the chosen number of bots and evens out the teams": the Rust
-//!   game has no bots yet.
+//! * "a custom game keeps the chosen number of bots and evens out the teams" is in
+//!   `game_bots.rs`.
 //! * "rooms are separate matches, and an abandoned link expires" tests the `Rooms` class,
 //!   all but its last lines, which are here.
 //! * "create a game over HTTP and join it by code" tests the server around the game.

@@ -388,6 +388,7 @@ function glowCard(width, length, z = 0, material = GLOW_MATERIAL) {
   return m;
 }
 const AIM_STEPS = 48; // as many as lobPreview has
+const AIM_TOP = 14; // the landing circle climbs platforms, not the pillars on them
 const AIM_HALF = 1.6; // half the width of the arrowhead
 const AIM_MATERIAL = new THREE.ShaderMaterial({
   side: THREE.DoubleSide, toneMapped: false,
@@ -397,7 +398,7 @@ const AIM_MATERIAL = new THREE.ShaderMaterial({
   // the path brightens as it goes, so they visibly tip over and flatten where the throw levels off.
   fragmentShader: `uniform float t; uniform float len; uniform vec3 tint; varying vec2 vUv;
     void main() {
-      float side = abs( vUv.y * 2.0 - 1.0 ), left = len - vUv.x, tip = clamp( len * 0.25, 2.4, 9.0 ), gap = 2.4;
+      float side = abs( vUv.y * 2.0 - 1.0 ), left = len - vUv.x, tip = min( len * 0.5, clamp( len * 0.25, 2.4, 6.0 ) ), gap = 2.4;
       bool head = left < tip;
       float edge = head ? left / tip : 0.45;
       if ( side > edge ) discard;
@@ -550,11 +551,16 @@ export class World {
     this.aimArc.visible = false;
     this.scene.add(this.aimArc);
     this.strikes = [];
-    const spot = (r, R, opacity) => new THREE.Mesh(new THREE.RingGeometry(r, R, 96).rotateX(-Math.PI / 2),
+    const spot = (r, R, opacity, rows = 1, around = 96) => new THREE.Mesh(new THREE.RingGeometry(r, R, around, rows).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: RED, transparent: true, opacity, depthWrite: false, depthTest: false, side: THREE.DoubleSide, toneMapped: false }));
-    this.aimSpot = new THREE.Group().add(spot(STRIKE.radius - 0.55, STRIKE.radius, 0.95), spot(0.01, STRIKE.radius - 0.55, 0.16), spot(0.01, 0.8, 0.95));
+    this.aimSpot = new THREE.Group().add(spot(STRIKE.radius - 0.55, STRIKE.radius, 0.95), spot(0.01, STRIKE.radius - 0.55, 0.16, 8, 48), spot(0.01, 0.8, 0.95));
+    for (const m of this.aimSpot.children) {
+      const p = m.geometry.attributes.position;
+      m.userData.flat = Float32Array.from({ length: p.count * 2 }, (_, i) => i % 2 ? p.getZ(i >> 1) : p.getX(i >> 1));
+      m.frustumCulled = false;
+    }
     this.aimSpot.visible = false;
-    this.aimAt = new THREE.Vector3();
+    this.camTurn = 3.9;
     this.scene.add(this.aimSpot);
     this.armLen = 1;
     this.particles = new Particles(this.scene, 900);
@@ -1471,9 +1477,9 @@ export class World {
 
   // Throw guide: one curved arrow along the given path, facing the camera. It keeps its real width,
   // so it narrows with distance, and ends in a head.
-  // land: also show the area an Airstrike will cover, around the end of that path
-  setAimArc(points, land = null, dt = 0) {
-    this.aimLand(land, dt);
+  // land: the middle of the area an Airstrike will cover, shown as well
+  setAimArc(points, land = null) {
+    this.aimLand(land);
     if (!points || points.length < 2) { this.aimArc.visible = false; return; }
     const { position, uv } = this.aimArc.geometry.attributes, eye = this.camera.position;
     const p = new THREE.Vector3(), side = new THREE.Vector3(), along = new THREE.Vector3(), last = points.length - 1;
@@ -1517,12 +1523,19 @@ export class World {
     return m;
   }
 
-  aimLand(points, dt) {
-    const m = this.aimSpot, [x, y, z] = points ? points.at(-1) : [], floor = points && y > -10 ? groundAt(x, z, 200) : -Infinity;
-    if (floor === -Infinity) { m.visible = false; return; }
-    // It glides, so a throw that moves up onto a platform does not make it jump
-    m.position.lerp(this.aimAt.set(x, floor + 0.2, z), m.visible ? 1 - Math.exp(-dt * 28) : 1);
-    m.visible = true;
+  // The circle lies on whatever is below it, like the one the strike itself will draw
+  aimLand(at) {
+    this.aimSpot.visible = !!at;
+    if (!at) return;
+    const [x, y, z] = at, top = y + AIM_TOP, middle = groundAt(x, z, top), level = middle > -Infinity ? middle : y;
+    for (const { geometry, userData } of this.aimSpot.children) {
+      const p = geometry.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const X = x + userData.flat[i * 2], Z = z + userData.flat[i * 2 + 1], g = groundAt(X, Z, top);
+        p.setXYZ(i, X, (g > -Infinity ? g : level) + 0.2, Z);
+      }
+      p.needsUpdate = true;
+    }
   }
 
   addStrike({ x, y, z, until, d }) {
@@ -1990,7 +2003,9 @@ export class World {
       if (cam.near !== .25) { cam.near = .25; cam.updateProjectionMatrix(); }
       let dy = focus.yaw - this.camYaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      this.camYaw += dy * (1 - Math.exp(-dt * 3.9));
+      // While aiming, the camera stays right behind the kart. Seen from an angle, a throw looks bent.
+      this.camTurn += ((this.aimArc.visible ? 14 : 3.9) - this.camTurn) * (1 - Math.exp(-dt * 8));
+      this.camYaw += dy * (1 - Math.exp(-dt * this.camTurn));
       let reference;
       if (this.referenceView) {
         const speed = Math.min(1, Math.hypot(focus.vx || 0, focus.vz || 0) / MAX_SPEED);

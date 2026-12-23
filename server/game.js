@@ -430,20 +430,20 @@ export class Game {
     this.events.push({ k: 'shoot', w, p: p.id, x: r2(k.x), z: r2(k.z) });
     const s = lobLaunch(k, power);
     this.spend(p);
-    this.spawnProj(p, w, s.x, s.y, s.z, s.vx, s.vy, s.vz, null, s.arm);
+    this.spawnProj(p, w, s.x, s.y, s.z, s.vx, s.vy, s.vz, null, s.arm, w === 'airstrike' ? s.time : undefined);
   }
 
   spawnShots(p, kind) {
     for (const s of shotLaunch(p.kart, kind)) this.spawnProj(p, kind, s.x, s.y, s.z, s.vx, s.vy, s.vz);
   }
 
-  spawnProj(p, kind, x, y, z, vx, vy, vz, volley = null, arm = 0) {
+  spawnProj(p, kind, x, y, z, vx, vy, vz, volley = null, arm = 0, life = PROJ[kind].life) {
     const d = PROJ[kind];
     const how = { bullet: 'burst', shell: 'cannon' }[kind] || kind;
     // The muzzle sits ahead of the kart. Pull it back if a wall is in between, so
     // a shot fired point blank hits that wall instead of starting behind it.
     const mx = x - p.kart.x, mz = z - p.kart.z, y0 = p.kart.y + 0.9, my = y - y0, steps = Math.ceil(Math.hypot(mx, mz) / 0.2);
-    for (let i = 0; i <= steps; i++) {
+    for (let i = 0; i <= steps && !d.through; i++) {
       if (!solidAt(p.kart.x + mx * i / steps, y0 + my * i / steps, p.kart.z + mz * i / steps)) continue;
       const t = Math.max(0, i - 1) / steps;
       x = p.kart.x + mx * t;
@@ -453,7 +453,7 @@ export class Game {
     }
     const pr = {
       id: this.nextId++, kind, owner: p.id, team: p.team, how, tag: (p.shotSeq || 0) * 64 + (p.shotN = (p.shotN || 0) + 1),
-      x, y, z, vx, vy, vz, life: d.life, stuck: false, volley, arm,
+      x, y, z, vx, vy, vz, life, stuck: false, volley, arm,
     };
     // Replay the time the shot already flew on the shooter's screen, against
     // where the other karts were on that screen at each moment.
@@ -823,8 +823,13 @@ export class Game {
     const d = PROJ[pr.kind];
     const boom = (x, y, z, target) => this.explode(x, y, z, pr.owner, pr.team, d, pr.how, target, pr);
     if (pr.stuck) {
-      const near = when >= pr.liveAt && [...this.players.values()].some((e) => e.alive && e.team !== pr.team && e.shieldUntil <= now
-        && Math.abs(e.kart.y - pr.y) < 2 && bodyDist2(e.kart, pr) < (KART_RADIUS + STICKY.near) ** 2 && los(pr.x, pr.y + 0.5, pr.z, e.kart.x, e.kart.y + 0.8, e.kart.z));
+      const sets = (k) => {
+        const gap = Math.sqrt(bodyDist2(k, pr)) - KART_RADIUS;
+        const leaving = (k.vx * (k.x - pr.x) + k.vz * (k.z - pr.z)) / (Math.hypot(k.x - pr.x, k.z - pr.z) || 1) > 3;
+        return (when >= pr.liveAt && gap < STICKY.near) || (leaving && gap < STICKY.reach);
+      };
+      const near = [...this.players.values()].some((e) => e.alive && e.team !== pr.team && e.shieldUntil <= now
+        && Math.abs(e.kart.y - pr.y) < 2 && sets(e.kart) && los(pr.x, pr.y + 0.5, pr.z, e.kart.x, e.kart.y + 0.8, e.kart.z));
       if (when < pr.fuseAt && !near) return false;
       boom(pr.x, pr.y, pr.z);
       return true;
@@ -849,12 +854,13 @@ export class Game {
           if (bodyDist2(k, pr) < d.r * d.r && Math.abs(k.y + 0.6 - pr.y) < 1.8) { target = e; break; }
         }
       }
-      const hitWorld = d.grav ? hitsTerrain(pr, py) : solidAt(pr.x, pr.y, pr.z);
+      const hitWorld = d.through ? false : d.grav ? hitsTerrain(pr, py) : solidAt(pr.x, pr.y, pr.z);
       if (hitWorld) target = null;
       if (!target && !hitWorld) {
         if (pr.life >= 1e-8 && pr.y >= KILL_Y) continue;
         // Snowballs break up at the end of their flight
         if (pr.kind === 'frost') ended(pr.x, pr.y, pr.z, 1);
+        if (pr.kind === 'airstrike') { ended(pr.x, pr.y, pr.z, 0); this.callStrike(pr, now); }
         return true;
       }
       if (d.stick && hitWorld) {
@@ -862,11 +868,6 @@ export class Game {
         Object.assign(pr, { x: px, y: py, z: pz, vx: 0, vy: 0, vz: 0, stuck: true, fuseAt: when + STICKY.fuseMs, liveAt: when + STICKY.armMs });
         this.events.push({ k: 'stick', x: r2(px), y: r2(py), z: r2(pz) });
         return false;
-      }
-      if (pr.kind === 'airstrike') {
-        ended(px, py, pz, 0);
-        this.callStrike(pr, now);
-        return true;
       }
       if (pr.kind === 'sentry') {
         pr.x = px; pr.y = py; pr.z = pz;

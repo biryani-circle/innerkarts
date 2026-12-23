@@ -20,7 +20,7 @@ export class Shots {
 
   // Draw a shot before the server knows about it. clock is server time on this screen.
   launch(kind, state, tag, team, clock) {
-    this.live.set(ghost(tag), { ...state, kind, tag, team, own: true, ghost: true, born: clock, t: clock, life: PROJ[kind].life, stuck: 0, off: null });
+    this.live.set(ghost(tag), { ...state, kind, tag, team, own: true, ghost: true, born: clock, t: clock, life: PROJ[kind].through ? state.time : PROJ[kind].life, stuck: 0, off: null });
   }
 
   sync(rows, st, myId, myTeam) {
@@ -113,7 +113,7 @@ export class Shots {
       left -= h;
       s.life -= h;
       if (s.arm > 0) s.arm -= h;
-      if (d.grav ? hitsTerrain(s, y) : solidAt(s.x, s.y, s.z)) {
+      if (!d.through && (d.grav ? hitsTerrain(s, y) : solidAt(s.x, s.y, s.z))) {
         if (d.stick) {
           if (!settleSticky(s, x, y, z)) continue;
           s.stuck = 1; s.stuckAt = clock;
@@ -143,7 +143,7 @@ export class Shots {
     for (let i = 1; i <= steps; i++) {
       flyShot(fly, s.kind, e / steps);
       const next = { x: fly.x, y: fly.y, z: fly.z };
-      if (solidAt(next.x, next.y, next.z)) { s.landed = true; break; } // never past the wall it is about to hit
+      if (!d.through && solidAt(next.x, next.y, next.z)) { s.landed = true; break; } // never past the wall it is about to hit
       at = next;
     }
     return at;

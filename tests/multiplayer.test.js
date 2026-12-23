@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
+import { blocked, ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, WEAPON_LIST, lobPreview, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath } from '../shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 
 // Two human protocol endpoints on one match clock. Use an empty straight
@@ -572,7 +572,7 @@ test('straight shots never leave the line of the nose, on ramps, over edges or w
   }
 });
 
-test('the aim follows the real throw to the top of its arc, straight, and grows evenly whatever is ahead', () => {
+test('the aim follows the start of the real throw, straight, and grows evenly whatever is ahead', () => {
   const free = { x: 95, y: 500, z: 35, yaw: Math.PI / 2, pitch: 0, roll: 0, vx: 0, vz: 0 }; // nothing up here to hit
   for (const pose of [{}, { pitch: -0.35 }, { pitch: 0.3 }, { roll: 0.3 }, { vx: 9, vz: -4 }]) for (const yaw of [0, 1, Math.PI / 2, -2.4]) {
     const k = { ...free, yaw, ...pose }, sizes = [];
@@ -582,13 +582,10 @@ test('the aim follows the real throw to the top of its arc, straight, and grows 
         assert.ok(Math.abs(p[0] * Math.cos(yaw) - p[2] * Math.sin(yaw) - slant) < 1e-9, 'no bend to the side');
         assert.ok(real.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < 0.35), 'on the real path');
       }
-      if (!k.pitch) {
-        assert.ok(Math.abs(end[1] - pts.at(-2)[1]) < 0.05 && end[1] === Math.max(...pts.map((p) => p[1])), 'ends level at the top');
-        if (!k.vx) { const share = Math.hypot(end[0] - k.x, end[2] - k.z) / lobRange(i / 10); assert.ok(share > 0.4 && share < 0.65, `half way: ${share}`); }
-      }
+      if (!k.vx) { const share = Math.hypot(end[0] - k.x, end[2] - k.z) / lobRange(i / 10); assert.ok(share > 0.12 && share < 0.5, `well short of the landing: ${share}`); }
       sizes.push(Math.hypot(end[0] - k.x, end[2] - k.z));
     }
-    assert.ok(sizes.every((v, i) => !i || v > sizes[i - 1] + 1), 'always growing');
+    assert.ok(sizes.every((v, i) => !i || v > sizes[i - 1]), 'always growing');
     for (const at of [{ x: 100, z: 12, y: 0 }, { x: 150, z: 0, y: 8 }]) { // under the platform's wall, and on top of it
       const here = lobPreview({ ...k, ...at }, 0.6), there = lobPreview(k, 0.6);
       here.forEach((p, i) => assert.ok(Math.abs(p[0] - at.x - there[i][0] + k.x) + Math.abs(p[1] - at.y - there[i][1] + k.y) < 1e-6));
@@ -621,7 +618,7 @@ test('only a super user with the password can take any weapon', (t) => {
   assert.equal(boss.weapon, WEAPON_LIST.at(-1));
 });
 
-test('blasts deal 100, 65 and 20 in three rings, never a fraction', (t) => {
+test('cannonballs deal 100, 65 and 20 in three rings, a Lob-Grenuke fades like a smaller Nuke, never a fraction', (t) => {
   const { game, red, blue } = match(t);
   const hurt = (kind, gap) => {
     Object.assign(blue, { alive: true, hp: 100 });
@@ -629,11 +626,17 @@ test('blasts deal 100, 65 and 20 in three rings, never a fraction', (t) => {
     game.explode(40, 40.6, 1.3 + gap, red.id, 'red', PROJ[kind], kind); // gap from the kart's side
     return 100 - blue.hp;
   };
-  for (const kind of ['sticky', 'shell']) {
+  for (const kind of ['shell']) {
     const [[core], [mid], [edge]] = PROJ[kind].rings;
     assert.deepEqual([core - 0.05, core + 0.05, mid - 0.05, mid + 0.05, edge - 0.05, edge + 0.05].map((d) => hurt(kind, d)), [100, 65, 65, 20, 20, 0], kind);
   }
   assert.ok(PROJ.sticky.blast > PROJ.shell.blast);
+  assert.ok(Math.abs(PROJ.sticky.blast / PROJ.heavy.blast - 0.6) < 0.001);
+  const nuke = (d) => hurt('heavy', d / 0.6);
+  assert.equal(hurt('sticky', 1.7), 100);
+  for (let d = 1.9; d < 4.3; d += 0.2) assert.ok(Math.abs(hurt('sticky', d) - nuke(d)) <= 2, `like the Nuke above 50: ${d}`);
+  for (let d = 5; d < 7.7; d += 0.3) assert.ok(hurt('sticky', d) < nuke(d) - 2, `steeper below 50: ${d}`);
+  assert.equal(hurt('sticky', 7.9), 0);
   for (let d = 0; d < 6; d += 0.13) assert.ok(Number.isInteger(hurt('rocket', d)));
 });
 
@@ -644,10 +647,11 @@ for (const w of ['cannon', 'sticky']) {
       Object.assign(blue, { alive: true, hp: 100, shieldUntil: 0 });
       Object.assign(red.kart, newKart(red.kart.x, 0, red.kart.z, Math.PI / 2));
       Object.assign(blue.kart, newKart(red.kart.x + gap, 0, red.kart.z, Math.PI / 2));
+      game.projectiles = [];
       use(red, w);
       game.release(red);
       let low = 100;
-      for (let i = 0; i < 60; i++) { tick(); if (!blue.alive) return 0; low = Math.min(low, blue.hp); }
+      for (let i = 0; i < 90; i++) { tick(); if (!blue.alive) return 0; low = Math.min(low, blue.hp); }
       return low;
     };
     assert.equal(tap(1.5 * 4.42), 0);
@@ -664,11 +668,116 @@ test('a full lob from the tip of the flag platform reaches the first purple diam
   }
 });
 
-test('shots follow the kart when it is tilted', () => {
-  const k = newKart(0, 0, 0, 0);
-  const up = lobLaunch({ ...k, pitch: -0.27 }, 0.5), flat = lobLaunch(k, 0.5), side = lobLaunch({ ...k, roll: 0.27 }, 0.5);
-  assert.ok(up.vy > flat.vy + 8 && up.vz < flat.vz);
-  for (const a of ['vx', 'vy', 'vz']) assert.ok(Math.abs(side[a] - flat[a]) < 1e-9, 'a lean to the side does not turn the throw');
+test('a tilted kart throws exactly like a level one', () => {
+  const k = newKart(3, 5, 7, 0.8), flat = lobLaunch(k, 0.5);
+  for (const tilt of [{ pitch: -0.27 }, { pitch: 0.3 }, { roll: 0.27 }, { pitch: 0.2, roll: -0.3, dip: 0.4 }]) assert.deepEqual(lobLaunch({ ...k, ...tilt }, 0.5), flat);
+});
+
+// Ground, ramps, edges and platforms all over the map, each kart settled into its tilt there
+function* places(count) {
+  let seed = 11;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  while (count) {
+    const x = (rnd() - 0.5) * 440, z = (rnd() - 0.5) * 180, yaw = rnd() * 6.28, y = groundAt(x, z, 30);
+    if (!(y > -5 && y < 12) || blocked(x, z, y, yaw)) continue;
+    const k = newKart(x, y, z, yaw);
+    for (let i = 0; i < 30; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60);
+    if (k.y < -5 || !k.grounded) continue;
+    count--;
+    yield k;
+  }
+}
+
+test('anywhere on the map, all four lobs land where they were aimed and the arrow lies on their path', (t) => {
+  const { game, red, blue, tick } = match(t);
+  let tilted = 0, climbs = 0, thrown = 0;
+  for (const place of places(60)) for (const w of ['cannon', 'sticky', 'sentry', 'airstrike']) for (const held of [0.25, 0.6, 1]) {
+    Object.assign(red, { alive: true, hp: 100 });
+    Object.assign(red.kart, place);
+    blue.alive = false; blue.respawnAt = Infinity;
+    Object.assign(game, { projectiles: [], sentries: [], strikes: [], events: [] });
+    game.giveWeapon(red, w);
+    red.lag = 0;
+    const power = chargePower(held * (WEAPONS[w].autoAt ?? 0.88), w), from = { ...red.kart };
+    const first = w === 'cannon' ? volleyPower(power, 0) : power, seen = lobPreview(from, first), end = w === 'airstrike' ? strikeSpot(from, power) : lobPath(from, first).at(-1);
+    game.press(red);
+    game.throwLob(red, held * (WEAPONS[w].autoAt ?? 0.88));
+    if (w === 'cannon') game.updateActions(Date.now());
+    const shot = game.projectiles[0];
+    thrown++;
+    if (Math.abs(place.pitch) + Math.abs(place.roll) > 0.05) tilted++;
+    if (end[1] > place.y + 3) climbs++;
+    // The arrow is the shot's own path
+    const muzzle = Math.hypot(shot.x - seen[0][0], shot.y - seen[0][1], shot.z - seen[0][2]);
+    if (muzzle > 0.01) continue; // nose against a wall
+    const tip = seen.at(-1), f = { ...shot };
+    for (let i = 0; i < 200; i++) flyShot(f, w === 'cannon' ? 'shell' : w, lobTime(first) * aimShare(first) / 200);
+    assert.ok(Math.hypot(f.x - tip[0], f.y - tip[1], f.z - tip[2]) < 0.01, `${w}: arrow off the path`);
+    // Fly the real thing
+    let at = null;
+    if (w === 'airstrike') {
+      for (let i = 0; i < 60 && !game.strikes.length; i++) game.updateProjectiles(1 / 30, Date.now());
+      at = game.strikes[0] || game.events.find((e) => e.k === 'strike');
+      assert.ok(at, 'an Airstrike always comes down');
+    } else {
+      let live = true;
+      const step = game.stepShot.bind(game);
+      for (let i = 0; i < 130 && live; i++) { at = { x: shot.x, z: shot.z, y: shot.y }; live = !step(shot, 1 / 240, Date.now(), Date.now()) && !shot.stuck; if (live) at = { x: shot.x, z: shot.z, y: shot.y }; else if (shot.stuck) at = shot; }
+      for (let i = 0; i < 900 && live; i++) { live = !step(shot, 1 / 240, Date.now(), Date.now()) && !shot.stuck; at = { x: shot.x, z: shot.z, y: shot.y }; }
+      if (at.y < -5 || end[1] < -5) continue; // off the island
+    }
+    assert.ok(Math.hypot(at.x - end[0], at.z - end[2]) < 1.5, `${w} at ${held}: aimed ${end.map((v) => v.toFixed(1))}, landed ${at.x.toFixed(1)}, ${at.z.toFixed(1)}`);
+  }
+  assert.ok(tilted > 20 && thrown === 720, `${tilted} of ${thrown} from a tilt`);
+  if (ARENA === 'showdown') assert.ok(climbs > 20, `${climbs} onto higher ground`);
+});
+
+test('driving over ramps, lips and platforms never swings the aim', () => {
+  let steps = 0;
+  for (const k of places(80)) {
+    let was = null;
+    for (let i = 0; i < 200; i++) {
+      const { vx, vz } = k;
+      stepKart(k, { throttle: 1, steer: i % 80 < 40 ? 0.2 : -0.1 }, 1 / 60);
+      if (k.y < -5) break;
+      const sy = Math.sin(k.yaw), cy = Math.cos(k.yaw), tip = lobPreview(k, 0.6).at(-1), spot = strikeSpot(k, 0.6);
+      for (const p of [tip, spot]) assert.ok(Math.abs((p[0] - k.x) * cy - (p[2] - k.z) * sy) < 1e-9, 'dead ahead');
+      const now = [(tip[0] - k.x) * sy + (tip[2] - k.z) * cy, tip[1] - k.y, (spot[0] - k.x) * sy + (spot[2] - k.z) * cy];
+      const push = Math.hypot(k.vx - vx, k.vz - vz);
+      // Only the kart's own change of speed may move them
+      if (was) { now.forEach((v, a) => assert.ok(Math.abs(v - was[a]) < push * 1.5 + Math.abs(was[3]) * 0.1 + 0.05, `${v} after ${was[a]}`)); steps++; }
+      was = [...now, Math.hypot(k.vx, k.vz) * 0.2];
+    }
+  }
+  assert.ok(steps > 5000);
+});
+
+test('a Lob-Grenuke kills whoever drives into it and only hurts whoever gets away', (t) => {
+  const { game, red, blue, tick } = match(t);
+  const home = red.kart.x;
+  const run = (gap, speed) => {
+    Object.assign(blue, { alive: true, hp: 100, shieldUntil: 0 });
+    game.projectiles = [];
+    Object.assign(red.kart, newKart(home - 6, 0, red.kart.z, 0));
+    const x = home + 14, z = red.kart.z;
+    game.spawnProj(red, 'sticky', x, 0.5, z, 0, 0, 0);
+    Object.assign(blue.kart, newKart(home - 14, 0, z, 0)); // out of the way until it lies there
+    while (!game.projectiles[0].stuck) tick();
+    assert.equal(blue.hp, 100);
+    let at = x + gap;
+    for (let i = 0; i < 60 && game.projectiles.length; i++) {
+      Object.assign(blue.kart, newKart(at, 0, z, Math.PI / 2), { vx: speed, speed });
+      tick();
+      if (blue.alive && blue.hp === 100) at += speed / 30;
+    }
+    return blue.alive ? blue.hp : 0;
+  };
+  assert.equal(run(-12, 24), 0, 'driving into it');
+  assert.equal(run(-8, 8), 0, 'creeping into it');
+  const away = run(4.5, 24);
+  assert.ok(away >= 10 && away < 60, `speeding away: ${away}`);
+  assert.equal(run(5.5, 0), 100, 'standing beside it, before the fuse runs out');
+  assert.ok(STICKY.near < PROJ.sticky.falloff[0][0]);
 });
 
 test('an Airstrike shows every landing spot in advance, covers its circle and needs three hits', (t) => {

@@ -12,7 +12,7 @@ export const WEAPONS = {
   minigun: { family: 'seq', count: 175, label: 'Machine Gun', unit: 'Auto-targets nearby karts' },
   mine:    { family: 'seq', secret: true, count: 3, label: 'Mines', unit: 'Drop behind you' },
   orbit:   { family: 'seq', secret: true, count: 6, label: 'Spiky-Go-Round', unit: 'Ram opponents' },
-  sticky:  { family: 'lob', count: 1, label: 'Lob-Grenuke', unit: 'Hold to aim · auto at full power', autoAt: 1.1 },
+  sticky:  { family: 'lob', count: 1, label: 'Lob-Grenuke', unit: 'Hold to aim · auto at full power', autoAt: 0.88 },
   cannon:  { family: 'lob', count: 1, label: 'Cannonballs', unit: 'Hold for range · steer to spread' },
   shield:  { family: 'seq', secret: true, count: 5, label: 'Invincibility', unit: 'Ram opponents' },
   decoy:   { family: 'shot', secret: true, count: 1, label: 'Fake Loot Box', unit: 'Drop behind you' },
@@ -28,9 +28,8 @@ export const TIERS = [
 TIERS.forEach(({ weight, items }, tier) => { for (const w of items) Object.assign(WEAPONS[w], { weight, tier }); });
 export const WEAPON_LIST = Object.keys(WEAPONS);
 export const MAX_HP = 100;
-// Lobs fly the same arc 35% faster: velocity scales by the pace, gravity by its square.
-export const LOB_PACE = 1.35;
-export const LOB_GRAVITY = 36 * LOB_PACE ** 2;
+// Strong enough that a full throw still rises as high as it did when it flew 0.15 s longer.
+export const LOB_GRAVITY = 84;
 export const KART_LENGTH = 4.42;
 // Blasts are measured from the kart's body and fall off in three rings of whole
 // damage: lethal in the middle, about two thirds around it, a fifth out to the edge.
@@ -39,6 +38,8 @@ const blast = (...radii) => ({ blast: radii[2], rings: radii.map((r, i) => [r, R
 // The Nuke has no steps. Its damage slides from one [distance, damage] point to the next, and
 // height counts half, so it reaches karts on top of the platform whose wall it hits.
 const NUKE_FALLOFF = [[3, MAX_HP], [7.7, 45], [13.02, 10]];
+// The Lob-Grenuke's is the Nuke's at 60% of the size down to 50 damage, then drops faster.
+const MINE_FALLOFF = [[1.8, MAX_HP], [4.36, 50], [5.6, 20], [7.81, 5]];
 
 // Direct hits and area damage are separate. splash is [close, at the blast edge].
 // Speeds and distances use arena units.
@@ -48,9 +49,9 @@ export const PROJ = {
   heavy:  { speed: 40.5, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, blast: 13.02, falloff: NUKE_FALLOFF, tall: 2, fromBody: true, wreck: true },
   frost:  { speed: 52, grav: 0, life: 1.19, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
   shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, ...blast(1, 3.2, 6.2) },
-  sticky: { grav: LOB_GRAVITY, life: 4, r: 1.6, dmg: MAX_HP, ...blast(1.5, 4.6, 9.3), stick: true, wreck: true },
+  sticky: { grav: LOB_GRAVITY, life: 4, r: 1.69, dmg: MAX_HP, blast: 7.81, falloff: MINE_FALLOFF, fromBody: true, stick: true, wreck: true }, // r: 3% of leeway on a direct hit
   sentry: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0 },
-  airstrike: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0 }, // the flare that marks the spot
+  airstrike: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0, through: true }, // the flare. Nothing stops it: rockets come from the sky
 };
 // Browsers draw other karts this far in the past, so there is always a later
 // position to move them toward. Shots are judged against what the shooter saw.
@@ -63,9 +64,10 @@ export const MINE = { dmg: MAX_HP, splash: [40, 20], blast: 5, r: 0.5 };
 export const DECOY = { dmg: MAX_HP, splash: [5, 2], blast: 5 };
 // A kart wrecked by a Nuke or Lob-Grenuke explodes and takes nearby teammates with it.
 export const WRECK = { dmg: MAX_HP, splash: [MAX_HP, MAX_HP], blast: 4.5, wreck: true };
-// Counted from the landing. An enemy whose body comes within near of it sets it off at once,
-// which is inside the lethal ring.
-export const STICKY = { fuseMs: 2500, armMs: 150, near: 1.3 };
+// It lies there like a proximity mine, counted from the landing. An enemy whose body comes within
+// near sets it off, which is inside the lethal core. One getting away from it within reach sets it
+// off as well, and takes less the further it got.
+export const STICKY = { fuseMs: 2500, armMs: 150, near: 1.3, reach: 4.4 };
 export const TRAP_ARM_MS = 200;
 // The Machine Gun and the sentry are the same gun. power is damage per hundred rounds,
 // carried over between ticks so every hit takes whole health points.
@@ -78,13 +80,13 @@ export const STRIKE = { radius: 9 * Math.SQRT2, delayMs: 350, ms: 1500, rockets:
 export const PROJ_KINDS = Object.keys(PROJ);
 
 // Aiming sweeps the whole range in this time. It starts gently, so short throws are easy to place.
-export const CHARGE_FULL = 1.1;
+export const CHARGE_FULL = 0.88;
 export const chargeFraction = (heldS, weapon) => Math.min(1, Math.max(0, heldS / (WEAPONS[weapon]?.autoAt ?? CHARGE_FULL)));
 export const chargePower = (heldS, weapon) => { const p = chargeFraction(heldS, weapon); return p * (0.6 + 0.4 * p); };
 
 // Landing distance from the middle of a standing kart. The longest throw carries from the
 // tip of a flag platform to the first purple diamond in the middle of Showdown.
-const LOB_NEAR = 8, LOB_FAR = 100;
+const LOB_NEAR = 8.6, LOB_FAR = 100;
 const LOB_AHEAD = 1.9, LOB_UP = 2.15;
 // A ball passes over anyone closer than this, so a tap kills from about 1.5 kart lengths
 // away without wrecking the kart right in front.
@@ -97,7 +99,7 @@ export function volleyPower(power, i) {
   const far = lobRange(power), step = 2.5 + 0.055 * far;
   return (Math.max(LOB_NEAR, far - step * (VOLLEY_BALLS - 1)) + step * i - LOB_NEAR) / (LOB_FAR - LOB_NEAR);
 }
-export const lobTime = (power) => 0.5 + 0.78 * power;
+export const lobTime = (power) => 0.35 + 0.78 * power;
 
 // The kart's own axes in the world: forward, side (+x when facing +z) and up.
 export function kartFrame(k) {
@@ -107,19 +109,25 @@ export function kartFrame(k) {
   return { f: turn(0, -sp, cp), s: turn(cr, sr * cp, sr * sp), u: turn(-sr, cr * cp, cr * sp) };
 }
 
-// The nose alone sets the direction. A lean to the side or a slide moves the muzzle but never
-// bends the throw. The kart's own forward speed carries over, so it cannot outrun its shot.
-// Each ball of a volley uses the kart's pose at that moment.
-// arm: seconds until the ball can hit a kart.
+// Only the heading and the charge aim a throw. The kart's tilt is left out on purpose: crossing the
+// lip of a ramp would swing the landing by the length of the arena, and a lean to the side would
+// start the throw beside the kart. The kart's own forward speed carries over, so it cannot outrun
+// its shot. Each ball of a volley uses the kart's pose at that moment.
+// arm: seconds until the ball can hit a kart. time: seconds until it is back at the kart's level.
 export function lobLaunch(k, power) {
-  const { f, u } = kartFrame(k), t = lobTime(power), up = kartFrame({ yaw: k.yaw, pitch: k.pitch }).u;
-  const h = (lobRange(power) - LOB_AHEAD) / t, v = LOB_GRAVITY * t / 2 - LOB_UP / t;
-  const sy = Math.sin(k.yaw), cy = Math.cos(k.yaw), own = (k.vx || 0) * sy + (k.vz || 0) * cy;
+  const time = lobTime(power), sy = Math.sin(k.yaw), cy = Math.cos(k.yaw);
+  const h = (lobRange(power) - LOB_AHEAD) / time, own = (k.vx || 0) * sy + (k.vz || 0) * cy;
   return {
-    x: k.x + f.x * LOB_AHEAD + u.x * LOB_UP, y: k.y - (k.dip || 0) + f.y * LOB_AHEAD + u.y * LOB_UP, z: k.z + f.z * LOB_AHEAD + u.z * LOB_UP,
-    vx: f.x * h + up.x * v + sy * own, vy: f.y * h + up.y * v, vz: f.z * h + up.z * v + cy * own,
-    arm: (LOB_CLEAR - LOB_AHEAD) / h,
+    x: k.x + sy * LOB_AHEAD, y: k.y + LOB_UP, z: k.z + cy * LOB_AHEAD,
+    vx: sy * (h + own), vy: LOB_GRAVITY * time / 2 - LOB_UP / time, vz: cy * (h + own),
+    arm: (LOB_CLEAR - LOB_AHEAD) / h, time,
   };
+}
+
+// Where an Airstrike comes down: the aimed distance ahead, whatever stands in between.
+export function strikeSpot(k, power) {
+  const s = lobLaunch(k, power);
+  return [s.x + s.vx * s.time, k.y, s.z + s.vz * s.time];
 }
 
 // Every projectile of one straight shot: muzzle position and velocity.
@@ -185,13 +193,14 @@ export function lobPath(k, power) {
   return pts;
 }
 
-// The guide shown while aiming: the first half of the real throw, from the muzzle to the top of its
-// arc, where it flies level. The landing is about as far again. The ground ahead never cuts it, so
-// it grows at an even pace whatever the throw is aimed at.
+// The guide shown while aiming: the start of the real throw. The ground ahead never cuts it, so it
+// grows at an even pace whatever the throw is aimed at. Long throws show a smaller share, because
+// they rise toward the camera's horizon and would otherwise run up behind the score.
+export const aimShare = (power) => 0.33 - 0.2 * Math.max(0, power) ** 0.6;
 export function lobPreview(k, power, steps = 48) {
-  const s = lobLaunch(k, power), end = Math.max(s.vy / LOB_GRAVITY, lobTime(power) * 0.35), pts = [];
+  const s = lobLaunch(k, power), pts = [];
   for (let i = 0; i <= steps; i++) {
-    const t = end * i / steps;
+    const t = s.time * aimShare(power) * i / steps;
     pts.push([s.x + s.vx * t, s.y + s.vy * t - LOB_GRAVITY * t * t / 2, s.z + s.vz * t]);
   }
   return pts;

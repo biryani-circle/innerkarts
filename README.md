@@ -142,8 +142,8 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 42 damage per second. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
 | Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 30% speed and acceleration and reduces nonlethal base damage by 10%. |
-| Lob-Grenuke | `sticky` | Falls to the ground and lies there. Same range as the cannon. Auto-launches after 1.1 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks for 2.5 seconds, or goes off as soon as an enemy comes up to it, which is lethal. Its [blast](#blasts) is about 70% as wide as the Nuke's. |
-| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk outward, the last landing at the aimed range. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 1.1 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
+| Lob-Grenuke | `sticky` | A proximity mine. Falls to the ground and lies there for 2.5 seconds. Same range as the cannon. Auto-launches after 0.88 seconds of aiming. A direct hit explodes at once and kills. An enemy who drives into it dies. One speeding away from it sets it off too, but takes less the further it got. Its [blast](#blasts) is 60% as wide as the Nuke's. |
+| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk outward, the last landing at the aimed range. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 0.88 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
 | Invincibility | `shield` | For five seconds, adds 40% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
@@ -151,18 +151,19 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 
 ### Blasts
 
-The Lob-Grenuke and Cannonballs deal damage in three rings, measured from the kart's body:
+Cannonballs deal damage in three rings, measured from the kart's body:
 
 | Blast | 100 damage | 65 damage | 20 damage |
 | --- | --- | --- | --- |
 | Cannonballs | up to 1 unit | up to 3.2 | up to 6.2 |
-| Lob-Grenuke | up to 1.5 units | up to 4.6 | up to 9.3 |
+
+The Lob-Grenuke kills up to 1.8 units from the body, then fades to 50 damage at 4.4 units, 20 at 5.6 and 5 at 7.8.
 
 The Nuke has no steps. It kills up to 3 units from the body, then fades to 45 damage at 7.7 units and 10 at 13. Height counts half, and the blast climbs walls: hit the side of the flag platform from below to hurt karts near its edge, even behind a rail.
 
-All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. While you aim, a curved arrow follows the first half of the throw and stops at the top of its arc. Expect the landing about as far again. It grows at the same pace whatever is ahead. Only the Airstrike marks its landing.
+All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. While you aim, a curved arrow follows the start of the throw. A full throw takes 1.13 seconds to land. It grows at the same pace whatever is ahead. Only the Airstrike marks its landing, and it comes down there whatever stands in between.
 
-Karts tilt with ramps, and every shot leaves along the tilted kart. Stop with up to half the kart over an edge and it balances there, nose down, for an angled shot. Arrive too fast and its weight carries it over. The nose alone sets the direction: straight shots never bend, so one fired nose down hits the ground ahead. Shots keep the forward speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
+Karts tilt with ramps, and every straight shot leaves along the tilted kart. Lobs ignore the tilt: only the heading and the charge aim them, so ramps and edges never swing the throw. Stop with up to half the kart over an edge and it balances there, nose down, for an angled shot. Arrive too fast and its weight carries it over. The nose alone sets the direction: straight shots never bend, so one fired nose down hits the ground ahead. Shots keep the forward speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
 
 Pickups come in three tiers. Every item in a tier is equally likely.
 

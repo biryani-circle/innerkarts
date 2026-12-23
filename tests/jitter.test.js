@@ -9,8 +9,8 @@ import { ServerClock } from '../public/js/clock.js';
 import { Track, spinStart, BUFFER_MS } from '../public/js/remote.js';
 import { ease, trail } from '../public/js/follow.js';
 import { Pacer } from '../public/js/pacer.js';
-import { newKart, collideKarts, collideAll, MAX_SPEED } from '../shared/physics.js';
-import { ARENA } from '../shared/map.js';
+import { newKart, stepKart, collideKarts, collideAll, MAX_SPEED } from '../shared/physics.js';
+import { ARENA, groundAt } from '../shared/map.js';
 import { VIEW_DELAY_MS, MAX_VIEW_DELAY_MS } from '../shared/weapons.js';
 import { STEP, TICK_MS, SNAPSHOT_MS, LONGEST_FRAME_MS } from '../shared/net.js';
 
@@ -24,7 +24,8 @@ const eight = (ms) => (ms > 3000 ? { throttle: 1, steer: Math.floor((ms - 3000) 
 const STILL = { throttle: 0, steer: 0 };
 
 // A match between drivers. Each has { team, at: [x, z, yaw], input(ms into the match) } and gets
-// a browser's worth of state back: its predicted kart, the others as it draws them, its corrections.
+// a browser's worth of state back: its predicted kart, the others as it draws them, its corrections
+// (fixes: those large enough to see, off: every one).
 // lag: ms there and back. uneven: up to this many ms more, each way. stall: this share of all
 // messages hangs for stallMs, and holds up everything behind it, the way one connection does.
 function match(t, { drivers, fps = 60, frames = null, lag = 60, uneven = 0, stall = 0, stallMs = 120, seconds = 8 }) {
@@ -36,7 +37,7 @@ function match(t, { drivers, fps = 60, frames = null, lag = 60, uneven = 0, stal
   game.boxes = [];
 
   const clients = drivers.map((d, i) => {
-    const c = { ...d, kart: null, prediction: null, timing: new ServerClock(), tracks: new Map(), alive: new Set(), fixes: [], drawn: [], seen: new Map() };
+    const c = { ...d, kart: null, prediction: null, timing: new ServerClock(), tracks: new Map(), alive: new Set(), fixes: [], off: [], drawn: [], seen: new Map() };
     const arrival = { up: 0, down: 0 };
     const post = (way, run) => {
       arrival[way] = Math.max(arrival[way], now + lag / 2 + rnd() * uneven + (rnd() < stall ? stallMs : 0));
@@ -80,6 +81,7 @@ function match(t, { drivers, fps = 60, frames = null, lag = 60, uneven = 0, stal
     const others = [...c.tracks].filter(([id]) => c.alive.has(id)).map(([, track]) => track.newest);
     const error = c.prediction.frame(c.kart, c.input(into) || STILL, others, Math.min(LONGEST_FRAME_MS / 1000, frame), true);
     if (error > 0.05) c.fixes.push({ into, error });
+    if (error > 0) c.off.push({ into, error }); // seen or not
     c.drawn.push({ ...c.prediction.pose(c.kart, dt, c.prediction.part), t: now, into });
   }
 
@@ -297,7 +299,7 @@ test('several updates between two frames are taken in once, the newest of them',
 
 // ---------- two karts touching ----------
 
-test('who is pushed out of a touch does not depend on who joined first', () => {
+test('who gives way in a touch does not depend on who joined first', () => {
   const pair = () => [{ ...newKart(X, 0, Z, 0), vz: 10, speed: 10 }, { ...newKart(X + 0.3, 0, Z + 2.2, Math.PI), vz: -10, speed: -10 }];
   const [a, b] = pair(), [c, d] = pair();
   collideAll([a, b], () => true, STEP);
@@ -313,6 +315,102 @@ test('who is pushed out of a touch does not depend on who joined first', () => {
   assert.equal(left.z, Z, 'karts that pass through each other are left alone');
 });
 
+test('karts that touch end exactly apart, never thrown clear', () => {
+  const gap = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  for (const [dx, dz] of [[0, 1], [0.3, 2.2], [-1.7, 0.4], [2.4, 0.6]]) {
+    const a = newKart(X, 0, Z, 0), b = newKart(X + dx, 0, Z + dz, 1);
+    const overlap = 2.5 - gap(a, b);
+    collideAll([a, b], () => true, STEP);
+    assert.ok(Math.abs(gap(a, b) - 2.5) < 1e-12, `${dx}, ${dz}: ${gap(a, b)} apart`);
+    assert.ok(Math.abs(Math.hypot(a.x - X, a.z - Z) - overlap / 2) < 1e-12, 'half the way each');
+  }
+  // Three in a row: the one in the middle is pressed evenly and stays, and the row opens
+  // by half of what is missing with every step
+  const row = [newKart(X, 0, Z - 2, 0), newKart(X, 0, Z, 0), newKart(X, 0, Z + 2, 0)];
+  row[1].vz = row[1].speed = 5;
+  collideAll(row, () => true, STEP);
+  assert.deepEqual([row[0].z, row[1].z, row[2].z, row[1].vz], [Z - 2.25, Z, Z + 2.25, 5]);
+  for (let i = 0; i < 30; i++) collideAll(row, () => true, STEP);
+  assert.ok(Math.abs(row[2].z - row[0].z - 5) < 1e-5 && row[1].z === Z);
+  // Any order of the three gives each kart the same place. A browser may list them its own way.
+  const heap = () => [{ ...newKart(X, 0, Z, 0), vz: 12, speed: 12 }, newKart(X + 1.2, 0, Z + 2, 0), newKart(X - 1.3, 0, Z + 1.9, 0)];
+  const one = heap(), other = heap();
+  collideAll(one, () => true, STEP);
+  collideAll(other.toReversed(), () => true, STEP);
+  assert.deepEqual(one, other);
+  assert.ok(one[0].z < Z && one[0].vz < 0 && Math.abs(one[0].x - X) < 0.05, 'the one that drove in between is sent back out');
+});
+
+// Two real karts on the server's terms: both step, then both give way.
+function meet(a, b, inputs, seconds, each) {
+  for (let i = 1; i <= Math.round(seconds / STEP); i++) {
+    stepKart(a, inputs[0], STEP);
+    stepKart(b, inputs[1], STEP);
+    const came = [{ ...a }, { ...b }];
+    collideAll([a, b], () => true, STEP);
+    each?.(came, i * STEP);
+  }
+}
+const driving = (z, yaw, speed = 0) => ({ ...newKart(X, 0, z, yaw), speed, vz: Math.cos(yaw) * speed });
+const GO = { throttle: 1, steer: 0 };
+
+test('a touch moves a kart by half a step of driving at most, and bounces it once', { skip }, () => {
+  for (const [name, a, b, inputs] of [
+    ['ramming a parked kart', driving(Z - 8, 0, 24), driving(Z, 0), [GO, STILL]],
+    ['pushing a parked kart from rest', driving(Z - 8, 0), driving(Z, 0), [GO, STILL]],
+    ['head on at full speed', driving(Z - 6, 0, 24), driving(Z + 6, Math.PI, 24), [GO, GO]],
+  ]) {
+    let moved = 0, touches = 0, apart = 0;
+    meet(a, b, inputs, 3, (came) => {
+      if (Math.hypot(came[0].x - came[1].x, came[0].z - came[1].z) >= 2.5) return;
+      touches++;
+      moved = Math.max(moved, Math.abs(a.z - came[0].z), Math.abs(b.z - came[1].z));
+      apart = Math.max(apart, Math.abs(b.z - a.z - 2.5));
+    });
+    assert.ok(touches > 100, `${name}: they stay together, ${touches} steps`);
+    assert.ok(apart < 1e-9, `${name}: ${apart} from exactly apart after a touch`);
+    // The gap two karts at full speed close in one step, shared between them
+    assert.ok(moved <= MAX_SPEED * STEP * (inputs[1] === GO ? 1 : 0.5) + 1e-9, `${name}: moved ${moved.toFixed(4)} in one step`);
+  }
+});
+
+test('ramming, pushing and meeting head on feel as they should', { skip }, () => {
+  // Into a parked kart at full speed: it gives way a little and the rammer is stopped
+  const rammer = driving(Z - 8, 0, 24), parked = driving(Z, 0);
+  let back = 0;
+  meet(rammer, parked, [GO, STILL], 2, () => { back = Math.min(back, rammer.vz); });
+  assert.ok(parked.z - Z > 0.1 && parked.z - Z < 0.4, `the parked kart was moved ${(parked.z - Z).toFixed(3)}`);
+  assert.ok(back < -2 && back > -24 * 0.2 - 1e-9, `it bounced back at ${-back.toFixed(2)}, a fifth of its speed at most`);
+  assert.ok(Math.abs(rammer.speed - 1.97) < 0.1 && Math.abs(rammer.vz) < 0.1, 'and leans on it at a crawl');
+  assert.deepEqual([parked.speed, parked.vz, parked.yaw], [0, 0, 0], 'which was only moved, not turned or sent rolling');
+  // From rest the same crawl, and the parked kart keeps yielding for as long as it is pushed
+  const pusher = driving(Z - 8, 0), load = driving(Z, 0), at = [];
+  meet(pusher, load, [GO, STILL], 4, (_, t) => { if (t === 2 || t === 4) at.push(load.z); });
+  assert.ok(at[0] - Z > 0.05 && at[1] - at[0] > 0.05 && at[1] - at[0] < 0.2, `moved ${(at[0] - Z).toFixed(3)}, then ${(at[1] - at[0]).toFixed(3)} more`);
+  // Head on, the same from both sides: they stall where they met
+  const left = driving(Z - 6, 0, 24), right = driving(Z + 6, Math.PI, 24);
+  meet(left, right, [GO, GO], 2);
+  assert.ok(Math.abs(left.z + right.z - 2 * Z) < 1e-9 && Math.abs(right.z - left.z - 2.5) < 1e-9, 'in the middle, touching');
+  assert.ok(Math.abs(left.speed - 1.97) < 0.1 && Math.abs(left.vz) < 0.1 && left.vz === -right.vz);
+});
+
+test('a kart pressed against a wall cannot give way, and the one pushing it barely sinks in', { skip }, () => {
+  const WALL = 85 * 2.72 - 14, EAST = Math.PI / 2; // 14 units short of the outer wall behind the blue base
+  const y = groundAt(WALL, 0, 50), pinned = newKart(WALL, y, 0, EAST), pusher = { ...newKart(WALL, y, 0, EAST), speed: 24, vx: 24 };
+  for (let i = 0; i < 2 / STEP; i++) stepKart(pinned, { throttle: i < 1.5 / STEP ? 1 : 0, steer: 0 }, STEP); // up against the wall
+  const held = pinned.x;
+  let deepest = 0;
+  for (let i = 1; i <= 3 / STEP; i++) {
+    stepKart(pusher, { throttle: 1, steer: 0 }, STEP);
+    stepKart(pinned, STILL, STEP);
+    collideAll([pusher, pinned], () => true, STEP);
+    deepest = Math.max(deepest, 2.5 - (pinned.x - pusher.x));
+  }
+  assert.ok(Math.abs(pinned.x - held) < 0.01, `the wall holds: ${pinned.x - held}`);
+  assert.ok(deepest < MAX_SPEED * STEP, `at most ${deepest.toFixed(3)} into it, on the first touch`);
+  assert.ok(2.5 - (pinned.x - pusher.x) < 0.002, `and ${(2.5 - (pinned.x - pusher.x)).toFixed(5)} while leaning`);
+});
+
 const press = (ms) => (ms > 3000 ? { throttle: 1, steer: 0 } : STILL);
 test('karts that lean on each other are not corrected', { skip }, (t) => {
   // Head on, both pushing, and the same with the drivers the other way round
@@ -324,10 +422,11 @@ test('karts that lean on each other are not corrected', { skip }, (t) => {
     const gap = Math.hypot(clients[0].kart.x - clients[1].kart.x, clients[0].kart.z - clients[1].kart.z);
     assert.ok(gap < 4, 'they met');
     for (const [i, c] of clients.entries()) {
-      // Neither can know the other's next move, so the first bump is set right a few times. Leaning is not.
-      const bump = c.fixes.filter(after(1000)), leaning = c.fixes.filter(after(4500));
-      assert.ok(bump.length <= 8 && most(bump, (f) => f.error) < 0.6, `driver ${i + 1} at ${fps} FPS: ${bump.length} corrections on meeting, up to ${most(bump, (f) => f.error).toFixed(2)}`);
-      assert.equal(leaning.length, 0, `driver ${i + 1} at ${fps} FPS: corrected ${leaning.length} times while leaning`);
+      // Neither can know the other's next move, so the first bump is set right a few times. Leaning is not
+      // off by anything that could be drawn.
+      const bump = c.fixes.filter(after(1000)), leaning = c.off.filter(after(4500));
+      assert.ok(bump.length <= 4 && most(bump, (f) => f.error) < 0.6, `driver ${i + 1} at ${fps} FPS: ${bump.length} corrections on meeting, up to ${most(bump, (f) => f.error).toFixed(2)}`);
+      assert.ok(most(leaning, (f) => f.error) < 1e-4, `driver ${i + 1} at ${fps} FPS: ${most(leaning, (f) => f.error)} off while leaning`);
     }
   }
 });
@@ -338,7 +437,9 @@ test('driving into a parked kart is not corrected', { skip }, (t) => {
     const drivers = [{ team: 'red', at: [X - 8, Z, Math.PI / 2], input: press }, { team: 'blue', at: [X, Z, 0], input: () => STILL }];
     const clients = match(t, { lag: 80, uneven: 3, seconds: 9, drivers: parkedFirst ? drivers.reverse() : drivers });
     for (const c of clients) {
-      const fixes = c.fixes.filter(after(1000));
+      const fixes = c.fixes.filter(after(1000)), off = most(c.off.filter(after(1000)), (f) => f.error);
+      // The parked kart gives way under the first touch before either browser hears of it
+      assert.ok(off < 0.03, `${c.team} was ${off.toFixed(3)} off, a quarter of a step at full speed at most`);
       assert.equal(fixes.length, 0, `parked kart joined ${parkedFirst ? 'first' : 'second'}: ${c.team} corrected ${fixes.length} times, up to ${most(fixes, (f) => f.error).toFixed(2)}`);
     }
     const [pusher, parked] = ['red', 'blue'].map((team) => clients.find((c) => c.team === team));

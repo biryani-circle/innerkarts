@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["sim", "server"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+innerkarts-sim = { path = "sim" }
+libm = "0.2"
+serde = { version = "1", features = ["derive"] }
+# float_roundtrip: without it serde_json reads a number with many digits up to one bit off.
+# The arenas and the golden recordings are full of such numbers and are compared bit for bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+
+# Light optimisation keeps a debug server able to hold 128 ticks a second, and line tables
+# alone keep backtraces useful while the build stays small in memory and on disk.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+# A panic unwinds: the server runs one game per room, and a bug in one room should end that
+# room's task, not every match on the machine. `panic = "abort"` would take them all down.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

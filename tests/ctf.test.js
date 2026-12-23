@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { ARENA, TEAMS, flagBases, spawns, groundAt, blocked, boxSpots, waypoints, wpEdges } from '../shared/map.js';
 import { FLAG_MOVES, FLAG_STATES, RETURN_MS } from '../shared/ctf.js';
-import { newKart, stepKart, collideKarts, knockKart } from '../shared/physics.js';
+import { newKart, stepKart, collideAll, knockKart } from '../shared/physics.js';
 import { STEP, TICK_MS, ticksIn } from '../shared/net.js';
 
 // How many steps a kart makes in this many seconds
@@ -321,13 +321,14 @@ test('a flag carrier drives as fast as everyone else', (t) => {
   tick();
 });
 
-test('a kart that drives into another is held back and does not shove it', () => {
+test('a kart that drives into another is held back, and the two give way alike', () => {
   const y = groundAt(FIELD.x, FIELD.z, 50), a = newKart(FIELD.x, y, FIELD.z, 0), b = newKart(FIELD.x, y, FIELD.z + 2, 0);
   a.vz = a.speed = 20;
-  collideKarts(a, [b], STEP);
-  assert.ok(Math.abs(b.z - a.z - 2.5) < 1e-9 && a.vz < 0 && a.vz > -4.1);
+  collideAll([a, b], () => true, STEP);
+  assert.ok(Math.abs(a.z - (FIELD.z - 0.25)) < 1e-9 && Math.abs(b.z - (FIELD.z + 2.25)) < 1e-9, 'half the overlap each');
+  assert.ok(a.vz < 0 && a.vz > -4.1);
   assert.ok(Math.abs(a.speed - 20 * 0.85) < 1e-9, 'a bump costs 15% of the speed');
-  assert.deepEqual([b.vx, b.vz, b.z], [0, 0, FIELD.z + 2]);
+  assert.deepEqual([b.vx, b.vz, b.speed], [0, 0, 0], 'the one that stood there is moved, not sent off');
 });
 
 // ---------- arena ----------

@@ -1,0 +1,263 @@
+//! When to pull the trigger: `combat` of `server/bots.js` and the aiming around it.
+//!
+//! Bots use the same press and release as humans. A think asks for at most one of them,
+//! as an [`Act`] that the game carries out.
+
+use std::f64::consts::PI;
+
+use crate::js;
+use crate::kart::Kart;
+use crate::rules::{FlagState, ProjKind, Weapon, rules};
+use crate::surfaces::Pose;
+use crate::weapons::{
+    charge_power, charge_time, lob_range, lob_time, slash_hits, slash_path, volley_power,
+};
+
+use super::brain::{Brain, Scene};
+use super::goal::Purpose;
+use super::place::{Point, gap, heading, wrap};
+use super::sight::clear_shot;
+use super::style::Job;
+use super::world::{Act, Driver, World};
+
+/// Milliseconds a guard holds a sentry gun before dropping it at its feet.
+const SENTRY_TAP_MS: f64 = 100.0;
+
+/// What a straight shot of this weapon flies as, and from how far a bot tries it:
+/// `SHOT` and `RANGE`. Nothing for a weapon that does not fire along the nose.
+const fn straight_shot(weapon: Weapon) -> Option<(ProjKind, f64)> {
+    match weapon {
+        Weapon::Heavy => Some((ProjKind::Heavy, 45.0)),
+        Weapon::Rocket => Some((ProjKind::Rocket, 45.0)),
+        Weapon::Frost => Some((ProjKind::Frost, 45.0)),
+        Weapon::Burst => Some((ProjKind::Bullet, 40.0)),
+        _ => None,
+    }
+}
+
+/// How long to hold a throw so that it lands roughly `d` units ahead on flat ground, in
+/// milliseconds: `lobHold`. `speed` is the kart's own, which the throw inherits.
+pub fn lob_hold(d: f64, speed: f64, weapon: Weapon) -> f64 {
+    let charge = charge_time(weapon);
+    let (mut best, mut err) = (0.0, f64::INFINITY);
+    let mut p = 0.0;
+    while p <= 1.001 {
+        let full = charge_power(p * charge, weapon);
+        // A volley is centred on its target.
+        let power = if weapon == Weapon::Cannon {
+            volley_power(full, 1.5)
+        } else {
+            full
+        };
+        let e = (lob_range(power) + speed * (charge * p + lob_time(power)) - d).abs();
+        if e < err {
+            (err, best) = (e, p);
+        }
+        p += 0.025;
+    }
+    best * charge * 1000.0
+}
+
+/// The enemy a bot is aiming at, and how well.
+struct Aim<'a> {
+    /// The enemy's kart.
+    kart: &'a Kart,
+    /// How far away it is.
+    d: f64,
+    /// On the same level, not shielded, and nothing solid in between.
+    open: bool,
+    /// The angle between the nose and where the target will be.
+    off: f64,
+    /// Whether it is behind the kart.
+    behind: bool,
+    /// The error that still hits.
+    tol: f64,
+}
+
+impl Brain {
+    /// Whether it has something to fight with: `armed()`. Mines and decoys do not count,
+    /// a running shield, spikes or minigun do.
+    pub(super) fn armed(&self, p: &Driver) -> bool {
+        p.weapon
+            .is_some_and(|w| !matches!(w, Weapon::Mine | Weapon::Decoy))
+            || matches!(
+                p.running,
+                Some(Weapon::Shield | Weapon::Orbit | Weapon::Minigun)
+            )
+    }
+
+    /// Seconds of target movement to aim ahead: `leadTime(d)`.
+    pub(super) fn lead_time(&self, weapon: Option<Weapon>, d: f64) -> f64 {
+        let flight = match weapon.and_then(straight_shot) {
+            Some((kind, _)) => d / rules().weapons.projectile(kind).speed.unwrap_or(f64::NAN),
+            None => js::min(0.6, d / 60.0),
+        };
+        flight * self.skill.lead
+    }
+
+    /// Takes aim at the enemy it chases, or else the nearest it has noticed.
+    fn aim<'a, W: World>(&self, scene: &Scene<'a, W>, weapon: Weapon) -> Option<Aim<'a>> {
+        let (k, now) = (scene.me.kart, scene.now);
+        let foes = self.enemies(scene);
+        let chased = foes.iter().find(|f| Some(f.id) == self.chase);
+        let nearest = || {
+            foes.iter().reduce(|a, b| {
+                if gap(b.kart, k) < gap(a.kart, k) {
+                    b
+                } else {
+                    a
+                }
+            })
+        };
+        let e = chased.or_else(nearest)?;
+        let d = gap(e.kart, k);
+        let level = (e.kart.y - k.y).abs() < 2.5;
+        let open = level
+            && (e.shield_until <= now || !self.skill.tactics)
+            && clear_shot(scene.nav.arena(), k.into(), e.kart.into());
+        let t = self.lead_time(Some(weapon), d);
+        let ahead = js::atan2(
+            e.kart.x + e.kart.vx * t - k.x,
+            e.kart.z + e.kart.vz * t - k.z,
+        );
+        let wide = if weapon == Weapon::Heavy { 4.0 } else { 2.0 };
+        Some(Aim {
+            kart: e.kart,
+            d,
+            open,
+            off: wrap(ahead - k.yaw).abs(),
+            behind: wrap(heading(k, e.kart) - k.yaw).abs() > 2.2,
+            tol: js::atan(wide / js::max(d, 1.0)) + self.skill.aim * 0.6,
+        })
+    }
+
+    /// Decides whether to press or release: `combat(now, inp)`.
+    pub(super) fn combat<W: World>(&mut self, scene: &Scene<W>) -> Option<Act> {
+        let (p, k, now) = (scene.me, scene.me.kart, scene.now);
+        if p.charging {
+            return (now >= self.release_at).then_some(Act::Release);
+        }
+        let weapon = p
+            .weapon
+            .filter(|_| !p.carrying && p.running.is_none() && now >= p.cooldown_until);
+        let Some(w) = weapon else {
+            self.lined = 0.0;
+            return None;
+        };
+        let skill = self.skill;
+        let aim = self.aim(scene, w);
+        let theirs = scene.world.flag(p.team.other());
+        // The flag replaces a held pickup, but an effect that is already running carries on.
+        let attacking = matches!(self.purpose, Purpose::Attack(_));
+        let grabbing = |within: f64| {
+            skill.tactics
+                && theirs.state != FlagState::Carried
+                && attacking
+                && gap(&theirs, k) < 26.0
+                && gap(&theirs, k) < within
+        };
+        let base = Point::from(&scene.nav.arena().flag_bases[p.team]);
+        let (defending, settled) = (self.job == Job::Defend, self.parked && !self.shuffle);
+        let guarding = |within: f64| (defending && gap(&base, k) < within) || settled;
+
+        // No enemy at all is infinitely far away and half a turn off.
+        let d = aim.as_ref().map_or(f64::INFINITY, |aim| aim.d);
+        let off = aim.as_ref().map_or(PI, |aim| aim.off);
+        let tol = aim.as_ref().map_or(0.0, |aim| aim.tol);
+        let open = aim.as_ref().is_some_and(|aim| aim.open);
+        let aimed = open && off < tol;
+        self.lined = match aimed {
+            true if self.lined != 0.0 => self.lined,
+            true => now,
+            false => 0.0,
+        };
+        let steady = self.lined != 0.0 && now - self.lined >= skill.react * 0.35;
+
+        let fire = match w {
+            Weapon::Heavy | Weapon::Rocket | Weapon::Frost | Weapon::Burst => {
+                // The shot follows the kart's tilt, so wait until it is level with the target.
+                let range = straight_shot(w).map_or(0.0, |(_, range)| range);
+                aim.as_ref().is_some_and(|aim| {
+                    steady && d < range && (aim.kart.y - k.y + js::tan(k.pitch) * d).abs() < 2.0
+                })
+            }
+            // Only along a line that cuts someone and comes out with ground to stop on.
+            Weapon::Slash => aim.as_ref().is_some_and(|aim| {
+                open && steady
+                    && d <= rules().weapons.slash.range
+                    && self.slash_pays(scene, aim.kart)
+            }),
+            Weapon::Minigun => open && d < rules().weapons.gun.range * 0.8,
+            Weapon::Orbit | Weapon::Shield => (open && d < 16.0) || grabbing(14.0),
+            Weapon::Mine | Weapon::Decoy => {
+                aim.as_ref().is_some_and(|aim| aim.behind && d < 22.0)
+                    || guarding(9.0)
+                    || grabbing(8.0)
+            }
+            Weapon::Sentry => {
+                // Guard the home flag, or throw it into a fight. The gun aims itself.
+                let guard = guarding(16.0);
+                if !guard && !(open && d < 45.0 && off < 0.5) {
+                    return None;
+                }
+                let hold = if guard {
+                    SENTRY_TAP_MS
+                } else {
+                    lob_hold(js::max(10.0, d * 0.8), k.speed, w)
+                };
+                self.release_at = now + hold;
+                true
+            }
+            Weapon::Airstrike | Weapon::Sticky | Weapon::Cannon => {
+                let wide = off > tol + 0.12;
+                let aim = aim.as_ref().filter(|_| open && !wide)?;
+                // Aim at the spot the target reaches after the hold and the flight.
+                let t = (lob_hold(d, k.speed, w) / 1000.0 + 0.9) * skill.lead;
+                let e = aim.kart;
+                let ahead = js::hypot(e.x + e.vx * t - k.x, e.z + e.vz * t - k.z);
+                // Two tests, as the JavaScript has them: a range would also turn away what is
+                // not a number.
+                #[allow(clippy::manual_range_contains)]
+                if ahead > 60.0 || ahead < 7.0 {
+                    return None;
+                }
+                self.release_at = now + lob_hold(ahead, k.speed, w) * (1.0 + self.wobble);
+                true
+            }
+        };
+        fire.then_some(Act::Press)
+    }
+
+    /// Whether a Sonic Slash from here cuts this kart and ends with ground to stop on.
+    fn slash_pays<W: World>(&self, scene: &Scene<W>, target: &Kart) -> bool {
+        let (arena, k) = (scene.nav.arena(), scene.me.kart);
+        let path = slash_path(arena, k);
+        let [x, y, z] = path.end();
+        slash_hits(arena, &path, Pose::from(target), target.y)
+            && [0.0, 5.0, 10.0].into_iter().all(|far| {
+                let (fx, fz) = (x + js::sin(k.yaw) * far, z + js::cos(k.yaw) * far);
+                y - arena.surfaces.ground_at(fx, fz, y) < 4.0
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_longer_hold_throws_further() {
+        for weapon in [
+            Weapon::Sticky,
+            Weapon::Cannon,
+            Weapon::Sentry,
+            Weapon::Airstrike,
+        ] {
+            let (near, far) = (lob_hold(15.0, 0.0, weapon), lob_hold(60.0, 0.0, weapon));
+            assert!(near < far, "{weapon:?}");
+            assert!(far <= charge_time(weapon) * 1000.0);
+            // A kart at speed carries its throw, so it holds for less.
+            assert!(lob_hold(60.0, 20.0, weapon) < far);
+        }
+    }
+}

@@ -36,6 +36,9 @@ const EASE = 12;
 const BUMP_KEEP = 0.85, BUMP_TIME = 1 / 60;
 // A kart bounces off another with this share of the speed it came in with.
 const BOUNCE = 0.2;
+// Two karts closer than this, middle to middle, move apart. A push shorter than BUMP_LEAST
+// is the rounding of two that cancel, and has no direction worth bouncing off.
+const BUMP_DISTANCE = 2.5, BUMP_LEAST = 1e-6;
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
@@ -271,35 +274,46 @@ export function stepKart(s, inp, dt) {
 // A kart with spikes or a star runs enemies over instead of bumping into them.
 export const ramming = (k) => k.orbitT > 0 || k.starT > 0;
 
-// Push kart s out of the others (each others[i] has x, y, z). dt: the step s just made.
+// Kart s gives way to the others (each has x, y, z, as it stood after its own step).
+// dt: the step s just made.
+// Two karts closer than BUMP_DISTANCE each move back half of what is missing, so the pair ends
+// exactly that far apart once both have done so: nobody is thrown clear, and a parked kart
+// yields as much as the one driving into it. Touching several, s moves by all its shares at
+// once and bounces off the way they add up to, so the order of the others means nothing.
+// A browser only moves its own kart, and gets the server's answer for it from this alone.
 // clearT: how long s has gone without bumping into anyone, counted up to BUMP_TIME.
 export function collideKarts(s, others, dt) {
-  const min = 2.5;
   s.clearT = Math.min(BUMP_TIME, s.clearT + dt);
+  let px = 0, pz = 0;
   for (const o of others) {
     if (o === s) continue;
     if (Math.abs(s.y - o.y) > 1.6) continue;
     const dx = s.x - o.x, dz = s.z - o.z;
     const d2 = dx * dx + dz * dz;
-    if (d2 >= min * min || d2 < 1e-6) continue;
+    if (d2 >= BUMP_DISTANCE * BUMP_DISTANCE || d2 < 1e-6) continue;
     const d = Math.sqrt(d2);
-    const nx = dx / d, nz = dz / d;
-    const push = min - d;
-    const tx = s.x + nx * push, tz = s.z + nz * push;
-    if (!blocked(tx, tz, s.y, s.yaw)) { s.x = tx; s.z = tz; }
-    const vn = s.vx * nx + s.vz * nz;
-    if (vn < 0) {
-      s.vx -= vn * nx * (1 + BOUNCE);
-      s.vz -= vn * nz * (1 + BOUNCE);
-      s.speed *= BUMP_KEEP ** (s.clearT / BUMP_TIME);
-      s.clearT = 0;
-    }
+    const share = (BUMP_DISTANCE - d) / 2;
+    px += dx / d * share;
+    pz += dz / d * share;
+  }
+  // Pushed evenly from two sides, or not at all: nothing to give way to or bounce off
+  const p = Math.hypot(px, pz);
+  if (p < BUMP_LEAST) return;
+  const tx = s.x + px, tz = s.z + pz;
+  if (!blocked(tx, tz, s.y, s.yaw)) { s.x = tx; s.z = tz; }
+  const nx = px / p, nz = pz / p;
+  const vn = s.vx * nx + s.vz * nz;
+  if (vn < 0) {
+    s.vx -= vn * nx * (1 + BOUNCE);
+    s.vz -= vn * nz * (1 + BOUNCE);
+    s.speed *= BUMP_KEEP ** (s.clearT / BUMP_TIME);
+    s.clearT = 0;
   }
 }
 
-// All karts at once. Each is pushed out of the others as they stood before anyone was moved,
+// All karts at once. Each gives way to the others as they stood before anyone was moved,
 // so the outcome does not depend on the order of the karts, and a browser that only moves its
-// own kart out of the others gets the same answer for it as the server.
+// own kart gets the same answer for it as the server.
 // bumps(a, b): do these two karts touch at all? Both ways give the same answer.
 export function collideAll(karts, bumps, dt) {
   const stood = karts.map(({ x, y, z }) => ({ x, y, z }));

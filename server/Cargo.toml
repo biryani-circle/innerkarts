@@ -1,0 +1,38 @@
+[package]
+name = "innerkarts-server"
+version = "0.1.0"
+description = "Serves the game to browsers and runs the simulation at its tick rate."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "innerkarts-server"
+path = "src/main.rs"
+
+# Every crate names the features it needs and nothing more: the server is one small
+# process on one small machine, and each feature left out is code that is not built.
+[dependencies]
+innerkarts-sim.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# One thread runs everything (see main.rs), so the multi-threaded scheduler stays out.
+tokio = { version = "1.55", default-features = false, features = ["rt", "net", "time", "sync", "macros", "signal"] }
+hyper = { version = "1.13", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+http-body-util = "0.1.5"
+bytes = "1.9"
+# Without its handshake feature: hyper has already parsed the request, and the one header
+# the answer needs is computed in ws.rs.
+tokio-tungstenite = { version = "0.30", default-features = false }
+futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
+
+# The build fingerprint, ETags and the WebSocket handshake.
+sha1 = "0.11"
+base64 = "0.23"
+# Room codes and each match's seed come from the operating system.
+getrandom = "0.4"
+
+[lints]
+workspace = true

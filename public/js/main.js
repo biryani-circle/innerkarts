@@ -14,7 +14,7 @@ import { FLAG, PHASES, isLive } from '/shared/ctf.js';
 import { newKart, freezeKart, knockKart, ramming, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { bodyDist2, bodiesTouch } from '/shared/surfaces.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, PROJ, SEQ, chargePower, volleyPower, chargeFraction, lobPreview, lobPath, bowed, AIM_SHARE, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, PROJ, SEQ, chargePower, volleyPower, chargeFraction, lobPreview, lobPath, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
 const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
@@ -965,8 +965,8 @@ function loop(t) {
     const w = me.weapon, power = chargePower((performance.now() - chargeT0) / 1000, w);
     const from = poses.get(myId), far = w === 'cannon' ? volleyPower(power, SEQ.cannonBalls - 1) : power;
     // Only an Airstrike shows where it lands. A volley is aimed by its furthest ball.
-    if (w === 'airstrike') world.setAimArc(bowed(from, power, lobPath(from, power)), true, dt);
-    else world.setAimArc(bowed(from, far, lobPreview(from, far), AIM_SHARE));
+    if (w === 'airstrike') world.setAimArc(lobPath(from, power), true, dt);
+    else world.setAimArc(lobPreview(from, far));
   } else world.setAimArc(null);
 
   const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));

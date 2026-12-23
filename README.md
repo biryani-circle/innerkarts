@@ -147,7 +147,7 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Invincibility | `shield` | For five seconds, adds 40% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
-| Airstrike | `airstrike` | Throw a flare. A red circle shows where it will land while you aim. After 0.6 seconds, 26 rockets rain on the area for two seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 34, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
+| Airstrike | `airstrike` | Throw a flare. A red circle shows where it will land while you aim. After 0.6 seconds, 30 rockets rain on the area for two seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 37, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
 
 ### Blasts
 
@@ -160,7 +160,7 @@ The Lob-Grenuke and Cannonballs deal damage in three rings, measured from the ka
 
 The Nuke has no steps. It kills up to 3 units from the body, then fades to 45 damage at 7.7 units and 10 at 13. Height counts half, and the blast climbs walls: hit the side of the flag platform from below to hurt karts near its edge.
 
-All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. Arrows show the first three quarters of the throw, not where it lands. Only the Airstrike marks its landing.
+All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. Arrows follow the real arc of the throw over ramps and platforms, but stop short of the landing. The camera leans out a little so you can see the curve. Only the Airstrike marks its landing.
 
 Karts tilt with ramps, and every shot leaves along the tilted kart. Stop with up to half the kart over an edge and it balances there, nose down, for an angled shot. Arrive too fast and its weight carries it over. The nose alone sets the direction: straight shots never bend, so one fired nose down hits the ground ahead. Shots keep the forward speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
 

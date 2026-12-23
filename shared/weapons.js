@@ -44,7 +44,7 @@ const NUKE_FALLOFF = [[3, MAX_HP], [7.7, 45], [13.02, 10]];
 // Speeds and distances use arena units.
 export const PROJ = {
   bullet: { speed: 90, grav: 0, life: 1.39, r: 1.5, dmg: 13, blast: 0 },
-  rocket: { speed: 58.4, grav: 0, life: 5, r: 1.7, dmg: MAX_HP, splash: [25, 10], blast: 4.5 },
+  rocket: { speed: 55.5, grav: 0, life: 5, r: 1.7, dmg: MAX_HP, splash: [25, 10], blast: 4.5 },
   heavy:  { speed: 40.5, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, blast: 13.02, falloff: NUKE_FALLOFF, tall: 2, fromBody: true, wreck: true },
   frost:  { speed: 52, grav: 0, life: 1.19, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
   shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, ...blast(1, 3.2, 6.2) },
@@ -74,7 +74,7 @@ export const GUN = { rate: 50, range: 32, power: 80.3 };
 export const SENTRY = { lifeMs: 10000, startMs: 500, height: 2.6 };
 // Rockets rain on a circle with twice the area of the marked ring around a flag (radius 9).
 // Three hits wreck a kart.
-export const STRIKE = { radius: 9 * Math.SQRT2, delayMs: 600, ms: 2000, rockets: 26, fallMs: 550, dmg: 34, blast: 4.5, rings: [[4.5, 34]], fromBody: true, kick: 4, silent: true };
+export const STRIKE = { radius: 9 * Math.SQRT2, delayMs: 600, ms: 2000, rockets: 30, fallMs: 550, dmg: 37, blast: 4.5, rings: [[4.5, 37]], fromBody: true, kick: 4, silent: true };
 export const PROJ_KINDS = Object.keys(PROJ);
 
 // Aiming sweeps the whole range in this time. It starts gently, so short throws are easy to place.
@@ -185,28 +185,13 @@ export function lobPath(k, power) {
   return pts;
 }
 
-export const AIM_SHARE = 0.75;
-// The first three quarters of a throw, for aiming: over the top and bending down toward the
-// target, without showing the landing. It ignores the ground on purpose: a platform in the
-// way changes neither how fast the range grows nor what the driver sees of it.
-export function lobPreview(k, power, steps = 24) {
-  const s = lobLaunch(k, power), pts = [[s.x, s.y, s.z]];
-  for (let i = 0; i < steps; i++) {
-    advanceProjectile(s, LOB_GRAVITY, lobTime(power) * AIM_SHARE / steps);
-    pts.push([s.x, s.y, s.z]);
-  }
-  return pts;
-}
-
-// The camera looks along the throw, which would make its arc a straight line on screen. So the
-// drawn arrows bow to the side in proportion to the height, and curve back in toward the target.
-// share: how much of the throw the points cover.
-export function bowed(k, power, pts, share = 1) {
-  const wide = 0.4 * LOB_GRAVITY * lobTime(power) ** 2 / 8;
-  return pts.map(([x, y, z], i) => {
-    const s = i / (pts.length - 1) * share, out = wide * 4 * s * (1 - s);
-    return [x + Math.cos(k.yaw) * out, y, z - Math.sin(k.yaw) * out];
-  });
+// The part of a throw shown while aiming: the real path, over the top and well into the way down,
+// but short of the landing. A wall or platform in the way cuts it off where the ball would hit.
+// It never shows less because the ground ahead is higher, so the range grows at an even pace.
+export function lobPreview(k, power) {
+  const pts = lobPath(k, power), nominal = lobTime(power) * 240;
+  const end = Math.min(pts.length * 0.92, Math.max(nominal, Math.min(pts.length, nominal * 1.6)) * 0.8);
+  return pts.slice(0, Math.max(2, Math.ceil(end)));
 }
 
 export const SEQ = {

@@ -388,6 +388,7 @@ function glowCard(width, length, z = 0, material = GLOW_MATERIAL) {
   return m;
 }
 const AIM_STEPS = 64;
+const AIM_LEAN = 4; // how far the camera moves to the right during a lob
 const AIM_MATERIAL = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
   uniforms: { t: { value: 0 }, len: { value: 1 }, tint: { value: new THREE.Color(0xffffff) } },
@@ -397,7 +398,7 @@ const AIM_MATERIAL = new THREE.ShaderMaterial({
     void main() {
       float side = abs( vUv.y * 2.0 - 1.0 ), at = fract( ( vUv.x + side * 1.1 - t * 6.0 ) / 2.2 );
       float arrow = smoothstep( 0.4, 0.46, at ) * smoothstep( 0.98, 0.92, at ) * smoothstep( 1.0, 0.88, side );
-      float ends = smoothstep( 0.0, 1.5, vUv.x ) * smoothstep( 1.0, 0.8, vUv.x / len );
+      float ends = smoothstep( 0.0, 1.5, vUv.x ) * smoothstep( 1.0, 0.9, vUv.x / len );
       gl_FragColor = vec4( mix( tint, vec3( 1.0 ), smoothstep( 0.8, 0.95, at ) * 0.5 ), arrow * ends * 0.95 );
       #include <colorspace_fragment>
     }`,
@@ -510,6 +511,7 @@ export class World {
     this.wrecks = [];
     this.duck = 0;
     this.camY = null;
+    this.lean = 0;
     this.camGoal = new THREE.Vector3();
     this.camLook = new THREE.Vector3();
     this.captureHint = null; // set while the local driver carries a flag
@@ -2011,6 +2013,8 @@ export class World {
       if (this.camY === null || Math.abs(focus.y - this.camY) > 5) this.camY = focus.y;
       this.camY += (focus.y - this.camY) * (1 - Math.exp(-dt * 16));
       const fy = this.camY;
+      // From straight behind, a throw's way up hides its way down. Lean out to the side while aiming.
+      this.lean += ((this.aimArc.visible ? AIM_LEAN : 0) - this.lean) * (1 - Math.exp(-dt * 9));
       const back = reference?.back ?? 9.5;
       let up = reference?.up ?? 4.3;
       // Duck below a roof, starting just before the kart drives under it
@@ -2034,6 +2038,14 @@ export class World {
       if (reference || !this.camReady) { cam.position.copy(desired); this.camReady = true; }
       else cam.position.lerp(desired, Math.min(1, dt * 8));
       const look = this.camLook.set(focus.x + Math.sin(this.camYaw) * 5, fy + (reference?.aimHeight ?? 1.4), focus.z + Math.cos(this.camYaw) * 5);
+      if (Math.abs(this.lean) > 0.01) {
+        const rx = -Math.cos(this.camYaw), rz = Math.sin(this.camYaw);
+        let out = this.lean;
+        while (out > 0.2 && solidAt(cam.position.x + rx * (out + 0.5), cam.position.y, cam.position.z + rz * (out + 0.5))) out -= 0.4;
+        this.lean = Math.max(0, out);
+        cam.position.x += rx * this.lean; cam.position.z += rz * this.lean;
+        look.x += rx * this.lean; look.z += rz * this.lean;
+      }
       if (this.shake > 0) {
         // A quick sway that fades out, the same at any frame rate
         const kick = this.shakeOn ? this.shake * this.shake * 0.6 : 0;

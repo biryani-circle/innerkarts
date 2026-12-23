@@ -566,13 +566,17 @@ test('straight shots never leave the line of the nose, on ramps, over edges or w
   }
 });
 
-test('the aim shows three quarters of the throw and grows the same whatever stands in the way', () => {
-  const { x, y, z } = spawns.red[0];
-  for (const power of [0, 0.4, 1]) {
-    const low = lobPreview(newKart(x, y, z, 0.3), power), high = lobPreview(newKart(x, y + 40, z, 0.3), power);
-    low.forEach((p, i) => assert.ok(Math.abs(p[1] + 40 - high[i][1]) < 1e-9 && Math.abs(p[0] - high[i][0]) < 1e-9));
-    const reach = Math.hypot(low.at(-1)[0] - x, low.at(-1)[2] - z);
-    assert.ok(Math.abs(reach / lobRange(power) - 0.75) < 0.08, `${reach} of ${lobRange(power)}`);
+test('the aim follows the real throw over any ground, bends down and stops short of the landing', { skip: ARENA !== 'showdown' }, () => {
+  const karts = [newKart(95, 0, 35, Math.PI / 2), newKart(95, 0, 0, Math.PI / 2), newKart(150, 8.16, 0, -Math.PI / 2), newKart(55, groundAt(55, 24.5, 20), 24.5, Math.PI / 2), newKart(55, groundAt(55, 24.5, 20), 24.5, -Math.PI / 2)];
+  for (const k of karts) {
+    for (let i = 0; i < 60; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60);
+    for (let power = 0; power <= 1; power += 0.1) {
+      const real = lobPath(k, power), seen = lobPreview(k, power), off = (p) => (p[0] - k.x) * Math.cos(k.yaw) - (p[2] - k.z) * Math.sin(k.yaw);
+      seen.forEach((p, i) => assert.deepEqual(p, real[i]));
+      assert.ok(seen.every((p) => Math.abs(off(p)) < 1e-6), 'no bend to the side');
+      assert.ok(seen.length >= real.length * 0.5 && seen.length <= Math.ceil(real.length * 0.92), `${seen.length} of ${real.length}`);
+    }
+    if (k.y < 1) { const p = lobPreview(k, 0.3); assert.ok(p.at(-1)[1] < Math.max(...p.map((q) => q[1])) - 1, 'already on its way down'); }
   }
 });
 
@@ -661,7 +665,7 @@ test('an Airstrike shows every landing spot in advance, covers its circle and ne
     for (let i = 0; i < 90; i++) {
       if (blue.alive) Object.assign(blue.kart, newKart(x + 10, 0, z, 0)); // parked in the middle
       tick();
-      if (blue.hp < last) { assert.ok([66, 32, 0].includes(blue.hp), String(blue.hp)); hits++; last = blue.hp; }
+      if (blue.hp < last) { assert.ok([63, 26, 0].includes(blue.hp), String(blue.hp)); hits++; last = blue.hp; }
       if (!blue.alive) blue.respawnAt = Infinity;
     }
     assert.equal(red.hp, hp, 'its own team is safe');

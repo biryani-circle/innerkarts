@@ -282,6 +282,23 @@ function crate(s) {
 }
 
 const three = (s, draw) => { for (const i of [-1, 0, 1]) draw(i, i ? 0 : 0.36); };
+// The hand closes around the origin. The blade runs up +Z and curves away from its edge.
+function katana(s) {
+  s.rod(ink, -0.52, 0.36, 0.085, 0.02, 16).rod(gold, -0.57, -0.5, 0.1, 0.02, 16);
+  for (let i = 0; i < 5; i++) for (const a of [0, Math.PI]) // the wrapped grip shows a row of diamonds
+    s.at([0, 0, -0.4 + i * 0.165], [Math.PI / 2, a, 0], 1, () => s.plate(white, [[0, -0.065], [0.05, 0], [0, 0.065], [-0.05, 0]], 0.03, 0.004, [0, 0, 0.082]));
+  s.rod(ink, 0.35, 0.42, 0.33, 0.02, 40).ring(gold, 0.385, 0.33, 0.035, 40).rod(gold, 0.42, 0.56, 0.11, 0.02, 16); // round tsuba
+  const n = 14, bend = (t) => 0.26 * t * t, z = (t) => 0.5 + 2.15 * t;
+  const strip = (from, to, tip) => { // between two distances from the back of the blade
+    const run = Array.from({ length: n + 1 }, (_, i) => i / n), side = (d, end) => run.map((t) => [bend(t * end) - d, z(t * end)]);
+    return [...side(to, tip[1]), ...side(from, tip[0]).reverse()];
+  };
+  s.at([0, 0, 0], [Math.PI / 2, 0, 0], 1, () => {
+    s.plate(silver, strip(0, 0.13, [1.04, 0.96]), 0.075, 0.018);
+    s.plate(0xffffff, strip(0.12, 0.2, [0.965, 0.915]), 0.04, 0.012);
+  });
+}
+
 const builders = {
   heavy: nuke, cannon: (s) => s.at([0, 0.12, 0.05], [-0.72, 0, 0], 1, () => {
     cannon(s);
@@ -314,16 +331,7 @@ const builders = {
     });
     for (const [x, y, z] of [[-0.62, 0.45, -0.1], [0.62, 0.5, -0.1], [0, 0.95, 0.25]]) s.at([x, y, z], [Math.PI / 2, 0, 0], 0.8, () => missile(s));
   },
-  // A sword held out ahead, with a glowing edge
-  slash: (s) => s.at([0, 0, 0], [0, 0, 0.45], 1, () => {
-    s.rod(ink, -1.1, -0.3, 0.12, 0.03).ball(gold, [0, 0, -1.14], 0.17);
-    for (const z of [-0.96, -0.76, -0.56]) s.ring(red, z, 0.115, 0.035, 20);
-    s.box(gold, [0, 0, -0.24], [0.95, 0.24, 0.16], 0.05);
-    s.at([0, 0, 0], [Math.PI / 2, 0, 0], 1, () => {
-      s.plate(silver, [[-0.2, -0.2], [0.2, -0.2], [0.2, 1.3], [0.03, 1.85], [-0.2, 1.4]], 0.12, 0.04);
-      s.plate(0x27c4ff, [[0.18, -0.16], [0.3, -0.16], [0.3, 1.32], [0.05, 2], [0.03, 1.84], [0.18, 1.3]], 0.07, 0.02);
-    });
-  }),
+  slash: katana,
   sentry: (s) => pod(s, green),
   // Parts below are not held on a kart
   flare: (s) => {

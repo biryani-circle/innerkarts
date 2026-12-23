@@ -209,8 +209,10 @@ export function lobPreview(k, power, steps = 48) {
   return pts;
 }
 
-// The Sonic Slash moves a kart this far ahead in an instant and cuts everyone on the way.
-export const SLASH = { range: 4 * KART_LENGTH, awayMs: 140 };
+// The Sonic Slash moves a kart this far ahead in an instant and cuts everyone on the way. Nothing
+// can hit the kart while it is away. half: how far from the line a kart's body may be, which is
+// half a kart's width and 5% of leeway.
+export const SLASH = { range: 4 * KART_LENGTH, awayMs: 140, half: KART_RADIUS * 1.05 };
 // The way it takes: straight along the nose, over ramps and curbs, until a wall stops it.
 // Past an edge it stays level, and the kart falls from where it comes out.
 export function slashPath(k) {
@@ -235,11 +237,11 @@ export function slashKart(k) {
   k.hops = (k.hops || 0) + 1;
   return path;
 }
-// The line has to pass through the middle of a kart: half a kart's width either side, no more.
+// The line has to pass close to the middle of a kart.
 export function slashHits(path, k) {
   const [x, y, z] = path.at(-1), [a, , b] = path[0], d = Math.hypot(x - a, z - b) || 1;
   const nose = [0.5, 1].map((f) => [x + (x - a) / d * KART_REACH * f, y, z + (z - b) / d * KART_REACH * f]);
-  return [...path, ...nose].some(([px, py, pz]) => Math.abs(k.y - py) < 1.6 && bodyDist2(k, { x: px, z: pz }) < KART_RADIUS ** 2);
+  return [...path, ...nose].some(([px, py, pz]) => Math.abs(k.y - py) < 1.6 && bodyDist2(k, { x: px, z: pz }) < SLASH.half ** 2);
 }
 
 export const SEQ = {

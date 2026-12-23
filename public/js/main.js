@@ -3,7 +3,7 @@ import { bindGarage } from './garage.js';
 import { EMOTES, EMOTE_KEYS, EMOTE_MS, cleanLook } from '/shared/garage.js';
 import { Prediction } from './prediction.js';
 import { Shots, fuseProgress } from './shots.js';
-import { World, CUT_MS } from './world.js';
+import { World } from './world.js';
 import { Sfx } from './audio.js';
 import { bindLobby } from './lobby.js';
 import { icons } from './icons.js';
@@ -302,20 +302,18 @@ function slash() {
   const path = prediction.slash(kart);
   world.slash(myId, path, SLASH.awayMs);
   const hit = foes.filter((foe) => !(remote.get(foe.id)?.fl & 2) && slashHits(path, foe));
-  hit.sort((a, b) => Math.hypot(a.x - path[0][0], a.z - path[0][2]) - Math.hypot(b.x - path[0][0], b.z - path[0][2]));
-  hit.forEach((foe, i) => {
+  for (const foe of hit) {
     rammed.set(foe.id, performance.now());
-    cutKart(foe.id, SLASH.awayMs + 60 + i * 70);
-  });
-  world.holdCamera(path, (SLASH.awayMs + (hit.length ? CUT_MS + 40 + hit.length * 70 : 0)) / 1000);
+    cutKart(foe.id);
+  }
+  world.holdCamera(path, (SLASH.awayMs + (hit.length ? 200 : 0)) / 1000);
 }
 
-// Shows a kart being slashed, once the one who did it has come out at the other end
-function cutKart(id, ms) {
+// Shows a kart being slashed
+function cutKart(id) {
   const vol = () => { const p = world.karts.get(id)?.root.position; return p ? volAt(p.x, p.z) : 0; };
-  world.cut(id, ms, () => sfx.play('cut', vol()), () => { sfx.play('explode', vol()); world.addShake(0.2 * vol()); });
+  world.cut(id, () => sfx.play('cut', vol()), () => { sfx.play('explode', vol()); world.addShake(0.2 * vol()); });
 }
-let cuts = 0; // karts cut by the slash the server reported last
 
 // Show an enemy wrecked before the server says so
 function wreck(foe) {
@@ -570,7 +568,7 @@ function handleEvent(e) {
     case 'emote': world.showEmote(e.p, e.index); break;
     case 'kill': {
       if (e.how === 'slash') {
-        if (!(e.a === myId && isRammed(e.v))) cutKart(e.v, (e.a === myId ? 0 : VIEW_DELAY_MS + SLASH.awayMs) + 60 + cuts++ * 70);
+        if (!(e.a === myId && isRammed(e.v))) cutKart(e.v);
       } else if (!(e.a === myId && isRammed(e.v))) { // otherwise shown on contact
         world.explosion(e.x, e.y + 0.5, e.z, 4);
         if (e.how !== 'fell') world.smash(e.v);
@@ -609,7 +607,6 @@ function handleEvent(e) {
       break;
     }
     case 'slash': {
-      cuts = 0;
       if (e.p === myId) break; // already seen and heard here
       const [x, , z] = e.d[0], [X, , Z] = e.d.at(-1);
       world.slash(e.p, e.d, VIEW_DELAY_MS + SLASH.awayMs); // other karts are drawn that much later
@@ -1015,9 +1012,9 @@ function loop(t) {
 
   const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));
   // Shots, tested against the karts exactly as they are drawn this frame
-  const mine = meAlive && poses.get(myId);
+  const mine = meAlive && !world.isAway(myId) && poses.get(myId);
   foes = [];
-  for (const [id, p] of poses) if (p && id !== myId && teamOf(id) !== myTeam && remote.get(id)?.fl & 1 && !isRammed(id)) foes.push({ ...p, id });
+  for (const [id, p] of poses) if (p && id !== myId && teamOf(id) !== myTeam && remote.get(id)?.fl & 1 && !isRammed(id) && !world.isAway(id)) foes.push({ ...p, id });
   const lead = prediction ? prediction.lead(clock - snapT) : 0;
   ram(mine, foes, t);
   world.updateStrikes(clock + lead); // in the time my own kart lives in, like shots

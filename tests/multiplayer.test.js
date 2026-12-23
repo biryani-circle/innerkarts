@@ -825,7 +825,7 @@ test('a Sonic Slash jumps four karts ahead and kills everyone on its narrow line
     });
   };
   // Two in the line die, one just beside it and one past the end do not
-  place([[6, 0], [12, 1.2], [9, -1.5], [24, 0]]);
+  place([[6, 0], [12, 1.34], [9, -1.4], [24, 0]]);
   red.kart.speed = red.kart.vx = 20;
   use(red, 'slash');
   assert.ok(Math.abs(red.kart.x - x - 4 * 4.42) < 1e-6 && Math.abs(red.kart.z - z) < 1e-6, `${red.kart.x - x}`);
@@ -847,6 +847,38 @@ test('a Sonic Slash jumps four karts ahead and kills everyone on its narrow line
   use(red, 'slash');
   assert.equal(blue.hp, 100);
   tick(3);
+});
+
+test('nothing hits a kart in the middle of a Sonic Slash, and everything does once it is back', (t) => {
+  const { game, red, blue, tick, use, now } = match(t);
+  const { x, z } = red.kart, end = x + SLASH.range;
+  const slash = () => {
+    Object.assign(red, { alive: true, hp: 100, shieldUntil: 0, guarded: false, frozenUntil: 0 });
+    red.kart = newKart(x, 0, z, Math.PI / 2);
+    Object.assign(blue.kart, newKart(x - 8, 0, z + 12, 0));
+    game.clearField();
+    use(red, 'slash');
+  };
+  const threats = {
+    blast: () => game.explode(end, 0.6, z, blue.id, 'blue', PROJ.heavy, 'heavy'),
+    bullet: () => game.spawnProj(blue, 'bullet', end - 1, 0.6, z, 90, 0, 0),
+    ice: () => game.freeze(red, 3000),
+    mine: () => game.mines.push({ id: 9e5, owner: blue.id, team: 'blue', x: end, y: 0, z, armAt: 0, expire: now() + 9e4 }),
+    ram: () => { Object.assign(blue.kart, { x: end + 1, z }); game.giveWeapon(blue, 'orbit', now() - 300); game.press(blue); },
+  };
+  for (const [name, threat] of Object.entries(threats)) {
+    slash();
+    threat();
+    tick(2);
+    assert.ok(red.alive && red.hp === 100 && red.frozenUntil <= now(), name + ' while away');
+    assert.equal(red.kart.grounded, true, name + ' does not throw it');
+    while (now() < red.awayUntil) tick();
+    Object.assign(red.kart, { x: end, z, vx: 0, vz: 0 });
+    threat();
+    tick(2);
+    assert.ok(!red.alive || red.hp < 100 || red.frozenUntil > now(), name + ' once it is back');
+    game.cancelActions(blue);
+  }
 });
 
 test('a Sonic Slash follows the ground, stops at walls and never ends inside one', () => {

@@ -10,7 +10,7 @@ import { Match } from './match.js';
 import { isSuperUser } from './super.js';
 import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
-  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, settleSticky, lobLaunch, orbitBall, slashKart, slashHits,
+  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, settleSticky, lobLaunch, orbitBall, SLASH, slashKart, slashHits,
 } from '../shared/weapons.js';
 import { BotBrain, TeamPlan, BOT_LEVELS, pickStyle } from './bots.js';
 
@@ -94,7 +94,7 @@ export class Game {
       id: this.nextId++, name, team, bot, ws: null,
       kart: newKart(0, 50, 0, 0), hp: MAX_HP, alive: false, respawnAt: 0, spawnSeq: 0,
       weapon: null, ammo: 0, pickupId: 0, lastSeq: -1, cdUntil: 0, charge: null, action: null,
-      shieldUntil: 0, guarded: false, frozenUntil: 0,
+      shieldUntil: 0, guarded: false, frozenUntil: 0, awayUntil: 0,
       kills: 0, deaths: 0, caps: 0, returns: 0, assists: 0, carrying: null, lastAttacker: 0, lastAttackT: 0, hurtBy: new Map(),
     };
   }
@@ -222,6 +222,7 @@ export class Game {
     this.cancelActions(p);
     p.weapon = null;
     p.ammo = 0;
+    p.awayUntil = 0;
     p.shieldUntil = now + SPAWN_GUARD_MS;
     p.guarded = true;
     p.hurtBy.clear();
@@ -440,6 +441,7 @@ export class Game {
 
   slash(p, now) {
     const path = slashKart(p.kart);
+    p.awayUntil = now + SLASH.awayMs; // nothing touches it until it is back
     this.events.push({ k: 'slash', p: p.id, d: path.filter((_, i) => i % 5 === 0 || i === path.length - 1).map((at) => at.map(r2)) });
     for (const e of this.players.values()) {
       if (e.alive && e.team !== p.team && this.poses(e, p, now).some((o) => slashHits(path, o))) this.damage(e, MAX_HP, p.id, 'slash');
@@ -578,7 +580,7 @@ export class Game {
   fireAt(gun, tally, rounds, how) {
     let best = null, bd = GUN.range;
     for (const e of this.players.values()) {
-      if (!e.alive || e.team === gun.team) continue;
+      if (!e.alive || e.team === gun.team || e.awayUntil > Date.now()) continue;
       const d = Math.hypot(e.kart.x - gun.x, e.kart.y + 0.9 - gun.y, e.kart.z - gun.z);
       if (d > bd || !los(gun.x, gun.y, gun.z, e.kart.x, e.kart.y + 0.9, e.kart.z)) continue;
       best = e; bd = d;
@@ -647,7 +649,7 @@ export class Game {
 
   freeze(t, ms) {
     const now = Date.now();
-    if (!t.alive || t.shieldUntil > now) return;
+    if (!t.alive || t.shieldUntil > now || t.awayUntil > now) return;
     t.frozenUntil = now + ms;
     freezeKart(t.kart, ms / 1000);
     t.charge = null;
@@ -661,7 +663,7 @@ export class Game {
   // about that close, so a wreck on that screen does not come back to life.
   claimRam(p, id, now) {
     const e = this.players.get(id);
-    if (!p.alive || !e?.alive || e.team === p.team || e.shieldUntil > now || !this.match.live) return;
+    if (!p.alive || !e?.alive || e.team === p.team || e.shieldUntil > now || e.awayUntil > now || !this.match.live) return;
     const how = p.ram && now - p.ram.at < 350 ? p.ram.how : e.frozenUntil > now ? 'ram' : null;
     if (!how || (how === 'orbit' && e.action?.w === 'orbit')) return;
     const recent = (o) => [o.kart, ...o.trail.filter((s) => now - s.t < MAX_CATCH_UP_MS + VIEW_DELAY_MS + 100)];
@@ -682,7 +684,7 @@ export class Game {
 
   updateContacts(now) {
     for (const t of this.players.values()) {
-      if (!t.alive || t.shieldUntil > now) continue;
+      if (!t.alive || t.shieldUntil > now || t.awayUntil > now) continue;
       for (const e of this.players.values()) {
         if (!e.alive || e.team === t.team) continue;
         const star = e.action?.w === 'shield' && e.shieldUntil > now;
@@ -699,7 +701,7 @@ export class Game {
 
   damage(t, amt, attackerId, how) {
     const now = Date.now();
-    if (!t.alive || t.shieldUntil > now) return;
+    if (!t.alive || t.shieldUntil > now || t.awayUntil > now) return;
     if (t.action?.w === 'orbit' && amt < MAX_HP) {
       // A tenth is blocked. Tallied across hits, so health stays a whole number.
       const spared = (t.action.spared || 0) + amt;
@@ -713,7 +715,7 @@ export class Game {
   }
 
   knock(t, vx, vy, vz) {
-    if (!t.alive || t.shieldUntil > Date.now()) return;
+    if (!t.alive || Math.max(t.shieldUntil, t.awayUntil) > Date.now()) return;
     knockKart(t.kart, vx, vy, vz);
     if (!t.bot) {
       this.sendTo(t, { t: 'kb', vx: r2(vx), vy: r2(vy), vz: r2(vz) });
@@ -841,7 +843,7 @@ export class Game {
         const leaving = (k.vx * (k.x - pr.x) + k.vz * (k.z - pr.z)) / (Math.hypot(k.x - pr.x, k.z - pr.z) || 1) > 3;
         return (when >= pr.liveAt && gap < STICKY.near) || (leaving && gap < STICKY.reach);
       };
-      const near = [...this.players.values()].some((e) => e.alive && e.team !== pr.team && e.shieldUntil <= now
+      const near = [...this.players.values()].some((e) => e.alive && e.team !== pr.team && e.shieldUntil <= now && e.awayUntil <= now
         && Math.abs(e.kart.y - pr.y) < 2 && sets(e.kart) && los(pr.x, pr.y + 0.5, pr.z, e.kart.x, e.kart.y + 0.8, e.kart.z));
       if (when < pr.fuseAt && !near) return false;
       boom(pr.x, pr.y, pr.z);
@@ -862,7 +864,7 @@ export class Game {
       let target = null;
       if (d.r > 0 && pr.arm <= 0) {
         for (const e of this.players.values()) {
-          if (!e.alive || e.team === pr.team) continue;
+          if (!e.alive || e.team === pr.team || e.awayUntil > now) continue;
           const k = seen.get(e) || seen.set(e, this.seenKart(e, shooter, when)).get(e);
           if (bodyDist2(k, pr) < d.r * d.r && Math.abs(k.y + 0.6 - pr.y) < 1.8) { target = e; break; }
         }
@@ -913,7 +915,7 @@ export class Game {
       let hit = null;
       if (now >= m.armAt) {
         for (const e of this.players.values()) {
-          if (!e.alive || e.team === m.team) continue;
+          if (!e.alive || e.team === m.team || e.awayUntil > now) continue;
           if (m.decoy && e.action?.w === 'shield') continue; // stars pass through without setting it off
           // A fake box triggers where a real one would be collected, a mine when the kart touches it
           const near = m.decoy ? dist2(e.kart, m) < 2.7 ** 2 : bodyDist2(e.kart, m) < (KART_RADIUS + MINE.r) ** 2;

@@ -1,6 +1,6 @@
 import { EMOTES, EMOTE_MS } from '/shared/garage.js';
 import { equipment, sentryModel, MINE_SCALE } from './equipment.js';
-import { createRacer, parts } from './kart.js';
+import { createRacer, parts, HAND } from './kart.js';
 import { newWreck, stepWreck, restHeight, wreckOpacity } from './wreck.js';
 import { buildShowdown, MESAS } from './showdown.js';
 import { bakeArenaLight } from './arena-lighting.js';
@@ -54,7 +54,7 @@ function crateFace(g, red, light, dark) {
   for (const x of [11,117]) for (const y of [11,117]) g.fillRect(x-4,y-4,8,8);
 }
 
-export const CUT_MS = 200; // from the stroke across a slashed kart until it falls apart
+const CUT_MS = 60; // from the stroke across a slashed kart until it falls apart
 const SPARKLE = [0xffffff, 0x8ff0ff, 0x39c6ff, 0xfff2a0];
 // The skull gives an enemy's fake box away. Your own team's is sulfur green.
 const decoyFace = (red, light, dark) => canvasTex(128, 128, (g) => {
@@ -421,7 +421,7 @@ const ROUND_GAP = 0.036; // seconds between drawn rounds
 
 function buildKart(team, look) {
   const root = new THREE.Group();
-  const {body, paint, wheels, fronts, head, dispose} = createRacer(team, look);
+  const {body, paint, wheels, fronts, head, reach, dispose} = createRacer(team, look);
   const chrome = new THREE.MeshStandardMaterial({color:0xeff6ff,metalness:.25,roughness:.35});
   root.add(body);
 
@@ -486,7 +486,7 @@ function buildKart(team, look) {
     dispose();
     for (const o of own) { o.geometry.dispose(); o.material.dispose(); }
   };
-  return { root, body, paint, dispose: disposeAll, wheels, fronts, head, contact, carry, carryCloth: cloth, shield, star: false, starBubble: star, gunT: 0, flames, ice, orbit, tilt: { pitch: 0, roll: 0 }, spin: 0, lastX: 0, lastZ: 0, flash: 0, label: null };
+  return { root, body, paint, reach, dispose: disposeAll, wheels, fronts, head, contact, carry, carryCloth: cloth, shield, star: false, starBubble: star, gunT: 0, flames, ice, orbit, tilt: { pitch: 0, roll: 0 }, spin: 0, lastX: 0, lastZ: 0, flash: 0, label: null };
 }
 
 // ---------- world ----------
@@ -1086,6 +1086,7 @@ export class World {
     if ((fl & 8) || WEAPONS[weapon]?.secret) weapon = null;
     if (k.equipped === weapon) return;
     k.equipped = weapon;
+    k.reach(weapon === 'slash');
     if (k.mount) k.body.remove(k.mount);
     k.mount = null;
     if (!weapon) return;
@@ -1095,7 +1096,10 @@ export class World {
       barrels.name = 'barrels';
       k.mount.add(barrels);
     }
-    k.mount.position.set(0, 1.48, 1.52);
+    if (weapon === 'slash') { // upright in the driver's right hand
+      k.mount.position.set(...HAND);
+      k.mount.rotation.x = -Math.PI / 2;
+    } else k.mount.position.set(0, 1.48, 1.52);
     k.body.add(k.mount);
   }
 
@@ -1810,11 +1814,14 @@ export class World {
     this.slashes.push({ m, t: 0, life });
   }
 
-  // A kart on the line of a Sonic Slash. It stands still until the attacker is back, ms from now.
-  // Then a stroke crosses it (onCut), and a moment later it falls apart in two halves (onBurst).
-  cut(id, ms, onCut, onBurst) {
+  // Is this kart in the middle of a Sonic Slash?
+  isAway(id) { return performance.now() < (this.karts.get(id)?.awayUntil ?? 0); }
+
+  // A kart on the line of a Sonic Slash. A stroke crosses it at once (onCut), and it falls apart in
+  // two halves right behind it (onBurst).
+  cut(id, onCut, onBurst) {
     const k = this.karts.get(id);
-    if (k) k.cut = { at: performance.now() + ms, onCut, onBurst };
+    if (k) k.cut = { at: performance.now(), onCut, onBurst };
   }
   // How long until a slashed kart falls apart, or 0
   cutLeft(id) {
@@ -1824,7 +1831,7 @@ export class World {
   stepCut(id, k) {
     const now = performance.now(), c = k.cut, { x, y, z } = k.root.position;
     k.root.visible = true;
-    if (c.onCut && now >= c.at) {
+    if (c.onCut) {
       const e = this.camera.matrixWorld.elements, turn = Math.random() < 0.5 ? 0.6 : Math.PI - 0.6;
       const mix = (a, b) => [0, 1, 2].map((i) => e[i] * a + e[4 + i] * b); // along the screen
       const along = mix(Math.cos(turn), Math.sin(turn)), side = mix(-Math.sin(turn), Math.cos(turn)), mid = [x, y + 0.9, z];

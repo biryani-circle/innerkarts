@@ -54,6 +54,8 @@ function crateFace(g, red, light, dark) {
   for (const x of [11,117]) for (const y of [11,117]) g.fillRect(x-4,y-4,8,8);
 }
 
+export const CUT_MS = 200; // from the stroke across a slashed kart until it falls apart
+const SPARKLE = [0xffffff, 0x8ff0ff, 0x39c6ff, 0xfff2a0];
 // The skull gives an enemy's fake box away. Your own team's is sulfur green.
 const decoyFace = (red, light, dark) => canvasTex(128, 128, (g) => {
   crateFace(g, red, light, dark);
@@ -497,6 +499,7 @@ export class World {
     r.setSize(window.innerWidth, window.innerHeight);
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.localClippingEnabled = true; // for karts cut in half
     r.toneMapping = THREE.CustomToneMapping; // PBR Neutral, see arena-lighting.js
     r.toneMappingExposure = 1;
 
@@ -538,6 +541,7 @@ export class World {
     this.muzzles = [];
     this.freeMuzzles = [];
     this.rings = [];
+    this.slashes = [];
     this.freeRings = [];
     this.mines = new Map();
     this.sentries = new Map();
@@ -1198,8 +1202,13 @@ export class World {
   setKartPose(id, pose, fl, carryTeam, dt, steer = 0, orbitMs = 0) {
     const k = this.karts.get(id);
     if (!k) return;
-    const alive = !!(fl & 1);
-    k.root.visible = alive;
+    if (k.cut) { this.stepCut(id, k); return; }
+    const alive = !!(fl & 1), away = performance.now() < k.awayUntil;
+    k.root.visible = alive && !away;
+    if (k.awayUntil && !away) { // back from a Sonic Slash
+      k.awayUntil = 0;
+      if (alive && pose) this.sparkle(pose.x, pose.y, pose.z);
+    }
     if (k.bubble) {
       const t = (performance.now() - k.emoteStart) / EMOTE_MS;
       if (t >= 1 || !alive) {
@@ -1754,6 +1763,89 @@ export class World {
     }
   }
 
+  // The flash a kart leaves in, and the one it comes back in
+  sparkle(x, y, z) {
+    this.dome(x, y + 0.9, z, 3, 0xd9fbff, 0.85);
+    this.particles.emit(x, y + 1, z, 0, 0, 0, 0.14, 5.5, 1, 0xffffff);
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * 6.28, out = rand(3, 11);
+      this.particles.emit(x + Math.sin(a) * 0.8, y + rand(0.3, 1.8), z + Math.cos(a) * 0.8, Math.sin(a) * out, rand(1, 8), Math.cos(a) * out,
+        rand(0.25, 0.6), rand(0.35, 0.7), 0, SPARKLE[i % 4], 9);
+    }
+  }
+
+  // Sonic Slash: the kart vanishes for ms and a blade of light is left along its path
+  slash(id, path, ms) {
+    const k = this.karts.get(id);
+    if (k) { k.awayUntil = performance.now() + ms; k.skid = null; }
+    this.sparkle(...path[0]);
+    // One strip lies flat and one stands up, so it shows from behind and from the side
+    const [ax, , az] = path[0], [bx, , bz] = path.at(-1), d = Math.hypot(bx - ax, bz - az) || 1;
+    this.blade(path.map(([x, y, z]) => [x, y + 0.95, z]), [[(bz - az) / d, 0, (ax - bx) / d], [0, 1, 0]], 0.62, 0.4);
+    for (const [x, y, z] of path) {
+      this.particles.emit(x + rand(-0.6, 0.6), y + rand(0.5, 1.5), z + rand(-0.6, 0.6), rand(-2, 2), rand(0, 3), rand(-2, 2), rand(0.3, 0.7), rand(0.25, 0.5), 0, SPARKLE[Math.floor(Math.random() * 4)], 4);
+    }
+  }
+
+  // Streaks of light along points, pointed at both ends, each widening toward one of sides
+  blade(points, sides, half, life, front = false) {
+    const pos = [], col = [], idx = [], last = points.length - 1, c = new THREE.Color();
+    for (const side of sides) for (const [width, hex] of [[half, 0x1fb8ff], [half * 0.34, 0xffffff]]) {
+      const base = pos.length / 3;
+      points.forEach((p, i) => {
+        const w = width * Math.sqrt(Math.sin(Math.PI * (0.04 + 0.92 * i / (last || 1))));
+        for (const s of [-w, w]) {
+          pos.push(...p.map((v, a) => v + side[a] * s));
+          c.setHex(hex); col.push(c.r, c.g, c.b);
+        }
+        if (i < last) { const j = base + i * 2; idx.push(j, j + 1, j + 2, j + 1, j + 3, j + 2); }
+      });
+    }
+    const geo = new THREE.BufferGeometry().setIndex(idx);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, depthTest: !front, side: THREE.DoubleSide, toneMapped: false }));
+    if (front) m.renderOrder = 5;
+    this.scene.add(m);
+    this.slashes.push({ m, t: 0, life });
+  }
+
+  // A kart on the line of a Sonic Slash. It stands still until the attacker is back, ms from now.
+  // Then a stroke crosses it (onCut), and a moment later it falls apart in two halves (onBurst).
+  cut(id, ms, onCut, onBurst) {
+    const k = this.karts.get(id);
+    if (k) k.cut = { at: performance.now() + ms, onCut, onBurst };
+  }
+  // How long until a slashed kart falls apart, or 0
+  cutLeft(id) {
+    const c = this.karts.get(id)?.cut;
+    return c ? Math.max(0, c.at + CUT_MS - performance.now()) : 0;
+  }
+  stepCut(id, k) {
+    const now = performance.now(), c = k.cut, { x, y, z } = k.root.position;
+    k.root.visible = true;
+    if (c.onCut && now >= c.at) {
+      const e = this.camera.matrixWorld.elements, turn = Math.random() < 0.5 ? 0.6 : Math.PI - 0.6;
+      const mix = (a, b) => [0, 1, 2].map((i) => e[i] * a + e[4 + i] * b); // along the screen
+      const along = mix(Math.cos(turn), Math.sin(turn)), side = mix(-Math.sin(turn), Math.cos(turn)), mid = [x, y + 0.9, z];
+      this.blade(Array.from({ length: 13 }, (_, i) => mid.map((v, a) => v + along[a] * (i - 6) * 0.55)), [side], 0.3, 0.32, true);
+      this.flashKart(id);
+      for (let i = 0; i < 16; i++) { // sparks fly along the stroke
+        const s = rand(5, 16) * (i % 2 ? 1 : -1);
+        this.particles.emit(...mid, along[0] * s + rand(-2, 2), along[1] * s + rand(0, 4), along[2] * s + rand(-2, 2), rand(0.2, 0.45), rand(0.3, 0.55), 0, SPARKLE[i % 4], 14);
+      }
+      c.onCut();
+      c.onCut = null;
+    }
+    if (now < c.at + CUT_MS) return;
+    k.cut = null;
+    k.root.visible = false;
+    this.explosion(x, y + 0.5, z, 4);
+    this.smash(id, -1);
+    this.smash(id, 1);
+    c.onBurst();
+  }
+
   // Ring along the ground that ends at the real edge of the blast
   shockwave(x, y, z, r, color) {
     const m = this.freeRings.pop() || new THREE.Mesh(RING, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
@@ -1766,7 +1858,8 @@ export class World {
   }
 
   // Throw a smashed kart into the air. The driver respawns on time; this is only the husk.
-  smash(id) {
+  // half: only the left (1) or right (-1) half of a kart that was cut lengthwise.
+  smash(id, half = 0) {
     const k = this.karts.get(id);
     if (!k) return;
     if (this.wrecks.length > 11) this.dropWreck(0);
@@ -1775,21 +1868,33 @@ export class World {
     racer.body.position.y = -0.85; // roll around the middle of the kart
     const paints = new Set();
     racer.body.traverse((o) => { for (const m of [o.material ?? []].flat()) paints.add(m); });
-    for (const m of paints) m.transparent = true;
+    const plane = half ? new THREE.Plane() : null;
+    for (const m of paints) {
+      m.transparent = true;
+      if (half) { m.clippingPlanes = [plane]; m.clipShadows = true; m.side = THREE.DoubleSide; }
+    }
     racer.paint.color.setHex(0xcfc6c2); // a little soot
     root.add(tumble.add(racer.body));
     this.scene.add(root);
-    const state = newWreck({ x: p.x, y: p.y, z: p.z, yaw: k.root.rotation.y, vx: k.vx, vz: k.vz }, id);
-    const w = { id, root, tumble, racer, paints, state, puff: 0 };
+    const yaw = k.root.rotation.y, out = half * 5;
+    const state = newWreck({ x: p.x, y: p.y, z: p.z, yaw, vx: (k.vx || 0) + Math.cos(yaw) * out, vz: (k.vz || 0) - Math.sin(yaw) * out }, id);
+    if (half) state.spin = -half * Math.abs(state.spin); // the halves fall away from each other
+    const w = { id, root, tumble, racer, paints, state, puff: 0, plane, half };
     this.wrecks.push(w);
     this.poseWreck(w);
     return w;
   }
 
-  poseWreck({ root, tumble, paints, state }) {
+  poseWreck({ root, tumble, paints, state, plane, half }) {
     root.position.set(state.x, state.y + restHeight(state.roll), state.z);
     root.rotation.y = state.yaw;
     tumble.rotation.z = state.roll;
+    if (plane) {
+      root.updateMatrixWorld(true);
+      plane.normal.set(half, 0, 0);
+      plane.constant = 0;
+      plane.applyMatrix4(tumble.matrixWorld);
+    }
     for (const m of paints) m.opacity = Math.max(0, wreckOpacity(state));
   }
 
@@ -1828,7 +1933,15 @@ export class World {
 
   addShake(v) { this.shake = Math.min(0.8, Math.max(this.shake, v)); }
 
+  // After my own slash the camera stays where it was for a moment, so the karts it cut are in
+  // view, and then glides along the path to catch up.
+  holdCamera(path, seconds) {
+    const a = path[0], b = path.at(-1);
+    this.slide = { x: a[0] - b[0], y: a[1] - b[1], z: a[2] - b[2], hold: seconds, t: 0 };
+  }
+
   snapCamera(target) {
+    this.slide = null;
     this.cameraSpeed = 0;
     this.camYaw = target.yaw;
     this.camReady = false;
@@ -1842,7 +1955,7 @@ export class World {
     const temp = [];
     for (const [id, team] of [[-1, 'red'], [-2, 'blue']]) {
       const k = this.ensureKart(id, team, '', false);
-      temp.push(k.root, this.smash(id).root);
+      temp.push(k.root, this.smash(id).root, this.smash(id, 1).root);
       this.karts.delete(id);
     }
     for (const kind of WEAPON_LIST) {
@@ -1856,8 +1969,9 @@ export class World {
       temp.push(this.makeMine(team), this.makeSentry(team), this.makeDecoy(team));
     }
     this.explosion(0, 0, 0, 4, true);
+    this.slash(0, [[0, 0, 0], [0, 0, 5]], 0);
     this.shootRound(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 5));
-    temp.push(this.bullets[0].m, this.muzzles[0].m, this.rings[0].m, this.flashes[0].m, this.aimArc, this.aimSpot);
+    temp.push(this.bullets[0].m, this.muzzles[0].m, this.rings[0].m, this.flashes[0].m, this.slashes[0].m, this.aimArc, this.aimSpot);
     for (const { flag } of Object.values(this.flagObjs)) temp.push(flag);
     const undo = [];
     for (const root of temp) root.traverse((o) => {
@@ -1875,6 +1989,7 @@ export class World {
     this.freeBullets.push(this.bullets.pop().m);
     this.freeMuzzles.push(this.muzzles.pop().m);
     this.freeRings.push(this.rings.pop().m);
+    this.slashes.length = 0; // not disposed either, for the same reason
     this.wrecks.length = 0; // not disposed, so the fading shader stays compiled
     for (const p of this.particles.pool) p.life = 0;
   }
@@ -1963,6 +2078,15 @@ export class World {
     this.updateSentries(dt, t);
     this.updateGunfire(dt);
     STAR_MATERIAL.uniforms.t.value = AIM_MATERIAL.uniforms.t.value = t;
+    for (let i = this.slashes.length - 1; i >= 0; i--) {
+      const { m } = this.slashes[i], k = (this.slashes[i].t += dt) / this.slashes[i].life;
+      m.material.opacity = 1 - k * k;
+      if (k < 1) continue;
+      this.scene.remove(m);
+      m.geometry.dispose();
+      m.material.dispose();
+      this.slashes.splice(i, 1);
+    }
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const f = this.rings[i], k = (f.t += dt) / 0.42;
       if (k >= 1) { this.scene.remove(f.m); this.freeRings.push(f.m); this.rings.splice(i, 1); continue; }
@@ -2000,6 +2124,12 @@ export class World {
       this.aimSun(0, 0, 0, 260);
       this.camReady = false;
     } else if (focus) {
+      if (this.slide) {
+        const s = this.slide, f = Math.min(1, Math.max(0, (s.t - s.hold) / 0.35)), left = 1 - f * f * (3 - 2 * f);
+        s.t += dt;
+        focus = { ...focus, x: focus.x + s.x * left, y: focus.y + s.y * left, z: focus.z + s.z * left };
+        if (f === 1) this.slide = null;
+      }
       if (cam.near !== .25) { cam.near = .25; cam.updateProjectionMatrix(); }
       let dy = focus.yaw - this.camYaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));

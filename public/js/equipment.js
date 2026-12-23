@@ -314,6 +314,16 @@ const builders = {
     });
     for (const [x, y, z] of [[-0.62, 0.45, -0.1], [0.62, 0.5, -0.1], [0, 0.95, 0.25]]) s.at([x, y, z], [Math.PI / 2, 0, 0], 0.8, () => missile(s));
   },
+  // A sword held out ahead, with a glowing edge
+  slash: (s) => s.at([0, 0, 0], [0, 0, 0.45], 1, () => {
+    s.rod(ink, -1.1, -0.3, 0.12, 0.03).ball(gold, [0, 0, -1.14], 0.17);
+    for (const z of [-0.96, -0.76, -0.56]) s.ring(red, z, 0.115, 0.035, 20);
+    s.box(gold, [0, 0, -0.24], [0.95, 0.24, 0.16], 0.05);
+    s.at([0, 0, 0], [Math.PI / 2, 0, 0], 1, () => {
+      s.plate(silver, [[-0.2, -0.2], [0.2, -0.2], [0.2, 1.3], [0.03, 1.85], [-0.2, 1.4]], 0.12, 0.04);
+      s.plate(0x27c4ff, [[0.18, -0.16], [0.3, -0.16], [0.3, 1.32], [0.05, 2], [0.03, 1.84], [0.18, 1.3]], 0.07, 0.02);
+    });
+  }),
   sentry: (s) => pod(s, green),
   // Parts below are not held on a kart
   flare: (s) => {

@@ -107,6 +107,10 @@ const scenes = {
   },
   decoy: () => { const o = equipment('crate'); o.scale.setScalar(1.72); o.rotation.set(0.32, 0.5, -0.12, 'ZXY'); return [o]; },
   airstrike: () => [put('airstrike', [0, -0.35], [0.12, 0.42, 1], 1.95, [0, 1, 0]), ...[[-1.25, 1.75], [1.25, 1.85], [0, 2.5]].map(([x, y]) => ribbon([[x, y - 0.5], [x, y], [x, y + 0.75]], (t) => 0.34 * (1 - t * 0.5), (t) => [t < 0.4 ? 0xffc02e : 0xff6a1c, 1 - t], -2))],
+  slash: () => [put('slash', [-0.35, -0.4, 1], [1, 0.95, 0.35], 1.72, [-0.5, 0.6, 1]),
+    ribbon([[-2.5, 0.6], [-1.3, 2.1], [0.6, 2.5], [2.3, 1.5]], (t) => 0.42 * Math.sin(Math.PI * t), (t) => [t > 0.5 ? 0xffffff : 0x39c6ff, 0.35 + 0.65 * t], -1),
+    ribbon([[-1.5, -2.3], [0.5, -2.35], [2, -1.2], [2.5, 0.4]], (t) => 0.3 * Math.sin(Math.PI * t), (t) => [t > 0.5 ? 0xffffff : 0x39c6ff, 0.35 + 0.65 * t], -1),
+    ...[[-1.9, -0.6, 0.55], [1.2, -0.9, 0.4], [-0.6, 1.35, 0.45]].map(([x, y, s]) => place(slab(starShape(1, 0.22, 4), 0xfff2a0, 0.1, 0.03), x, y, 1.5, 0, s))],
   sentry: () => { const o = sentryModel(true); o.scale.setScalar(1.28); o.rotation.set(0.42, -0.72, 0.06); o.position.set(0.15, -0.2, 0); return [o]; },
 };
 

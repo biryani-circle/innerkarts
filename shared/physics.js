@@ -39,7 +39,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
 export function newKart(x, y, z, yaw) {
-  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, carry: 0, padCd: 0, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0 };
+  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, carry: 0, padCd: 0, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0, hops: 0 };
 }
 
 export function freezeKart(k, seconds) {

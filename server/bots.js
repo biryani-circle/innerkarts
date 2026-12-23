@@ -1,7 +1,7 @@
 // CTF bot brains. TeamPlan hands out jobs (attack, defend, escort, return, hunt, kill, camp) from the
 // state of the match and each driver's personality. BotBrain drives: waypoint navigation, limited sight, fights, dodging and pickup use.
 import { waypoints, wpEdges, groundAt, blocked, solidAt, flagBases, spawns } from '../shared/map.js';
-import { WEAPONS, PROJ, GUN, STRIKE, lobRange, lobTime, chargePower, volleyPower, CHARGE_FULL } from '../shared/weapons.js';
+import { WEAPONS, PROJ, GUN, STRIKE, lobRange, lobTime, chargePower, volleyPower, CHARGE_FULL, SLASH, slashPath, slashHits } from '../shared/weapons.js';
 import { MAX_SPEED } from '../shared/physics.js';
 import { isScoring } from '../shared/ctf.js';
 
@@ -45,7 +45,7 @@ for (const [a, b, lane, transition] of wpEdges) {
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const LANES = [...new Set(wpEdges.map((e) => e[2]).filter(Boolean))];
-const HUNT = new Set(['heavy', 'rocket', 'frost', 'burst', 'minigun', 'orbit', 'sticky', 'cannon', 'shield', 'sentry', 'airstrike']);
+const HUNT = new Set(['heavy', 'rocket', 'frost', 'burst', 'minigun', 'orbit', 'sticky', 'cannon', 'shield', 'sentry', 'airstrike', 'slash']);
 const SHOT = { heavy: 'heavy', rocket: 'rocket', frost: 'frost', burst: 'bullet' };
 const RANGE = { heavy: 45, rocket: 45, frost: 45, burst: 40 };
 // Home, or on its way there with nobody able to touch it
@@ -830,6 +830,13 @@ export class BotBrain {
         // The shot follows the kart's tilt, so wait until it is level with the target
         fire = steady && d < RANGE[w] && Math.abs(e.kart.y - k.y + Math.tan(k.pitch) * d) < 2;
         break;
+      case 'slash': {
+        // Only along a line that cuts someone and comes out with ground to stop on
+        if (!open || !steady || d > SLASH.range) break;
+        const path = slashPath(k), [x, y, z] = path.at(-1);
+        fire = slashHits(path, e.kart) && [0, 5, 10].every((far) => y - groundAt(x + Math.sin(k.yaw) * far, z + Math.cos(k.yaw) * far, y) < 4);
+        break;
+      }
       case 'minigun': fire = open && d < GUN.range * 0.8; break;
       case 'orbit': case 'shield': fire = (open && d < 16) || (grabbing && gap(theirs, k) < 14); break;
       case 'mine': case 'decoy': {

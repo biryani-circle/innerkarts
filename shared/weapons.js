@@ -2,7 +2,8 @@
 // count is the number of volleys, rounds, drops or seconds shown in the badge.
 // Opponents cannot see a secret pickup on the kart until it is used.
 // A single activation with multiple simultaneous projectiles has no badge.
-import { groundAt, solidAt } from './map.js';
+import { groundAt, solidAt, blocked } from './map.js';
+import { bodyDist2, KART_RADIUS, KART_REACH } from './surfaces.js';
 
 export const WEAPONS = {
   heavy:   { family: 'shot', count: 1, label: 'Nuke', unit: 'Wide blast' },
@@ -18,11 +19,12 @@ export const WEAPONS = {
   decoy:   { family: 'shot', secret: true, count: 1, label: 'Fake Loot Box', unit: 'Drop behind you' },
   sentry:  { family: 'lob', count: 1, label: 'Lob Sentry', unit: 'Hold for range · guards the spot' },
   airstrike: { family: 'lob', secret: true, count: 1, label: 'Airstrike', unit: 'Hold for range · rockets rain down' },
+  slash:   { family: 'shot', count: 1, label: 'Sonic Slash', unit: 'Flash forward · kills in a line' },
 };
 // Every pickup in a tier is equally likely. weight is its share of the draw.
 export const TIERS = [
   { name: 'Common', weight: 12, items: ['rocket', 'burst', 'minigun'] },
-  { name: 'Uncommon', weight: 4, items: ['cannon', 'sticky', 'sentry', 'heavy', 'frost', 'mine', 'orbit', 'decoy'] },
+  { name: 'Uncommon', weight: 4, items: ['cannon', 'sticky', 'sentry', 'heavy', 'frost', 'mine', 'orbit', 'decoy', 'slash'] },
   { name: 'Rare', weight: 2.5, items: ['shield', 'airstrike'] },
 ];
 TIERS.forEach(({ weight, items }, tier) => { for (const w of items) Object.assign(WEAPONS[w], { weight, tier }); });
@@ -205,6 +207,39 @@ export function lobPreview(k, power, steps = 48) {
     pts.push([s.x + s.vx * t, s.y + s.vy * t - LOB_GRAVITY * t * t / 2, s.z + s.vz * t]);
   }
   return pts;
+}
+
+// The Sonic Slash moves a kart this far ahead in an instant and cuts everyone on the way.
+export const SLASH = { range: 4 * KART_LENGTH, awayMs: 140 };
+// The way it takes: straight along the nose, over ramps and curbs, until a wall stops it.
+// Past an edge it stays level, and the kart falls from where it comes out.
+export function slashPath(k) {
+  const n = 40, dx = Math.sin(k.yaw) * SLASH.range / n, dz = Math.cos(k.yaw) * SLASH.range / n;
+  let { x, y, z, grounded } = k;
+  const path = [[x, y, z]];
+  for (let i = 0; i < n && !blocked(x + dx, z + dz, y, k.yaw); i++) {
+    x += dx;
+    z += dz;
+    const g = groundAt(x, z, y);
+    grounded = g > y || (grounded && y - g < 0.9);
+    if (grounded) y = g;
+    path.push([x, y, z]);
+  }
+  return path;
+}
+// Used by the server and by the driver's own browser. hops counts them, so the two can tell
+// whether a position from the server already includes the latest one.
+export function slashKart(k) {
+  const path = slashPath(k);
+  [k.x, k.y, k.z] = path.at(-1);
+  k.hops = (k.hops || 0) + 1;
+  return path;
+}
+// The line has to pass through the middle of a kart: half a kart's width either side, no more.
+export function slashHits(path, k) {
+  const [x, y, z] = path.at(-1), [a, , b] = path[0], d = Math.hypot(x - a, z - b) || 1;
+  const nose = [0.5, 1].map((f) => [x + (x - a) / d * KART_REACH * f, y, z + (z - b) / d * KART_REACH * f]);
+  return [...path, ...nose].some(([px, py, pz]) => Math.abs(k.y - py) < 1.6 && bodyDist2(k, { x: px, z: pz }) < KART_RADIUS ** 2);
 }
 
 export const SEQ = {

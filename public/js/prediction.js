@@ -1,4 +1,5 @@
 import { stepKart, collideKarts } from '../../shared/physics.js';
+import { slashKart } from '../../shared/weapons.js';
 
 const DRAWN = ['x', 'y', 'z', 'yaw', 'pitch', 'roll', 'dip'];
 const neutral = { throttle: 0, steer: 0 };
@@ -13,6 +14,7 @@ export class Prediction {
     this.pending = [];
     this.partial = null;
     this.before = null; // the pose one step ago, to draw between steps
+    this.hop = null; // a Sonic Slash the server has not confirmed yet
     this.behind = 0; // how far the drawn pose trails the newest step, in ms
     this.offset = { x: 0, y: 0, z: 0, yaw: 0 };
   }
@@ -31,6 +33,14 @@ export class Prediction {
     return ev;
   }
 
+  // Returns the path. The kart is drawn at the far end at once instead of sliding there.
+  slash(kart) {
+    const path = slashKart(kart);
+    this.hop = { n: kart.hops, s: this.sequence };
+    this.before = { ...kart };
+    return path;
+  }
+
   reconcile(kart, self, others, playing) {
     if (self.q !== this.q) return;
     this.pending = this.pending.filter((cmd) => cmd.s > self.ack);
@@ -41,10 +51,16 @@ export class Prediction {
       collideKarts(corrected, others);
       elapsed += 1000 / 60;
     };
+    // Repeat a slash at the same command, until the server has done it or clearly refused it
+    if (this.hop && (corrected.hops >= this.hop.n || self.ack > this.hop.s + 10)) this.hop = null;
+    let hop = this.hop;
+    const jump = () => { if (hop) slashKart(corrected); hop = null; };
     for (const cmd of this.pending) {
+      if (hop && cmd.s > hop.s) jump();
       replay(cmd);
       replay(cmd);
     }
+    jump();
     if (this.partial) replay(this.partial);
     if (this.before) for (const key of DRAWN) this.before[key] += corrected[key] - kart[key];
     // Keep visual interpolation separate from gameplay, and snap large warps.

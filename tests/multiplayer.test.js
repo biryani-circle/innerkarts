@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { blocked, ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath } from '../shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashHits } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 
 // Two human protocol endpoints on one match clock. Use an empty straight
@@ -808,6 +808,96 @@ test('an Airstrike shows every landing spot in advance, covers its circle and ne
     red.hp = 100;
   }
   assert.ok(hits >= 9, 'staying put is dangerous: ' + hits);
+});
+
+test('a Sonic Slash jumps four karts ahead and kills everyone on its narrow line', (t) => {
+  const { game, red, blue, tick, use, now } = match(t);
+  const extra = [0, 1, 2].map(() => game.addHuman({ readyState: 1, send() {} }, 'x', 'blue'));
+  for (const p of game.players.values()) p.team = p === red ? 'red' : 'blue';
+  const { x, z } = red.kart, foes = [blue, ...extra];
+  const place = (spots) => {
+    Object.assign(red.kart, newKart(x, 0, z, Math.PI / 2));
+    red.trail = [];
+    foes.forEach((f, i) => {
+      Object.assign(f, { alive: true, hp: 100, shieldUntil: 0, trail: [], action: null });
+      const [ahead, side, yaw = Math.PI / 2, up = 0] = spots[i] ?? [-30 - i * 5, 0];
+      f.kart = newKart(x + ahead, up, z + side, yaw);
+    });
+  };
+  // Two in the line die, one just beside it and one past the end do not
+  place([[6, 0], [12, 1.2], [9, -1.5], [24, 0]]);
+  red.kart.speed = red.kart.vx = 20;
+  use(red, 'slash');
+  assert.ok(Math.abs(red.kart.x - x - 4 * 4.42) < 1e-6 && Math.abs(red.kart.z - z) < 1e-6, `${red.kart.x - x}`);
+  assert.equal(red.kart.vx, 20, 'it keeps its speed');
+  assert.deepEqual(foes.map((f) => f.alive), [false, false, true, true]);
+  assert.equal(foes[2].hp, 100);
+  assert.equal(red.kills, 2);
+  assert.equal(red.weapon, null);
+  const e = game.events.find((v) => v.k === 'slash');
+  assert.deepEqual([e.p, e.d[0][0], e.d.at(-1)[0]], [red.id, x, Math.round((x + 17.68) * 100) / 100]);
+  // Someone crossing sideways is a longer target. Height and protection save a kart.
+  place([[8, 2, 0], [10, 0, 0, 4], [13, 0]]);
+  foes[2].shieldUntil = now() + 1000;
+  use(red, 'slash');
+  assert.deepEqual(foes.slice(0, 3).map((f) => f.alive), [false, true, true]);
+  // Teammates are never cut
+  place([[8, 0]]);
+  blue.team = 'red';
+  use(red, 'slash');
+  assert.equal(blue.hp, 100);
+  tick(3);
+});
+
+test('a Sonic Slash follows the ground, stops at walls and never ends inside one', () => {
+  let far = 0, short = 0;
+  for (const s of [...spawns.red, ...spawns.blue]) for (let i = 0; i < 72; i++) {
+    const k = newKart(s.x, s.y, s.z, i * Math.PI / 36), path = slashPath(k);
+    path.forEach(([x, y, z], j) => {
+      assert.ok(!j || !blocked(x, z, y, k.yaw));
+      assert.ok(y >= groundAt(x, z, y) - 1e-9);
+      if (j) assert.ok(y - path[j - 1][1] <= 0.7 + 1e-9);
+    });
+    const d = Math.hypot(path.at(-1)[0] - s.x, path.at(-1)[2] - s.z);
+    assert.ok(d < SLASH.range + 1e-6);
+    if (d > SLASH.range - 0.1) far++; else short++;
+  }
+  assert.ok(far > 0 && short > 0, `${far} full, ${short} stopped by a wall`);
+});
+
+test('the driver sees a slash at once, and it survives late, early and refused answers', (t) => {
+  const { red, game, tick, snap, now } = match(t);
+  const go = (refuse) => {
+    game.spawn(red);
+    Object.assign(red.kart, newKart(ARENA === 'showdown' ? 80 : 66, 0, ARENA === 'showdown' ? 28 : 0, Math.PI / 2));
+    red.shieldUntil = 0;
+    game.giveWeapon(red, refuse ? 'mine' : 'slash', now() - 300);
+    const k = { ...red.kart }, mail = [], client = new Prediction(red.spawnSeq, (cmd) => mail.push(cmd)), xs = [];
+    for (let i = 0; i < 40; i++) {
+      for (let j = 0; j < 2; j++) client.advance(k, { throttle: 1, steer: 0 }, []);
+      if (i === 8) {
+        const from = k.x;
+        client.slash(k);
+        assert.ok(k.x - from > 17);
+        assert.ok(client.pose(k, 0.01, 0).x - from > 17, 'drawn there at once');
+        mail.push({ t: 'fire', d: 1, s: red.lastSeq + 1, i: client.sequence, w: red.pickupId });
+      }
+      // Commands take five ticks to arrive. The press comes one tick later still.
+      for (const m of mail) m.at ??= i + (m.t === 'fire' ? 6 : 5);
+      for (const m of mail.filter((m) => m.at === i)) game.onMessage(red, m);
+      mail.splice(0, mail.length, ...mail.filter((m) => m.at > i));
+      tick();
+      client.reconcile(k, snap(red), [], true);
+      xs.push(k.x);
+    }
+    assert.equal(client.hop, null);
+    return xs.slice(1).map((x, i) => x - xs[i]);
+  };
+  const good = go(false);
+  assert.equal(good.filter((d) => d > 10).length, 1, 'one jump');
+  assert.ok(good.every((d) => d > -0.7), `never thrown back: ${Math.min(...good)}`);
+  const refused = go(true);
+  assert.equal(refused.filter((d) => d < -10).length, 1, 'put back once');
 });
 
 test('pickups come in three tiers, with Invincibility and the Airstrike the rarest', () => {

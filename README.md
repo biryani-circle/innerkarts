@@ -129,7 +129,7 @@ Drive through a **?** box with an empty slot. The kart shows the equipped weapon
 
 ![The twelve pickup badges: nuke, rockets, snowballs, bullets, machine gun, mine, spikes, dynamite, cannonballs, invincibility, fake loot box and sentry](docs/showdown/pickups.png)
 
-The Airstrike's badge: ![three red rockets diving at a red target](public/icons/airstrike.png)
+The Airstrike's badge: ![three red rockets diving at a red target](public/icons/airstrike.png) and the Sonic Slash's: ![a sword with a glowing blue edge](public/icons/slash.png)
 
 These are the current Inner Karts settings against a kart with **100 HP**. The figures assume direct hits without protection. Splash damage decreases with distance and walls block it. Health is always a whole number. Friendly fire is off.
 
@@ -148,6 +148,7 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
 | Airstrike | `airstrike` | Throw a flare. A red circle shows where it will land while you aim. After 0.35 seconds, 30 rockets rain on the area for 1.5 seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 37, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
+| Sonic Slash | `slash` | Your kart vanishes in a flash and comes out four kart lengths ahead. Kills every enemy on the straight line between, however many. The line is only one kart wide, measured to the middle of their kart, so aim well. Follows ramps and stops at walls. |
 
 ### Blasts
 
@@ -169,9 +170,9 @@ Pickups come in three tiers. Every item in a tier is equally likely.
 
 | Tier | Pickups | Chance each |
 | --- | --- | --- |
-| Common | Rockets, Bullets, Machine Gun | 16% |
-| Uncommon | Cannonballs, Lob-Grenuke, Lob Sentry, Nuke, Snowball Blaster, Mines, Spiky-Go-Round, Fake Loot Box | 5.5% |
-| Rare | Invincibility, Airstrike | 3.4% |
+| Common | Rockets, Bullets, Machine Gun | 15.6% |
+| Uncommon | Cannonballs, Lob-Grenuke, Lob Sentry, Nuke, Snowball Blaster, Mines, Spiky-Go-Round, Fake Loot Box, Sonic Slash | 5.2% |
+| Rare | Invincibility, Airstrike | 3.2% |
 
 See the [Showdown tuning notes](docs/showdown/arena.md#combat-and-movement) for ranges, video timings and estimates.
 

@@ -98,6 +98,28 @@ export class Sfx {
     o.stop(t + dur + 0.02);
   }
 
+  // Air rushing past a blade: a narrow band of noise that swells, sweeps and is gone
+  swish(dur, from, to, vol, delay = 0) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + delay, s = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+    s.buffer = this.noiseBuf;
+    f.type = 'bandpass';
+    f.Q.value = 1.6;
+    f.frequency.setValueAtTime(from, t);
+    f.frequency.exponentialRampToValueAtTime(to, t + dur * 0.7);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.4);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f).connect(g).connect(this.master);
+    s.start(t, Math.random() * 0.5);
+    s.stop(t + dur + 0.02);
+  }
+
+  // Steel rings in tones that do not fit together, the high ones dying first
+  steel(dur, vol, delay = 0) {
+    [2790, 4130, 5710, 7480].forEach((f, i) => this.tone(f, dur / (1 + i * 0.45), i ? 'sine' : 'triangle', vol / (1 + i * 0.3), f * 0.992, delay));
+  }
+
   noise(dur, freq, vol = 0.3, delay = 0) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime + delay;
@@ -150,6 +172,12 @@ export class Sfx {
       case 'heavy': this.noise(0.5, 700, 0.14 * vol); this.tone(110, 0.4, 'sine', 0.1 * vol, 55); break;
       case 'frost': this.tone(1800, 0.25, 'sine', 0.12 * vol, 900); this.noise(0.2, 6000, 0.08 * vol); break;
       case 'shatter': this.noise(0.35, 7000, 0.3 * vol); [2200, 1700, 2600].forEach((f, i) => this.tone(f, 0.12, 'triangle', 0.08 * vol, 0, i * 0.04)); break;
+      case 'slash': // a sword drawn and swung: the swish, then the steel ringing on
+        this.swish(0.2, 1300, 8500, 0.9 * vol);
+        this.steel(0.65, 0.075 * vol, 0.05); break;
+      case 'cut': // and the blade going through a kart
+        this.swish(0.13, 9000, 1800, 1.1 * vol);
+        this.steel(0.3, 0.06 * vol, 0.02); this.tone(170, 0.14, 'triangle', 0.3 * vol, 60, 0.03); break;
       case 'saw': this.tone(90, 0.5, 'sawtooth', 0.1 * vol, 220); break;
       case 'tick': this.tone(1900, 0.035, 'square', 0.16 * vol, 1300); this.noise(0.02, 7000, 0.12 * vol); break;
       case 'boom': this.noise(1.1, 1300, 0.8 * vol); this.tone(75, 0.8, 'sine', 0.65 * vol, 24); this.noise(0.12, 6000, 0.35 * vol); break;

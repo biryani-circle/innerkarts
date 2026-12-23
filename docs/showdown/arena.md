@@ -78,7 +78,7 @@ The reverse maneuver at 23.218–25.749 seconds informed the step at the blue pi
 
 [CrazyGames](https://www.crazygames.com/game/smash-karts) describes the core pickup effects, including the four cannonballs, lethal spinning spikes and the three-second freeze. [NamuWiki's weapon section](https://namu.moe/w/Smash%20Karts) gives community estimates for rockets, bullets, Spiky and the Machine Gun. A community weapons guide supplied for the project takes priority over these where they differ, including lethal cannon hits, splash limits and speed boosts. A [player guide](https://teletype.in/%40mcntshblog/smashkartsguide) reports 40 damage per cannonball, and [Game Attomix](https://gameattomix-vg.blogspot.com/2021/02/smashkarts-tips-and-tricks-you-need-to.html) describes steering during a volley. The [CTF guide](https://igre.games/en/smash-karts-weapons-power-ups/) describes the pickup restriction for flag carriers. The [earlier input log](fire-log.csv) shows a long grenade press starting at 97.031 s with an empty slot by 97.83 s.
 
-The [pickup table](../../README.md#pickups) lists the values used by this server. Ten items come from the Showdown recording. The [Smash Karts wiki](https://smash-karts.fandom.com/wiki/Weapons) lists the Fake Loot Box and Lob Sentry as well, though the drop tiers are our own, and so is the Airstrike. An Arms Race recording informed how both look, the mid-air burst of a cannon volley and the snowballs' flight of about 1.4 seconds. Sentry damage, range and lifetime are estimates. Damage, speed, range, charge curves, hit radii, knockback, drop lockout and effect durations are local tuning choices. No official physics constants were available.
+The [pickup table](../../README.md#pickups) lists the values used by this server. Ten items come from the Showdown recording. The [Smash Karts wiki](https://smash-karts.fandom.com/wiki/Weapons) lists the Fake Loot Box and Lob Sentry as well, though the drop tiers are our own, and so are the Airstrike and the Sonic Slash. An Arms Race recording informed how both look, the mid-air burst of a cannon volley and the snowballs' flight of about 1.4 seconds. Sentry damage, range and lifetime are estimates. Damage, speed, range, charge curves, hit radii, knockback, drop lockout and effect durations are local tuning choices. No official physics constants were available.
 
 | Attack | Local travel on level ground | Blast radius |
 | --- | --- | --- |
@@ -91,6 +91,7 @@ The [pickup table](../../README.md#pickups) lists the values used by this server
 | Machine Gun | 32 units with line of sight | None |
 | Lob Sentry | 32 units with line of sight, for 10 s | None |
 | Airstrike | Flare thrown like the other lobs. Rockets fall within 12.7 units of it | 4.5 from the body, per rocket |
+| Sonic Slash | 17.7 units (four kart lengths) at once, or up to the next wall. Cuts karts whose body comes within 1.3 units of the line | None |
 | Mines and Fake Loot Box | Drop 2.8 units behind the kart. A mine is 0.38 of a kart wide and goes off when a kart's body touches it | 5 |
 
 ## Repeatable checks

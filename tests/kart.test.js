@@ -140,7 +140,7 @@ test('each racer has four grounded wheels with independent steering and finite g
 test('every visible pickup has a finite, reusable equipment mesh', async () => {
   const { equipment } = await import('../public/js/equipment.js');
   const { WEAPONS, WEAPON_LIST } = await import('../shared/weapons.js');
-  assert.equal(WEAPON_LIST.length, 13);
+  assert.equal(WEAPON_LIST.length, 14);
   // Secret pickups never appear on the kart, so they have no model
   assert.deepEqual(WEAPON_LIST.filter((w) => WEAPONS[w].secret), ['mine', 'orbit', 'shield', 'decoy', 'airstrike']);
   for (const name of WEAPON_LIST.filter((w) => !WEAPONS[w].secret)) {

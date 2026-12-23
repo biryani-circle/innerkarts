@@ -10,7 +10,7 @@ import { Match } from './match.js';
 import { isSuperUser } from './super.js';
 import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
-  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, settleSticky, lobLaunch, orbitBall,
+  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, settleSticky, lobLaunch, orbitBall, slashKart, slashHits,
 } from '../shared/weapons.js';
 import { BotBrain, TeamPlan, BOT_LEVELS, pickStyle } from './bots.js';
 
@@ -407,6 +407,11 @@ export class Game {
       this.spend(p);
       return;
     }
+    if (w === 'slash') {
+      this.spend(p);
+      this.slash(p, now);
+      return;
+    }
     shoot();
     this.spend(p);
     this.spawnShots(p, w);
@@ -431,6 +436,14 @@ export class Game {
     const s = lobLaunch(k, power);
     this.spend(p);
     this.spawnProj(p, w, s.x, s.y, s.z, s.vx, s.vy, s.vz, null, s.arm, w === 'airstrike' ? s.time : undefined);
+  }
+
+  slash(p, now) {
+    const path = slashKart(p.kart);
+    this.events.push({ k: 'slash', p: p.id, d: path.filter((_, i) => i % 5 === 0 || i === path.length - 1).map((at) => at.map(r2)) });
+    for (const e of this.players.values()) {
+      if (e.alive && e.team !== p.team && this.poses(e, p, now).some((o) => slashHits(path, o))) this.damage(e, MAX_HP, p.id, 'slash');
+    }
   }
 
   spawnShots(p, kind) {

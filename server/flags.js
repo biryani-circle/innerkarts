@@ -31,7 +31,6 @@ export class FlagManager {
 
   detach(p) {
     p.carrying = null;
-    p.kart.carry = 0;
   }
 
   announce(action, team, p, extra) {
@@ -43,7 +42,6 @@ export class FlagManager {
     const { x, y, z } = p.kart;
     if (!this.move(team, 'carried', { x, y, z, carrier: p.id })) return false;
     p.carrying = team;
-    p.kart.carry = 1;
     this.game.onFlagTaken(p);
     this.announce('taken', team, p);
     return true;

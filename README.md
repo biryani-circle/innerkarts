@@ -62,7 +62,7 @@ The browser saves your choices locally. Drivers and spectators receive a 48 × 4
 2. Take it back to your team's flag ring. Your own flag must be home to score.
 3. If your flag is missing, intercept the carrier and touch the dropped flag to return it.
 
-Carrying the flag replaces the held pickup and blocks new pickups. Active effects finish normally. A carrier drives 8% slower and turns slightly wider until the flag is gone. Press **Space** or click to drop the flag for a teammate. The previous carrier must wait one second to pick it back up. A wrecked carrier drops the flag on the spot. Dropped flags return automatically after 20 seconds. Flags that fall into the clouds go straight home. A returning flag needs 0.8 seconds to get home, and it counts as away until then.
+Carrying the flag replaces the held pickup and blocks new pickups. Active effects finish normally. Press **Space** or click to drop the flag for a teammate. The previous carrier must wait one second to pick it back up. A wrecked carrier drops the flag on the spot. Dropped flags return automatically after 20 seconds. Flags that fall into the clouds go straight home. A returning flag needs 0.8 seconds to get home, and it counts as away until then.
 
 The bar at the top shows where both flags are, and the line below it says what to do next, including why a carrier cannot score yet.
 
@@ -141,10 +141,10 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Bullets | `burst` | Nine groups of three, 13 damage per bullet. Three full groups kill. Steer between groups. |
 | Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 42 damage per second. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
-| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 30% speed and acceleration and reduces nonlethal base damage by 10%. |
+| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 10% speed and acceleration and reduces nonlethal base damage by 10%. |
 | Lob-Grenuke | `sticky` | A proximity mine. Sticks to whatever it hits, ground or wall, and stays silent for 3 seconds. Then it ticks for 2.5 more and goes off by itself. Flies up to 95 units, 5% less than the cannon. Auto-launches after 0.88 seconds of aiming. A direct hit explodes at once and kills. An enemy who drives into it dies. One speeding away from it sets it off too, but takes less the further it got. Its [blast](#blasts) is 69% as wide as the Nuke's. |
 | Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk outward, the last landing at the aimed range. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 0.88 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
-| Invincibility | `shield` | For five seconds, adds 40% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
+| Invincibility | `shield` | For five seconds, adds 12% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
 | Airstrike | `airstrike` | Throw a flare. A red circle shows where it will land while you aim. After 0.35 seconds, 30 rockets rain on the area for 1.5 seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 37, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |

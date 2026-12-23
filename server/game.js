@@ -3,7 +3,7 @@ import { cleanLook, presetLook, PRESETS, EMOTES, EMOTE_MS } from '../shared/gara
 import {
   ARENA, TEAMS, spawns, boxSpots, groundAt, blocked, solidAt, KILL_Y,
 } from '../shared/map.js';
-import { newKart, stepKart, collidePair, freezeKart, knockKart, ramming } from '../shared/physics.js';
+import { newKart, stepKart, collideKarts, freezeKart, knockKart, ramming } from '../shared/physics.js';
 import { FLAG_STATES, PHASES } from '../shared/ctf.js';
 import { FlagManager } from './flags.js';
 import { Match } from './match.js';
@@ -979,10 +979,7 @@ export class Game {
       // Measure the incoming ram before collision response removes the impact speed.
       if (playing) this.updateContacts(now);
       const alive = all.filter((p) => p.alive);
-      for (let a = 0; a < alive.length; a++) for (let b = a + 1; b < alive.length; b++) {
-        const p = alive[a], o = alive[b];
-        if (p.team === o.team || !(ramming(p.kart) || ramming(o.kart))) collidePair(p.kart, o.kart);
-      }
+      for (const p of alive) collideKarts(p.kart, alive.filter((o) => o.team === p.team || !(ramming(p.kart) || ramming(o.kart))).map((o) => o.kart));
     }
 
     for (const p of all) {

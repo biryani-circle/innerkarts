@@ -525,7 +525,7 @@ function onSnap(m) {
   for (const id of [...remote.keys()]) if (!seen.has(id)) remote.delete(id);
 
   if (meAlive && m.self && prediction) {
-    const others = m.p.filter((a) => a[0] !== myId && solid(a[0])).map(([id, x, y, z]) => ({ x, y, z, ...velocity(remote.get(id).buf) }));
+    const others = m.p.filter((a) => a[0] !== myId && solid(a[0])).map(([, x, y, z]) => ({ x, y, z }));
     frozenUntil = now + m.self.frozen;
     prediction.reconcile(kart, m.self, others, isLive(phase));
   }
@@ -910,13 +910,6 @@ function drawMinimap(poses) {
 
 // Did a kart get from a to b by a respawn or a Sonic Slash instead of driving?
 const jumped = (a, b) => b.hop || Math.hypot(b.x - a.x, b.z - a.z) > 15;
-
-// From the two newest updates, so a predicted bump pushes about as hard as the real one
-function velocity(buf) {
-  const b = buf[buf.length - 1], a = buf[buf.length - 2];
-  if (!a || b.t <= a.t || jumped(a, b)) return { vx: 0, vz: 0 };
-  return { vx: (b.x - a.x) / (b.t - a.t) * 1000, vz: (b.z - a.z) / (b.t - a.t) * 1000 };
-}
 
 function sample(buf, rt) {
   if (!buf.length) return null;

@@ -423,8 +423,8 @@ test('Invincibility is a touch faster than Spiky in prediction and on the server
     assert.deepEqual(snap(red).kart, predicted);
   }
   assert.ok(Math.abs(predicted.speed - MAX_SPEED * STAR_MULTIPLIER) < 1e-9);
-  assert.equal(SPIKY_MULTIPLIER, 1.3);
-  assert.equal(STAR_MULTIPLIER, 1.4);
+  assert.equal(SPIKY_MULTIPLIER, 1.1);
+  assert.equal(STAR_MULTIPLIER, 1.12);
   tick(120);
   assert.equal(red.kart.starT, 0);
   use(red, 'shield');

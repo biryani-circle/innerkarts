@@ -12,11 +12,8 @@ const GRIP = 6.5;
 const SLIDE_GRIP = 2.8;
 export const BOOST_SPEED = MAX_SPEED * 1.5;
 export const REVERSE_SPEED = MAX_SPEED;
-export const SPIKY_MULTIPLIER = 1.3;
-export const STAR_MULTIPLIER = 1.4;
-// A flag carrier can be caught in a straight chase and turns a little wider.
-export const CARRY_SPEED = 0.92;
-const CARRY_TURN = 0.95;
+export const SPIKY_MULTIPLIER = 1.1;
+export const STAR_MULTIPLIER = 1.12;
 export const GRAVITY = 34;
 export const JUMP_VY = 15;
 export const JUMP_SPEED = 30;
@@ -39,7 +36,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
 export function newKart(x, y, z, yaw) {
-  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, carry: 0, padCd: 0, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0, hops: 0 };
+  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, padCd: 0, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0, hops: 0 };
 }
 
 export function freezeKart(k, seconds) {
@@ -49,15 +46,9 @@ export function freezeKart(k, seconds) {
   k.vz *= ICE_KEEP;
 }
 
-// The most sideways speed a chain of blasts can add up to
-const MAX_KNOCK = 28;
 export function knockKart(k, vx, vy, vz) {
-  const cap = Math.max(MAX_KNOCK, Math.hypot(k.vx, k.vz));
   k.vx += vx;
   k.vz += vz;
-  const f = Math.min(1, cap / (Math.hypot(k.vx, k.vz) || 1));
-  k.vx *= f;
-  k.vz *= f;
   k.vy = vy;
   k.grounded = false;
   k.speed *= 0.3;
@@ -142,7 +133,7 @@ export function stepKart(s, inp, dt) {
   if (spiky) s.orbitT = Math.max(0, s.orbitT - dt);
   const star = s.starT > 0;
   if (star) s.starT = Math.max(0, s.starT - dt);
-  const multiplier = (star ? STAR_MULTIPLIER : spiky ? SPIKY_MULTIPLIER : 1) * (s.carry ? CARRY_SPEED : 1);
+  const multiplier = star ? STAR_MULTIPLIER : spiky ? SPIKY_MULTIPLIER : 1;
 
   const frozen = s.iceT > 0;
   if (frozen) {
@@ -175,7 +166,7 @@ export function stepKart(s, inp, dt) {
 
     const coasting = !boosting && !inp.throttle;
     const turn = coasting ? 2.45 : CORNER_RATE;
-    s.yaw -= s.corner * turn * (s.carry ? CARRY_TURN : 1) * clamp(s.speed / (coasting ? 9 : 7), -1, 1) * dt;
+    s.yaw -= s.corner * turn * clamp(s.speed / (coasting ? 9 : 7), -1, 1) * dt;
 
     // The tail breaks loose as the wheels reach full lock, and grip returns as
     // they straighten. Small corrections stay precise and exits do not fishtail.
@@ -273,52 +264,25 @@ export function stepKart(s, inp, dt) {
 // A kart with spikes or a star runs enemies over instead of bumping into them.
 export const ramming = (k) => k.orbitT > 0 || k.starT > 0;
 
-const KART_GAP = 2.5; // between the middles of two touching karts
-const BOUNCE = 0.2;
-
-// Where two karts overlap: the direction from o to s and by how much.
-function overlap(s, o) {
-  if (Math.abs(s.y - o.y) > 1.6) return null;
-  const dx = s.x - o.x, dz = s.z - o.z, d2 = dx * dx + dz * dz;
-  if (d2 >= KART_GAP * KART_GAP || d2 < 1e-6) return null;
-  const d = Math.sqrt(d2);
-  return { nx: dx / d, nz: dz / d, push: KART_GAP - d };
-}
-function shift(s, x, z) {
-  if (blocked(s.x + x, s.z + z, s.y, s.yaw)) return false;
-  s.x += x;
-  s.z += z;
-  return true;
-}
-// Both karts weigh the same, so each takes half of the impact. vn: closing speed, negative while approaching.
-function bump(s, nx, nz, vn) {
-  if (vn >= 0) return;
-  const j = -vn * (1 + BOUNCE) / 2;
-  s.vx += nx * j;
-  s.vz += nz * j;
-  s.speed += (nx * Math.sin(s.yaw) + nz * Math.cos(s.yaw)) * j;
-}
-
-// Separate two karts and trade momentum. Neither comes first, so join order gives no advantage.
-export function collidePair(a, b) {
-  const hit = overlap(a, b);
-  if (!hit) return;
-  const { nx, nz, push } = hit, h = push / 2;
-  const vn = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
-  // Whoever is against a wall stays, and the other makes all the room
-  const moved = shift(a, nx * h, nz * h), rest = moved ? h : push;
-  if (!shift(b, -nx * rest, -nz * rest) && moved) shift(a, nx * h, nz * h);
-  bump(a, nx, nz, vn);
-  bump(b, -nx, -nz, vn);
-}
-
-// The browser's view of the same contact: only its own kart s moves. others[i] has x, y, z and maybe vx, vz.
+// Push kart s out of the others (each others[i] has x, y, z).
 export function collideKarts(s, others) {
+  const min = 2.5;
   for (const o of others) {
-    const hit = o !== s && overlap(s, o);
-    if (!hit) continue;
-    const { nx, nz, push } = hit;
-    shift(s, nx * push / 2, nz * push / 2);
-    bump(s, nx, nz, (s.vx - (o.vx || 0)) * nx + (s.vz - (o.vz || 0)) * nz);
+    if (o === s) continue;
+    if (Math.abs(s.y - o.y) > 1.6) continue;
+    const dx = s.x - o.x, dz = s.z - o.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= min * min || d2 < 1e-6) continue;
+    const d = Math.sqrt(d2);
+    const nx = dx / d, nz = dz / d;
+    const push = min - d;
+    const tx = s.x + nx * push, tz = s.z + nz * push;
+    if (!blocked(tx, tz, s.y, s.yaw)) { s.x = tx; s.z = tz; }
+    const vn = s.vx * nx + s.vz * nz;
+    if (vn < 0) {
+      s.vx -= vn * nx * 1.2;
+      s.vz -= vn * nz * 1.2;
+      s.speed *= 0.85;
+    }
   }
 }

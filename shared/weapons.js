@@ -40,8 +40,8 @@ const blast = (...radii) => ({ blast: radii[2], rings: radii.map((r, i) => [r, R
 // The Nuke has no steps. Its damage slides from one [distance, damage] point to the next, and
 // height counts half, so it reaches karts on top of the platform whose wall it hits.
 const NUKE_FALLOFF = [[3, MAX_HP], [7.7, 45], [13.02, 10]];
-// The Lob-Grenuke's is the Nuke's at 69% of the size down to 50 damage, then drops faster.
-const MINE_FALLOFF = [[2.07, MAX_HP], [5.01, 50], [6.44, 20], [8.98, 5]];
+// The Lob-Grenuke's is the Nuke's at 65.5% of the size down to 50 damage, then drops faster.
+const MINE_FALLOFF = [[1.97, MAX_HP], [4.76, 50], [6.12, 20], [8.53, 5]];
 
 // Direct hits and area damage are separate. splash is [close, at the blast edge].
 // Speeds and distances use arena units.
@@ -51,7 +51,7 @@ export const PROJ = {
   heavy:  { speed: 40.5, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, blast: 13.02, falloff: NUKE_FALLOFF, tall: 2, fromBody: true, wreck: true },
   frost:  { speed: 52, grav: 0, life: 1.19, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
   shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, ...blast(1.1, 3.52, 6.82) },
-  sticky: { grav: LOB_GRAVITY, life: 4, r: 1.69, dmg: MAX_HP, blast: 8.98, falloff: MINE_FALLOFF, fromBody: true, stick: true, wreck: true }, // r: 3% of leeway on a direct hit
+  sticky: { grav: LOB_GRAVITY, life: 4, r: 1.69, dmg: MAX_HP, blast: 8.53, falloff: MINE_FALLOFF, fromBody: true, stick: true, wreck: true }, // r: 3% of leeway on a direct hit
   sentry: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0 },
   airstrike: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0, through: true }, // the flare. Nothing stops it: rockets come from the sky
 };

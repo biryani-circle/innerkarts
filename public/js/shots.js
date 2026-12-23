@@ -1,7 +1,7 @@
 // Every projectile on this driver's screen. Your own shots start here at once and
 // hand over to the server's copy when it arrives. Impacts show the moment they
 // happen on screen, while damage stays the server's decision.
-import { PROJ, PROJ_KINDS, STICKY, MAX_CATCH_UP_MS, flyShot, settleSticky, hitsTerrain } from '../../shared/weapons.js';
+import { PROJ, PROJ_KINDS, STICKY, MAX_CATCH_UP_MS, flyShot, hitsTerrain } from '../../shared/weapons.js';
 import { solidAt } from '../../shared/map.js';
 import { bodyDist2 } from '../../shared/surfaces.js';
 
@@ -115,8 +115,7 @@ export class Shots {
       if (s.arm > 0) s.arm -= h;
       if (!d.through && (d.grav ? hitsTerrain(s, y) : solidAt(s.x, s.y, s.z))) {
         if (d.stick) {
-          if (!settleSticky(s, x, y, z)) continue;
-          s.stuck = 1; s.stuckAt = clock;
+          Object.assign(s, { x, y, z, vx: 0, vy: 0, vz: 0, stuck: 1, stuckAt: clock }); // on the ground or up on a wall
         } else { Object.assign(s, { x, y, z }); this.pop(s, key, { x, y, z }, clock, hits); }
         return;
       }

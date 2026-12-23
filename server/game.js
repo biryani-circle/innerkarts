@@ -10,7 +10,7 @@ import { Match } from './match.js';
 import { isSuperUser } from './super.js';
 import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
-  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, settleSticky, lobLaunch, orbitBall, SLASH, slashKart, slashHits,
+  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, lobLaunch, orbitBall, SLASH, slashKart, slashHits,
 } from '../shared/weapons.js';
 import { BotBrain, TeamPlan, BOT_LEVELS, pickStyle } from './bots.js';
 
@@ -879,7 +879,7 @@ export class Game {
         return true;
       }
       if (d.stick && hitWorld) {
-        if (!settleSticky(pr, px, py, pz)) { if (pr.life > 0 && py > KILL_Y) continue; return true; }
+        // It stays where it hit, on the ground or up on a wall
         Object.assign(pr, { x: px, y: py, z: pz, vx: 0, vy: 0, vz: 0, stuck: true, fuseAt: when + STICKY.quietMs + STICKY.fuseMs, liveAt: when + STICKY.armMs });
         this.events.push({ k: 'stick', x: r2(px), y: r2(py), z: r2(pz) });
         return false;

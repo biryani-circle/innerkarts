@@ -54,6 +54,17 @@ function crateFace(g, red, light, dark) {
   for (const x of [11,117]) for (const y of [11,117]) g.fillRect(x-4,y-4,8,8);
 }
 
+const UP = new THREE.Vector3(0, 1, 0), TURN = new THREE.Quaternion();
+// Which way the wall faces that something hangs on, or null if it lies on the ground
+function wallBehind(x, y, z) {
+  if (y - groundAt(x, z, y) < 0.5) return null;
+  const out = new THREE.Vector3();
+  for (let i = 0; i < 24; i++) {
+    const a = i * Math.PI / 12, dx = Math.sin(a), dz = Math.cos(a);
+    if (solidAt(x + dx * 0.6, y, z + dz * 0.6)) out.add(new THREE.Vector3(-dx, 0, -dz));
+  }
+  return out.lengthSq() > 0.01 ? out.normalize() : null;
+}
 const CUT_MS = 60; // from the stroke across a slashed kart until it falls apart
 const SPARKLE = [0xffffff, 0x8ff0ff, 0x39c6ff, 0xfff2a0];
 // The skull gives an enemy's fake box away. Your own team's is sulfur green.
@@ -2047,9 +2058,14 @@ export class World {
       if (r.stuck) {
         // Dynamite: swell and light up on every tick
         const pulse = r.pulse ?? 0;
+        if (r.heldAt !== r.x + r.z) { r.heldAt = r.x + r.z; r.wall = wallBehind(r.x, r.y, r.z); }
         g.position.set(x, y, z);
         g.scale.setScalar((SHOT_SCALE[r.kind] || 1) * (1 + 0.28 * pulse));
         g.rotation.z = Math.sin(t * 45) * 0.06 * pulse;
+        if (r.wall) { // its bottom lies flat against the wall, with the clock facing out
+          g.quaternion.setFromUnitVectors(UP, r.wall).multiply(TURN.setFromAxisAngle(UP, g.rotation.z));
+          g.position.addScaledVector(r.wall, -0.1);
+        }
         const light = g.getObjectByName('light');
         if (light) { light.visible = pulse > 0.4; light.scale.setScalar(1 + pulse * 1.4); }
         if (r.lit && Math.random() < dt * 40) this.particles.emit(x, y + 0.9, z, rand(-1.5, 1.5), rand(1, 3), rand(-1.5, 1.5), 0.22, 0.3, 0.05, 0xffd75a, 6, 1); // fuse

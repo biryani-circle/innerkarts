@@ -163,11 +163,6 @@ export function advanceProjectile(s, gravity, dt) {
 
 // Shots without gravity fly in a straight line along the nose of the kart that fired them.
 export const flyShot = (s, kind, dt) => advanceProjectile(s, PROJ[kind].grav, dt);
-// A ball that meets a wall drops to the floor below. True once it lies there.
-export function settleSticky(s, x, y, z) {
-  Object.assign(s, { x, y, z, vx: 0, vz: 0, vy: Math.min(0, s.vy) });
-  return y - groundAt(x, z, y) < 0.6;
-}
 export function hitsTerrain(s, previousY) {
   return solidAt(s.x, s.y, s.z) || s.y <= groundAt(s.x, s.z, previousY);
 }

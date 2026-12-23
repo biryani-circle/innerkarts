@@ -288,9 +288,10 @@ function katana(s) {
   for (let i = 0; i < 5; i++) for (const a of [0, Math.PI]) // the wrapped grip shows a row of diamonds
     s.at([0, 0, -0.4 + i * 0.165], [Math.PI / 2, a, 0], 1, () => s.plate(white, [[0, -0.065], [0.05, 0], [0, 0.065], [-0.05, 0]], 0.03, 0.004, [0, 0, 0.082]));
   s.rod(ink, 0.35, 0.42, 0.33, 0.02, 40).ring(gold, 0.385, 0.33, 0.035, 40).rod(gold, 0.42, 0.56, 0.11, 0.02, 16); // round tsuba
+  // 0.2 wide, and centered on the guard where it starts
   const n = 14, bend = (t) => 0.26 * t * t, z = (t) => 0.5 + 2.15 * t;
   const strip = (from, to, tip) => { // between two distances from the back of the blade
-    const run = Array.from({ length: n + 1 }, (_, i) => i / n), side = (d, end) => run.map((t) => [bend(t * end) - d, z(t * end)]);
+    const run = Array.from({ length: n + 1 }, (_, i) => i / n), side = (d, end) => run.map((t) => [bend(t * end) + 0.1 - d, z(t * end)]);
     return [...side(to, tip[1]), ...side(from, tip[0]).reverse()];
   };
   s.at([0, 0, 0], [Math.PI / 2, 0, 0], 1, () => {

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { blocked, ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
+import { blocked, solidAt, ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
 import { WEAPONS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashHits } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
@@ -476,14 +476,31 @@ test('a Lob-Grenuke lies silent for 3 seconds and ticks for 2.5, or goes off onc
   assert.equal(blue.alive, false, 'lethal on top of it');
 });
 
-test('a Lob-Grenuke that meets a wall drops to the ground', { skip: ARENA !== 'showdown' }, (t) => {
-  const { game, red, blue, tick } = match(t);
+test('a Lob-Grenuke sticks to the wall it hits and still works as a mine there', { skip: ARENA !== 'showdown' }, (t) => {
+  const { game, red, blue, tick, now } = match(t);
   blue.kart.x = 0;
   const x = 85 * 2.72 - 4, floor = groundAt(x, 0, 12);
   Object.assign(red.kart, newKart(x - 6, floor, 0, Math.PI / 2));
   game.spawnProj(red, 'sticky', x, floor + 2.5, 0, 40, 0, 0);
   for (let i = 0; i < 40 && !game.projectiles[0].stuck; i++) tick();
-  assert.ok(game.projectiles[0].stuck && game.projectiles[0].y - floor < 0.7, JSON.stringify(game.projectiles[0]));
+  const bomb = game.projectiles[0], { y } = bomb, at = now();
+  assert.ok(bomb.stuck && y - floor > 1.2 && y - floor < 2.6 && solidAt(bomb.x + 0.6, y, bomb.z), JSON.stringify(bomb));
+  tick(30);
+  assert.equal(bomb.y, y, 'it does not slide down');
+  Object.assign(blue.kart, newKart(bomb.x - 2.2, floor, bomb.z, 0));
+  bomb.y = floor + 1.9;
+  tick(2);
+  assert.equal(blue.alive, false, 'it kills whoever comes up to the wall');
+  // High up, out of reach of a passing kart, it goes off by its timer
+  let side = 100;
+  while (!solidAt(side, 5, 12)) side += 0.2;
+  Object.assign(red.kart, newKart(side - 6, 0, 12, Math.PI / 2));
+  game.spawnProj(red, 'sticky', side - 3, 5, 12, 40, 0, 0); // at the side of the flag platform
+  while (!game.projectiles[0].stuck) tick();
+  const high = now();
+  assert.ok(game.projectiles[0].y > 3 && solidAt(game.projectiles[0].x + 0.6, game.projectiles[0].y, 12), JSON.stringify(game.projectiles));
+  while (game.projectiles.length) tick();
+  assert.ok(Math.abs(now() - high - 5500) < 40 && high > at);
 });
 
 for (const w of ['shield', 'orbit']) {

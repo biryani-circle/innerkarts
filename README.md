@@ -2,9 +2,9 @@
 
 A multiplayer **Capture the Flag** kart game that runs in your browser. Race across floating arenas, pick up weapons, and bring the enemy flag home. Start a match solo with bots or invite friends to join the same server.
 
-**2 arenas** · **12 pickups** · **4v4 by default** · **Three.js, Node.js and WebSockets**
+**2 arenas** · **14 pickups and a portal gun** · **4v4 by default** · **Three.js, Node.js and WebSockets**
 
-![A blue kart sliding past its home flag on Showdown while a red kart rams a smoking wreck](docs/showdown/gameplay.jpg)
+![A blue kart carrying the red flag home on Showdown, with a teammate ahead and an enemy closing in from the right](docs/showdown/gameplay.jpg)
 
 *In-game screenshot.*
 
@@ -23,18 +23,21 @@ npm ci
 npm start
 ```
 
-Open [localhost:3000](http://localhost:3000), enter a name, choose **Auto**, **Red**, or **Blue**, and click **Play**. Bots fill empty team slots. Press **Ctrl+C** in the terminal to stop the server. It restarts by itself when the game's code changes. Refresh the browser afterwards.
+Open [localhost:3000](http://localhost:3000), enter a name, choose **Auto**, **Red**, or **Blue**, and click **Play**. Bots fill empty team slots. The game starts muted: click the speaker on the start screen or press **M** for sound. Press **Ctrl+C** in the terminal to stop the server. It restarts by itself when the game's code changes. Refresh the browser afterwards.
 
 **Play with friends on the same network.** Start the server on one computer and share the address printed beside `LAN`. Everyone who opens that address joins the same match.
 
 ## Customize your kart
 
-![A blue Pizza Night kart in the garage, with a grid of ready-made karts below it](docs/showdown/garage.png)
+![The start screen with a blue kart on its podium, the garage below it and the match card on the right](docs/showdown/menu.jpg)
+
+![Searching the garage for food, next to the settings for a new game](docs/showdown/garage.png)
 
 Karts are always painted in their team's color, so you can tell friends from enemies. Everything else is up to you. All karts handle the same way.
 
 - **Presets** has 50 ready-made karts in three groups: **Memes** (Khel Khatam, Skibidi, Stonks, Jugaad), **Pride** and **Classics** (Rally, Pizza Night, Donut Shop).
 - **Driver**, **Kart**, **Wheels** and **Flag** let you mix your own: hats, funny faces, noses, tails, side pods, hood art, trim, wheels and a small flag for the back of the kart, with countries, Pride flags and funny faces.
+- **Search** finds any kart or part by name or theme, such as "gold", "animals" or "countries". Click a section's title to fold it away. Once you have tried a few, the last five are under **Recently used** in **Presets**.
 - **Surprise me** picks random parts.
 - **Save** keeps the current kart under a name, at the top of **Presets**. You can keep 24. They are stored in this browser only.
 
@@ -44,7 +47,7 @@ The browser saves your choices locally. Drivers and spectators receive a 48 × 4
 
 **Create a game with your own rules.** Choose **Create game** on the start screen, set the bot difficulty, number of bots, captures to win and match length, then share the invite link. Teams stay as even as possible as people join. Everyone can pick the same side and play against the bots. The link expires ten minutes after the last person leaves, or when the server restarts.
 
-**Bots come in three levels.** Easy bots react slowly and miss traps. Normal bots lead their shots and dodge. Hard bots react fastest and aim best.
+**Bots come in four levels.** Easy bots react slowly and miss traps. Normal bots lead their shots and dodge. Hard bots, the default, react fast and aim well. Extreme bots drive the same karts but play as a team: they share what they see, rush the flag together, escort whoever has it and meet raiders on the way in.
 
 **Each bot has a personality**, shown next to its name on the scoreboard:
 
@@ -62,13 +65,15 @@ The browser saves your choices locally. Drivers and spectators receive a 48 × 4
 2. Take it back to your team's flag ring. Your own flag must be home to score.
 3. If your flag is missing, intercept the carrier and touch the dropped flag to return it.
 
-Carrying the flag replaces the held pickup and blocks new pickups. Active effects finish normally. Press **Space** or click to drop the flag for a teammate. The previous carrier must wait one second to pick it back up. A wrecked carrier drops the flag on the spot. Dropped flags return automatically after 20 seconds. Flags that fall into the clouds go straight home. A returning flag needs 0.8 seconds to get home, and it counts as away until then.
+Carrying the flag replaces the held pickup and blocks new pickups. Active effects finish normally. A carrier drives 8% slower and turns slightly wider until the flag is gone. Press **Space** or click to drop the flag for a teammate. The previous carrier must wait one second to pick it back up. A wrecked carrier drops the flag on the spot. Dropped flags return automatically after 20 seconds. Flags that fall into the clouds go straight home. A returning flag needs 0.8 seconds to get home, and it counts as away until then.
+
+![The scoreboard during a match against Extreme bots](docs/showdown/scoreboard.jpg)
 
 The bar at the top shows where both flags are, and the line below it says what to do next, including why a carrier cannot score yet.
 
-A match starts with a three-second countdown once both teams have a driver. The default match ends after **three captures** or **eight minutes**. A tie goes to **overtime**: the next capture wins, and after two minutes it is a draw. The results rank captures and flag returns above wrecks.
+A match starts with a three-second countdown once both teams have a driver. The default match has no time limit and ends after **ten captures**. If you set a match length, a tie goes to **overtime**: the next capture wins, and after two minutes it is a draw. The results rank captures and flag returns above wrecks.
 
-After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends the protection early.
+When you are wrecked, the camera shows the view from the kart that did it while a countdown runs to your respawn, three seconds later. After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends the protection early.
 
 ## Controls
 
@@ -76,22 +81,23 @@ After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends 
 | --- | --- |
 | Accelerate, brake or reverse | **W** / **S** or **↑** / **↓** |
 | Steer | **A** / **D** or **←** / **→** |
+| Drift | Hold **Shift** while accelerating and steering |
 | Use a pickup | **Space**, **E**, **J**, or left click |
 | Aim and throw | Hold the pickup button to preview the arc, then release |
 | Show scoreboard | Hold **Tab** |
 | Open or close emotes | **Q** or click **Emotes** |
-| Send Hi, Nice, Haha, Oops, Help or GG | **1** through **6**, respectively |
+| Send an emote | **1** through **=** on the number row |
 | Respawn | **R** |
 | Toggle sound | **M** |
 | Settings | **Esc** |
 
-Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Steering slides the kart on its own. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) a little over two kart lengths across.
+Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Steering slides the kart on its own. Hold **Shift** in a turn to drift: the kart swings into a wide diagonal slide and gives up about a seventh of its speed, far less than a tight turn costs. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) about two kart lengths across.
 
 Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its key on the number row (**1** to **=**), from "Khel khatam!" to "GG!". It appears above your kart for 2.5 seconds. You can send another when it disappears.
 
 For debugging, enter `super user` as your name. The start screen then asks for the password (`super user`) and a nickname, which is the only name other players see. The emote menu then hands you any weapon. A panel on the left shows live FPS, ping, jitter, late updates, prediction corrections and server load, and names the likeliest cause of uneven movement. The game's connection resends lost packets by itself, so packet loss shows up there as late updates. A shot is drawn on the shooter's screen at once. If the server refuses it, it tells the shooter and the shot disappears again. On an uneven connection the other karts are drawn up to 200 ms in the past instead of 66, so they keep moving evenly. Set `SUPER_PASSWORD` on the server to use another password.
 
-Press **Esc** to change volume, graphics quality, chase camera distance, camera shake and the minimap. Choices are saved in your browser. The match keeps running while the window is open.
+Press **Esc** to change sound, volume, graphics quality, chase camera distance, camera shake and the minimap. Choices are saved in your browser. The match keeps running while the window is open.
 
 ### Spectating
 
@@ -108,6 +114,10 @@ Click **Spectate** on the start screen, or switch from the settings window durin
 Follow the yellow chevrons through the center. Each court has one outer purple bridge to the middle and one ramp up to the home deck. Look for the lightning emblem to find both. The red and blue routes sit on opposite sides of the arena.
 
 **Watch the wrecks.** A smashed kart flies up, tumbles onto its side or roof and smokes. Drive into it to shove it around. It fades after six seconds. Wrecks never block shots or slow you down, and each player's screen moves its own copy.
+
+**Use the slopes.** Gravity works on the ground too. Flat out a kart does 28.8 units/s. A climb slows it to about 23, a long descent carries it to about 34, and a crest taken at speed is a jump. Brakes need more room downhill.
+
+**Grab the corner boxes.** A **?** box sits in the middle of each of the four corner triangles beside the flags. Drive off the flag platform onto one, or reverse up its edge.
 
 **Take the tunnel.** Drive past either side of the central ramps to go under the crossing. The two passages meet in a [corridor below the middle](docs/showdown/tunnel.png), with four pickups inside. White arrows point to the nearest way out, and the minimap shows the route as a dotted line.
 
@@ -129,7 +139,7 @@ Drive through a **?** box with an empty slot. The kart shows the equipped weapon
 
 ![The twelve pickup badges: nuke, rockets, snowballs, bullets, machine gun, mine, spikes, dynamite, cannonballs, invincibility, fake loot box and sentry](docs/showdown/pickups.png)
 
-The Airstrike's badge: ![three red rockets diving at a red target](public/icons/airstrike.png) and the Sonic Slash's: ![a katana with a round guard](public/icons/slash.png)
+The Airstrike's badge: ![three red rockets diving at a red target](public/icons/airstrike.png), the Sonic Slash's: ![a katana with a round guard](public/icons/slash.png) and the Portal Gun's: ![a yellow portal ring around a small ray gun](public/icons/portal.png)
 
 These are the current Inner Karts settings against a kart with **100 HP**. The figures assume direct hits without protection. Splash damage decreases with distance and walls block it. Health is always a whole number. Friendly fire is off.
 
@@ -141,10 +151,10 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Bullets | `burst` | Nine groups of three, 13 damage per bullet. Three full groups kill. Steer between groups. |
 | Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 42 damage per second. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
-| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 10% speed and acceleration and reduces nonlethal base damage by 10%. |
+| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 30% speed and acceleration and reduces nonlethal base damage by 10%. |
 | Lob-Grenuke | `sticky` | A proximity mine. Sticks to whatever it hits, ground or wall, and stays silent for 3 seconds. Then it ticks for 2.5 more and goes off by itself. Flies up to 95 units, 5% less than the cannon. Auto-launches after 0.88 seconds of aiming. A direct hit explodes at once and kills. An enemy who drives into it dies. One speeding away from it sets it off too, but takes less the further it got. Its [blast](#blasts) is 69% as wide as the Nuke's. |
 | Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk outward, the last landing at the aimed range. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 0.88 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
-| Invincibility | `shield` | For five seconds, adds 12% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
+| Invincibility | `shield` | For five seconds, adds 40% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
 | Airstrike | `airstrike` | Throw a flare. Its aim moves out 10% slower than other lobs. A red circle shows where it will land while you aim. After 0.35 seconds, 30 rockets rain on the area for 1.5 seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 37, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
@@ -164,7 +174,7 @@ The Nuke has no steps. It kills up to 3 units from the body, then fades to 45 da
 
 All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. While you aim, a curved arrow follows the start of the throw. A full throw takes 1.13 seconds to land. It grows at the same pace whatever is ahead. Only the Airstrike marks its landing, and it comes down there whatever stands in between.
 
-Karts tilt with ramps, and every straight shot leaves along the tilted kart. Lobs ignore the tilt: only the heading and the charge aim them, so ramps and edges never swing the throw. Stop with up to half the kart over an edge and it balances there, nose down, for an angled shot. Arrive too fast and its weight carries it over. The nose alone sets the direction: straight shots never bend, so one fired nose down hits the ground ahead. Shots keep the forward speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
+Karts tilt with ramps, and every straight shot leaves along the tilted kart. Lobs ignore the tilt: only the heading and the charge aim them, so ramps and edges never swing the throw. Stop with up to half the kart over an edge and it balances there, nose down, for an angled shot. Arrive too fast and its weight carries it over. Rockets, the Nuke, bullets and snowballs fly dead straight along the nose and never follow the ground, so a ramp in the way stops them like a wall. A Lob-Grenuke sticks to the wall it hits, and a Lob Sentry bounces off and lands on the floor below. Shots keep the forward speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
 
 Pickups come in three tiers. Every item in a tier is equally likely.
 
@@ -173,6 +183,18 @@ Pickups come in three tiers. Every item in a tier is equally likely.
 | Common | Rockets, Bullets, Machine Gun | 15.6% |
 | Uncommon | Cannonballs, Lob-Grenuke, Lob Sentry, Nuke, Snowball Blaster, Mines, Spiky-Go-Round, Fake Loot Box, Sonic Slash | 5.2% |
 | Rare | Invincibility, Airstrike | 3.2% |
+
+### Perks
+
+Play well, or have a run of bad luck, and you earn an item. It goes straight to your kart, or waits for up to a minute until your hands are free. Use it within 40 seconds.
+
+| Perk | How to earn it |
+| --- | --- |
+| Hat-trick, Rampage, Unstoppable, Legendary | Wreck 3, 5, 8 or 12 enemies without being wrecked yourself. |
+| Capture | Bring the enemy flag home. |
+| Comeback | Be wrecked by enemies three times in a row without a wreck or capture of your own. Lives shorter than five seconds do not count. |
+
+The **Portal Gun** only comes from perks. It makes one jump of up to 46 units straight ahead, through walls. A marker shows where you will come out. It never puts you beside a flag, in a base or off the road, and you cannot use it while carrying a flag. With no safe exit ahead it stays unused.
 
 See the [Showdown tuning notes](docs/showdown/arena.md#combat-and-movement) for ranges, video timings and estimates.
 
@@ -200,13 +222,14 @@ PORT=8080 npm start
 | `ARENA` | `showdown` | Selects `showdown` or `stormspire`. |
 | `TEAM_SIZE` | `4` | Sets the target number of drivers per team. |
 | `BOTS` | `1` | Set to `0` to disable bots. |
-| `BOT_LEVEL` | `normal` | Bot difficulty in the quick match: `easy`, `normal` or `hard`. |
-| `CAPTURE_LIMIT` | `3` | Captures needed to win. |
-| `MATCH_SECONDS` | `480` | Match duration in seconds. |
+| `BOT_LEVEL` | `hard` | Bot difficulty in the quick match: `easy`, `normal`, `hard` or `extreme`. |
+| `CAPTURE_LIMIT` | `10` | Captures needed to win. |
+| `MATCH_SECONDS` | `0` | Match duration in seconds. `0` is no time limit. |
 | `OVERTIME_SECONDS` | `120` | Longest overtime after a tie. `0` ends a tied match as a draw. |
 | `COUNTDOWN_SECONDS` | `3` | Countdown before each match. `0` also skips waiting for both teams. |
 | `FLAG_RETURN_SECONDS` | `20` | How long a dropped flag lies there before it goes home. |
-| `ITEMS` | All 12 | Comma-separated item IDs from the pickup table. |
+| `ITEMS` | All 14 | Comma-separated item IDs from the pickup table. Turns perks off. |
+| `PERKS` | `1` | Set to `0` to turn perks off. |
 | `PORT` | `3000` | Shared HTTP and WebSocket port. |
 | `PRESET` | Unset | `showdown` sets a 20-capture limit, 15-minute matches, and bots off. |
 

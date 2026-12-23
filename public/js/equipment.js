@@ -334,6 +334,14 @@ const builders = {
   },
   slash: katana,
   sentry: (s) => pod(s, green),
+  // A swirling charge held between two hoops
+  portal: (s) => {
+    s.box(0x43257f, [0, -0.14, -0.42], [0.78, 0.5, 1.05], 0.14).rod(dark, -1.02, -0.88, 0.24, 0.04);
+    s.ball(0x9ff4ff, [0, 0.06, 0.42], 0.34);
+    s.ring(0x9a6bff, 0.12, 0.5, 0.085, 36).ring(0xffc93a, 0.92, 0.66, 0.1, 36);
+    around(3, (a) => s.at([0, 0, 0], [0, 0, a + TAU / 4], 1, () => s.wire(silver, [[0.42, 0, -0.3], [0.66, 0, 0.1], [0.72, 0, 0.55], [0.66, 0, 0.92]], 0.06)));
+    s.ball(0x9a6bff, [0, 0.2, -0.45], 0.2);
+  },
   // Parts below are not held on a kart
   flare: (s) => {
     s.rod(0xd3202a, -0.5, 0.4, 0.27, 0.04).rod(white, -0.16, 0.06, 0.28, 0.01).rod(dark, 0.4, 0.54, 0.2, 0.03);

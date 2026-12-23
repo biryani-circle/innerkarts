@@ -266,7 +266,7 @@ export function showdown() {
       route('', disc, n(' cut', 63, 20.5), tip, n(' fin', 37, 4), foot);
       // Carriers can drive off the nose to the court. Returning needs the bank.
       wpEdges.push([flag, tip, '', 'drop']);
-      for (const [x,z] of [[56,4], [53,10.5], [35,25.5], [33,8], [14,7]])
+      for (const [x,z] of [[56,4], [53,10.5], [35,25.5], [33,8], [14,7], [48,15.5]]) // the last is the middle of a corner triangle
         boxSpots.push(spot(s * x, d * z));
       if (!hasApproach(s, d)) continue;
       route('', deck, n(' deck', 74, 15), n(' bank', 74, 29), disc);

@@ -56,11 +56,11 @@ The Sky Arena Showdown CTF recording shows a near-range cannon volley at 0:27.5�
 
 These browser previews use staged player positions and inventory to show the controls. The [mine preview](mines.png) shows the three equipped mines alongside a green friendly mine and a red enemy mine. The octagonal casing, metal cap and red button follow the equipped mines visible at 0:08.5.
 
-Both arenas use a straight-line cap of 24 units/s in forward and reverse. The motor accelerates at 20 units/s². Grip lets the wheels build speed gradually. Spiky increases both by 10% for six seconds and Invincibility by 12% for five. Stormspire retains its jump pads.
+Both arenas use a straight-line cap of 28.8 units/s in forward and reverse, and the motor accelerates at 28.8 units/s². That is 20% above the recording (24 and 20), set by `PACE` in `shared/physics.js`. Turning circles and stopping distances match the recording, so other speeds and times below are at the recorded pace: multiply speeds and divide times by `PACE`. Grip lets the wheels build speed gradually. Spiky increases both by 30% for six seconds and Invincibility by 40% for five. Those figures are for level ground: gravity along a slope adds or takes away speed. Wheels ride on springs with 0.2 units of travel each way. Open the game with `?physics` in the address to see the collision body, suspension, contact points and slip while driving. Stormspire retains its jump pads.
 
 The pickup shadow at 0:07, 0:07.5 and 0:08 in the recording gives a rough estimate of 33 units/s using the fitted moving camera. The local game uses a slower pace to make short approaches and tight turns easier to control.
 
-Steering slides by default. Hold **W+D** or **W+A** on open ground without power-ups. The wheels reach full lock in about a quarter second and grip drops as they do, so the tail swings out while short taps stay precise. Straightening the wheels brings the grip back. A sustained turn settles at 13.6 units/s and 2.79 radians/s with the nose about 45° inside the direction of travel. The center of the kart traces a 9.7-unit circle, 2.2 times the 4.42-unit Classic body length. Frame matching on the held right turn at 11.2–14.4 seconds of the kart-scope recording gives a 2.25-second lap, which sets the turning rate. The slide angle is judged by eye from the same frames.
+Steering slides by default. **Shift** adds a wide drift at about 20.6 units/s with the nose 42° inside the direction of travel. Hold **W+D** or **W+A** on open ground without power-ups. The wheels reach full lock in about a quarter second and grip drops as they do, so the tail swings out while short taps stay precise. Straightening the wheels brings the grip back. A sustained turn settles at 12.3 units/s and 2.79 radians/s with the nose about 45° inside the direction of travel. The center of the kart traces an 8.8-unit circle, about twice the 4.42-unit Classic body length. Frame matching on the held right turn at 11.2–14.4 seconds of the kart-scope recording gives a 2.25-second lap, which sets the turning rate. The slide angle is judged by eye from the same frames.
 
 ![Overhead view of one W+D turn on the Showdown court](turn.png)
 
@@ -89,7 +89,7 @@ The [pickup table](../../README.md#pickups) lists the values used by this server
 | Bullets | 90 units/s for up to 1.39 s | None |
 | Snowball Blaster | 52 units/s for up to 1.19 s | None |
 | Machine Gun | 32 units with line of sight | None |
-| Lob Sentry | 32 units with line of sight, for 10 s | None |
+| Lob Sentry | Thrown like the cannon, bounces off walls. 32 units with line of sight, for 10 s | None |
 | Airstrike | Flare thrown like the other lobs. Rockets fall within 12.7 units of it | 4.5 from the body, per rocket |
 | Sonic Slash | 17.7 units (four kart lengths) at once, or up to the next wall. Cuts karts whose body comes within 1.37 units of the line, also up or down a slope in plain sight. The kart cannot be hit for 0.14 s | None |
 | Mines and Fake Loot Box | Drop 2.8 units behind the kart. A mine is 0.38 of a kart wide and goes off when a kart's body touches it | 5 |

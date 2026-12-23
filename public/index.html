@@ -40,7 +40,14 @@
           <button id="turn-right" aria-label="Rotate kart right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></button>
         </div>
         <div id="customize">
-          <div id="tabs" role="tablist" aria-label="Garage sections"></div>
+          <div id="find">
+            <div id="tabs" role="tablist" aria-label="Garage sections"></div>
+            <div id="search-box">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+              <input id="search" type="text" inputmode="search" enterkeyhint="search" maxlength="24" placeholder="Search" aria-label="Search karts and parts" aria-controls="options" autocomplete="off" spellcheck="false" />
+              <button id="search-clear" type="button" aria-label="Clear search" hidden>×</button>
+            </div>
+          </div>
           <div id="slots" role="tablist" aria-label="Kart parts" hidden></div>
           <div id="options" role="tabpanel"></div>
           <form id="save-kart">
@@ -62,6 +69,9 @@
         <header>
           <h2>Capture the Flag</h2>
           <p class="sub">Showdown arena</p>
+          <button id="sound" type="button" aria-pressed="false" aria-label="Sound" title="Turn the sound on">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path class="cone" d="M4 12v8h6l8 7V5l-8 7z" /><path class="waves" d="M22 11q4 5 0 10M25.5 7q7 9 0 18" /><path class="cross" d="m22 12 7 8m0-8-7 8" /></svg>
+          </button>
         </header>
         <label class="field">Your name<input id="name" maxlength="16" placeholder="Racer" autocomplete="off" /></label>
         <label class="field" hidden>Password<input id="password" type="password" maxlength="64" autocomplete="off" /></label>
@@ -77,11 +87,12 @@
         </div>
         <fieldset id="setup" hidden>
           <legend class="sr">Game rules</legend>
-          <div class="rule"><span>Bot difficulty</span>
+          <div class="rule wide"><span>Bot difficulty</span>
             <div class="levels" role="radiogroup" aria-label="Bot difficulty">
               <label><input type="radio" name="level" value="easy" /><span>Easy</span></label>
-              <label><input type="radio" name="level" value="normal" checked /><span>Normal</span></label>
-              <label><input type="radio" name="level" value="hard" /><span>Hard</span></label>
+              <label><input type="radio" name="level" value="normal" /><span>Normal</span></label>
+              <label><input type="radio" name="level" value="hard" checked /><span>Hard</span></label>
+              <label><input type="radio" name="level" value="extreme" /><span>Extreme</span></label>
             </div>
           </div>
           <label class="rule"><span>Bots</span><input type="range" name="bots" /><output></output></label>
@@ -99,6 +110,7 @@
         <div class="controls">
           <h3>How to drive</h3>
           <div><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>Drive</div>
+          <div><span><kbd>Shift</kbd></span>Drift</div>
           <div><span><kbd>Space</kbd></span>Use, hold to aim</div>
           <div><span><kbd>Tab</kbd></span>Scores</div>
           <div><span><kbd>Q</kbd></span>Emotes</div>
@@ -114,7 +126,7 @@
   <div id="hud" class="hidden">
     <div id="scorebar">
       <div class="team red"><b id="sc-red">0</b></div>
-      <div id="timer">8:00</div>
+      <div id="timer">∞</div>
       <div class="team blue"><b id="sc-blue">0</b></div>
     </div>
     <div id="flagbar">
@@ -134,18 +146,20 @@
     <div id="team-id"></div>
     <div class="marker" id="marker-red" hidden><b></b><span></span></div>
     <div class="marker" id="marker-blue" hidden><b></b><span></span></div>
+    <div id="streak" hidden><b></b><span></span></div>
     <div id="bottom">
-      <div id="health"><div id="hp-fill"></div><span id="hp-text">100</span></div>
+      <div id="perk" role="status" hidden><div id="pk-icon"></div><div><b id="pk-name"></b><span id="pk-text"></span></div></div>
+      <div id="health"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 34C8 26 4 20 4 14a8 8 0 0 1 16-3 8 8 0 0 1 16 3c0 6-4 12-16 20z"/></svg><div id="hp-fill"></div><span id="hp-text">100</span></div>
       <div id="weapon" data-item=""><div id="w-slot"><div id="w-icon"></div><span id="w-count"></span></div><div id="w-text"><b id="w-name">No item</b><span id="w-ammo">Drive through a ? box</span></div></div>
     </div>
-    <div id="respawn" class="hidden"><div>WRECKED</div><span id="respawn-t"></span></div>
+    <div id="respawn" class="hidden" role="status"><b id="respawn-n"></b><span id="respawn-by"></span></div>
     <div id="spectate" class="hidden"><b id="sp-title"></b><span id="sp-keys"></span></div>
     <div id="dmg"></div>
     <div id="scoreboard" class="hidden">
       <h2 id="sb-title">Scoreboard</h2>
       <div class="cols">
-        <table class="red"><thead><tr><th>Red</th><th title="Captures">Caps</th><th title="Flags returned">Ret</th><th title="Wrecks">K</th><th title="Assists">A</th><th title="Times wrecked">D</th></tr></thead><tbody id="sb-red"></tbody></table>
-        <table class="blue"><thead><tr><th>Blue</th><th title="Captures">Caps</th><th title="Flags returned">Ret</th><th title="Wrecks">K</th><th title="Assists">A</th><th title="Times wrecked">D</th></tr></thead><tbody id="sb-blue"></tbody></table>
+        <table class="red"><thead><tr><th>Red <span id="sb-n-red">0</span></th><th title="Captures">Caps</th><th title="Flags returned">Ret</th><th title="Wrecks">K</th><th title="Assists">A</th><th title="Times wrecked">D</th></tr></thead><tbody id="sb-red"></tbody></table>
+        <table class="blue"><thead><tr><th>Blue <span id="sb-n-blue">0</span></th><th title="Captures">Caps</th><th title="Flags returned">Ret</th><th title="Wrecks">K</th><th title="Assists">A</th><th title="Times wrecked">D</th></tr></thead><tbody id="sb-blue"></tbody></table>
       </div>
       <p id="sb-mvp"></p>
       <p id="sb-foot"></p>
@@ -155,6 +169,7 @@
   <dialog id="settings" aria-labelledby="settings-title">
     <form class="card" method="dialog">
       <h2 id="settings-title">Settings</h2>
+      <label class="row">Sound <input type="checkbox" role="switch" name="sound" /></label>
       <label class="row">Volume <input type="range" name="volume" min="0" max="100" step="5" /><output></output></label>
       <fieldset class="row"><legend>Graphics</legend><div class="track">
         <label><input type="radio" name="quality" value="auto" /><span>Auto</span></label>

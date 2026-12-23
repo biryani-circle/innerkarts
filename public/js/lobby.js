@@ -15,14 +15,19 @@ export function bindLobby() {
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
   const setup = cleanSetup(saved);
   form.querySelector(`[value=${setup.level}]`).checked = true;
-  for (const [key, { min, max }] of Object.entries(LIMITS)) Object.assign(field(key), { min, max, value: setup[key] });
+  // The last stop of the match length slider means no time limit
+  const FOREVER = LIMITS.minutes.max + 1;
+  for (const [key, { min, max }] of Object.entries(LIMITS)) Object.assign(field(key), { min, max: key === 'minutes' ? FOREVER : max, value: setup[key] });
+  if (!setup.minutes) field('minutes').value = FOREVER;
+  const chosenValue = (key) => { const v = Number(field(key).value); return key === 'minutes' && v === FOREVER ? 0 : v; };
 
   const custom = () => document.querySelector('[name=mode]:checked').value === 'custom';
   const status = (text) => { $('room-status').textContent = text; };
 
   function show() {
     for (const key of Object.keys(LIMITS)) {
-      field(key).parentElement.querySelector('output').textContent = field(key).value + (key === 'minutes' ? ' min' : '');
+      field(key).parentElement.querySelector('output').textContent = key !== 'minutes' ? field(key).value : chosenValue(key) ? chosenValue(key) + ' min' : '∞';
+      if (key === 'minutes') field(key).setAttribute('aria-valuetext', chosenValue(key) ? chosenValue(key) + ' minutes' : 'No time limit');
       fillRange(field(key));
     }
     $('mode').hidden = !!lobby.code;
@@ -53,7 +58,7 @@ export function bindLobby() {
     if (busy) return true;
     if (lobby.code || !custom()) return false;
     const chosen = { level: form.querySelector('[name=level]:checked').value };
-    for (const key of Object.keys(LIMITS)) chosen[key] = Number(field(key).value);
+    for (const key of Object.keys(LIMITS)) chosen[key] = chosenValue(key);
     try { localStorage.setItem(KEY, JSON.stringify(chosen)); } catch {}
     busy = true;
     try {

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { hideouts, pickStyle, lineClear } from '../server/bots.js';
+import { hideouts, pickStyle, lineClear, BOT_LEVELS } from '../server/bots.js';
+import { LEVELS, DEFAULT_LEVEL } from '../shared/setup.js';
 import { flagBases, spawns, groundAt, blocked } from '../shared/map.js';
 
 function match(t, options) {
@@ -71,4 +72,26 @@ test('a hunter goes after whoever killed it', (t) => {
   game.spawn(hunter);
   assert.equal(hunter.brain.pickMark(now()), foe);
   assert.equal(hunter.brain.mark, foe.id);
+});
+
+test('every level on offer exists, Hard is the default, and Extreme plays by the same rules', (t) => {
+  assert.deepEqual(Object.keys(BOT_LEVELS), LEVELS);
+  const { game } = match(t, {});
+  assert.equal(game.levels.red, BOT_LEVELS[DEFAULT_LEVEL]);
+  assert.equal(DEFAULT_LEVEL, 'hard');
+  const { extreme, hard } = BOT_LEVELS;
+  assert.equal(extreme.pace, 1);
+  assert.ok(extreme.react >= 120 && extreme.aim > 0 && extreme.dodge < 1, 'still a driver, not a machine');
+  assert.ok(extreme.sight <= hard.sight + 10);
+});
+
+test('Extreme bots rush the flag together and then escort it home', (t) => {
+  const { game, tick } = match(t, { botLevel: { red: 'extreme', blue: 'hard' } });
+  const red = [...game.players.values()].filter((p) => p.team === 'red');
+  for (let i = 0; i < 30; i++) tick();
+  const jobs = () => red.filter((p) => p.alive && !p.carrying).map((p) => p.brain.job);
+  assert.ok(jobs().filter((j) => j === 'attack').length >= 2, jobs().join());
+  game.flags.take(red[0], 'blue');
+  for (let i = 0; i < 12; i++) tick();
+  if (red[0].carrying) assert.ok(jobs().filter((j) => j === 'escort').length >= 2, jobs().join());
 });

@@ -7,9 +7,10 @@ const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ23456789'; // no vowels or look-alikes
 const EMPTY_MS = 10 * 60 * 1000;
 
 export class Rooms {
-  constructor({ max = 40, items = null, pacing = {} } = {}) {
+  constructor({ max = 40, items = null, pacing = {}, perks } = {}) {
     this.max = max;
     this.items = items;
+    this.perks = perks; // left out: on, unless only some items are in play
     this.pacing = pacing; // countdown, overtime and flag timers, shared by every room
     this.all = new Map(); // code -> { code, setup, game, usedAt }
   }
@@ -23,7 +24,7 @@ export class Rooms {
     const game = new Game({
       ...this.pacing,
       capLimit: setup.captures, matchSeconds: setup.minutes * 60,
-      bots: setup.bots > 0, botCount: setup.bots, botLevel: setup.level, items: this.items,
+      bots: setup.bots > 0, botCount: setup.bots, botLevel: setup.level, items: this.items, perks: this.perks,
     });
     const room = { code, setup, game, usedAt: Date.now() };
     this.all.set(code, room);

@@ -8,7 +8,8 @@ const EMPTY_TEAM_MS = 10000; // a dropped connection can come back before the ma
 export class Match {
   // Without a countdown a match starts at once and never waits for players, for tests and simulations.
   constructor(game, { matchMs, overtimeMs, countdownMs }) {
-    Object.assign(this, { game, matchMs, overtimeMs, countdownMs });
+    Object.assign(this, { game, matchMs: matchMs > 0 ? matchMs : Infinity, // 0: only captures end it
+      overtimeMs, countdownMs });
     this.phase = 'waiting';
     this.begin(Date.now());
   }
@@ -68,7 +69,9 @@ export class Match {
     this.game.onMatchEnd(winner);
   }
 
+  // Whole seconds until the phase ends, or -1 when it has no end
   timeLeft(now) {
+    if (this.phase === 'playing' && this.matchMs === Infinity) return -1;
     const total = { waiting: 0, countdown: this.countdownMs, playing: this.matchMs, overtime: this.overtimeMs, ended: RESULTS_MS }[this.phase];
     return Math.max(0, Math.ceil((total - (now - this.since)) / 1000));
   }

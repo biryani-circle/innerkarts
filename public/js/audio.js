@@ -1,3 +1,5 @@
+import { Engine } from './engine.js';
+
 // Shortest time between two of the same sound, in seconds. Several at once only add up to noise.
 const GAPS = { gun: 0.045, explode: 0.05, boom: 0.08, hit: 0.07, bump: 0.18, land: 0.15, tick: 0.03, count: 0.4 };
 
@@ -5,7 +7,7 @@ const GAPS = { gun: 0.045, explode: 0.05, boom: 0.08, hit: 0.07, bump: 0.18, lan
 export class Sfx {
   constructor() {
     this.ctx = null;
-    this.muted = false;
+    this.muted = true; // until the player's setting says otherwise
     this.volume = 0.7;
   }
 
@@ -15,20 +17,11 @@ export class Sfx {
     if (!AC) return;
     const ctx = (this.ctx = new AC());
     this.master = ctx.createGain();
+    this.master.gain.value = 0;
     this.applyVolume();
     // Evens out a big fight instead of letting it clip
     this.master.connect(ctx.createDynamicsCompressor()).connect(ctx.destination);
     this.playedAt = {};
-
-    this.eng = ctx.createOscillator();
-    this.eng.type = 'sawtooth';
-    this.engF = ctx.createBiquadFilter();
-    this.engF.type = 'lowpass';
-    this.engF.frequency.value = 420;
-    this.engG = ctx.createGain();
-    this.engG.gain.value = 0;
-    this.eng.connect(this.engF).connect(this.engG).connect(this.master);
-    this.eng.start();
 
     const len = ctx.sampleRate;
     this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -36,6 +29,24 @@ export class Sfx {
     this.starStep = 0;
     const d = this.noiseBuf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+
+    this.motor = new Engine(ctx, this.master, this.noiseBuf);
+
+    // Tire squeal while drifting
+    const tires = ctx.createBufferSource(), band = ctx.createBiquadFilter();
+    tires.buffer = this.noiseBuf;
+    tires.loop = true;
+    band.type = 'bandpass';
+    band.frequency.value = 1500;
+    band.Q.value = 5;
+    this.skidG = ctx.createGain();
+    this.skidG.gain.value = 0;
+    tires.connect(band).connect(this.skidG).connect(this.master);
+    tires.start();
+  }
+
+  skid(amount) {
+    if (this.ctx) this.skidG.gain.setTargetAtTime(amount * 0.3, this.ctx.currentTime, 0.05);
   }
 
   // A bright, racing arpeggio for as long as someone nearby is invincible
@@ -61,26 +72,23 @@ export class Sfx {
 
   // 70% matches the original loudness
   applyVolume() {
-    if (this.master) this.master.gain.value = this.muted ? 0 : (this.volume * 0.5) / 0.7;
+    // A short glide, so switching the sound on or off does not click
+    if (this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : (this.volume * 0.5) / 0.7, this.ctx.currentTime, 0.015);
   }
 
   setVolume(v) {
     this.volume = v;
-    this.muted = false;
     this.applyVolume();
   }
 
-  toggleMute() {
-    this.muted = !this.muted;
+  setMuted(muted) {
+    this.muted = muted;
     this.applyVolume();
-    return this.muted;
   }
 
-  engine(speed, on) {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    this.eng.frequency.setTargetAtTime(42 + Math.abs(speed) * 3.3, t, 0.06);
-    this.engG.gain.setTargetAtTime(on ? 0.045 : 0, t, 0.12);
+  // speed: of the wheels. load: 0..1, how hard the motor works, higher on a climb. In the air it revs freely.
+  engine(dt, speed, on, load = 0, air = false) {
+    if (this.ctx) this.motor.update(dt, speed, on, load, air);
   }
 
   tone(freq, dur, type = 'square', vol = 0.15, slideTo = 0, delay = 0) {
@@ -184,6 +192,11 @@ export class Sfx {
       case 'lob': this.tone(220, 0.18, 'sine', 0.2 * vol, 110); this.noise(0.12, 900, 0.15 * vol); break;
       case 'spin': this.tone(150, 0.13, 'triangle', 0.07 * vol, 165); this.noise(0.1, 1900, 0.05 * vol); break;
       case 'strike': for (const d of [0, 0.3]) this.tone(620, 0.28, 'sawtooth', 0.1 * vol, 930, d); this.tone(1500, 0.9, 'sine', 0.09 * vol, 420, 0.25); break;
+      case 'portal':
+        this.tone(180, 0.55, 'sine', 0.3 * vol, 1400); this.tone(1400, 0.6, 'triangle', 0.12 * vol, 260, 0.12);
+        this.noise(0.5, 3200, 0.14 * vol); [784, 1175, 1568].forEach((f, i) => this.tone(f, 0.22, 'sine', 0.09 * vol, 0, 0.3 + i * 0.06)); break;
+      case 'perk': tune([523, 784, 1046, 1318], 0.07, 0.2, 'triangle', 0.16); break;
+      case 'fade': tune([440, 330], 0.12, 0.2, 'sine', 0.12); break;
       case 'charge': this.tone(300, 1.1, 'triangle', 0.06 * vol, 900); break;
     }
   }

@@ -1,9 +1,10 @@
 // CTF bot brains. TeamPlan hands out jobs (attack, defend, escort, return, hunt, kill, camp) from the
 // state of the match and each driver's personality. BotBrain drives: waypoint navigation, limited sight, fights, dodging and pickup use.
-import { waypoints, wpEdges, groundAt, blocked, solidAt, flagBases, spawns } from '../shared/map.js';
+import { boxSpots, waypoints, wpEdges, groundAt, blocked, solidAt, flagBases, spawns, lineClear } from '../shared/map.js';
 import { WEAPONS, PROJ, GUN, STRIKE, lobRange, lobTime, chargePower, volleyPower, chargeTime, SLASH, slashPath, slashHits } from '../shared/weapons.js';
-import { MAX_SPEED } from '../shared/physics.js';
+import { MAX_SPEED, PACE } from '../shared/physics.js';
 import { isScoring } from '../shared/ctf.js';
+import { portalExit } from '../shared/portal.js';
 
 // think: seconds between decisions. react: ms before a newly seen kart or shot registers.
 // aim: steering error in radians. pace: top throttle. slew: how fast the wheel turns.
@@ -12,7 +13,11 @@ export const BOT_LEVELS = {
   easy: { think: 0.9, react: 750, aim: 0.24, pace: 0.8, slew: 5, lead: 0, dodge: 0, box: 14, sight: 45, plan: 4000 },
   normal: { think: 0.5, react: 380, aim: 0.1, pace: 0.94, slew: 9, lead: 0.6, dodge: 0.35, box: 30, sight: 65, plan: 1200, tactics: true },
   hard: { think: 0.25, react: 170, aim: 0.03, pace: 1, slew: 16, lead: 1, dodge: 0.85, box: 40, sight: 85, plan: 500, tactics: true },
+  // The same kart, items and eyes as everyone else. What makes it hard is teamwork: expert drivers share
+  // what they see, rush the flag together, and escort whoever has it (up to that many).
+  extreme: { think: 0.14, react: 140, aim: 0.02, pace: 1, slew: 18, lead: 1, dodge: 0.95, box: 70, sight: 90, plan: 250, tactics: true, expert: true, escort: 3 },
 };
+const CALL_MS = 2500; // how long a teammate's sighting is still worth acting on
 
 // Personalities. Level sets how well a bot drives and shoots, style sets what it wants.
 // free: job when nothing urgent is going on. cost: units added to a job, so negative means keen.
@@ -32,6 +37,8 @@ export function pickStyle(used) {
   return ['runner', 'guard', 'hunter', ...extra].reduce((a, b) => (count(b) < count(a) ? b : a));
 }
 
+export { lineClear };
+
 const N = waypoints.length;
 const adj = Array.from({ length: N }, () => []);
 const drops = new Set();
@@ -42,6 +49,7 @@ for (const [a, b, lane, transition] of wpEdges) {
   else adj[b].push([a, d, lane]);
 }
 
+const BOOST_TURNS = [0, 0.12, -0.12, 0.25, -0.25, 0.4, -0.4, 0.6, -0.6];
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const LANES = [...new Set(wpEdges.map((e) => e[2]).filter(Boolean))];
@@ -99,30 +107,8 @@ function lobHold(d, speed, w) {
   return best * charge * 1000;
 }
 
-// Can a kart drive straight from (x0,y0,z0) to (x1,z1) without falling or hitting walls?
-export function lineClear(x0, y0, z0, x1, z1) {
-  const dx = x1 - x0, dz = z1 - z0;
-  const d = Math.hypot(dx, dz);
-  if (d < 0.01) return true;
-  const px = -dz / d, pz = dx / d;
-  const n = Math.ceil(d);
-  const drop = 1.35; // the lip between a home deck and its flag is 1.22
-  let y = y0, lip = y0, since = 2; // samples since rolling off a lip, which the tail is still clearing
-  for (let i = 1; i <= n; i++) {
-    const t = i / n;
-    const x = x0 + dx * t, z = z0 + dz * t;
-    const g = groundAt(x, z, y);
-    if (g === -Infinity || g < y - drop) return false;
-    for (const o of [-1.1, 1.1]) {
-      const go = groundAt(x + px * o, z + pz * o, y);
-      if (go === -Infinity || go < y - drop) return false;
-    }
-    if (g < y - 0.7) { lip = y; since = 0; }
-    if (blocked(x, z, since++ < 2 ? lip : g)) return false;
-    y = g;
-  }
-  return true;
-}
+// Boxes no road leads to, on ledges a kart can only drop onto or reverse up. Bots leave them alone unless they are up there.
+export const perched = boxSpots.map((b) => !waypoints.some((w) => Math.hypot(w.x - b.x, w.z - b.z) < 60 && lineClear(w.x, w.y, w.z, b.x, b.z)));
 
 function nearestWp(x, y, z, needClear) {
   const order = waypoints
@@ -210,6 +196,16 @@ export class TeamPlan {
     hideouts(team);
   }
 
+  // Enemies the team saw a moment ago within reach of a place
+  near(at, reach, now) {
+    const out = [];
+    for (const [id, s] of this.sight) {
+      const e = this.g.players.get(id);
+      if (e?.alive && e.team !== this.team && now - s.t < CALL_MS && gap(s, at) < reach) out.push({ ...s, id });
+    }
+    return out;
+  }
+
   update(now) {
     const g = this.g, own = g.flags[this.team], enemy = g.flags[other(this.team)];
     const alive = [...g.players.values()].filter((p) => p.alive && p.team === this.team);
@@ -233,19 +229,22 @@ export class TeamPlan {
     const n = free.length;
     const carrier = alive.find((p) => p.carrying);
     const lead = g.score[this.team] - g.score[other(this.team)];
-    const late = isScoring(g.phase) && g.matchMs - (now - g.startT) < 90000;
+    // The closing stage: little time left, or a side one capture from winning
+    const late = isScoring(g.phase) && (g.matchMs - (now - g.startT) < 90000 || (g.capLimit > 1 && Math.max(...Object.values(g.score)) >= g.capLimit - 1));
 
     if (own.state === 'dropped') take(n > 3 ? 2 : 1, 'return', (p) => travel(p.kart, own));
     if (own.state === 'carried') {
       take(carrier ? Math.ceil(n * 0.75) : Math.ceil(n / 2), 'hunt', (p) => travel(p.kart, own) - (p.weapon ? 20 : 0));
     }
-    if (carrier && this.level.tactics) take(n > 3 ? 2 : 1, 'escort', (p) => travel(p.kart, carrier.kart));
+    if (carrier && this.level.tactics) take(this.level.escort ?? (n > 3 ? 2 : 1), 'escort', (p) => travel(p.kart, carrier.kart));
     if (safe(own)) {
       let guards = n < 2 ? 0 : n < 5 ? 1 : 2;
       if (this.level.tactics) {
         if (carrier) guards++;
         if (late && lead > 0) guards++;
         if (late && lead < 0) guards = 0;
+        // Enemies closing in on the flag bring one more driver home
+        if (this.level.expert && n > 2 && !guards && this.near(base, 45, now).length) guards = 1;
         guards -= alive.filter((p) => !p.bot && gap(p.kart, base) < 25).length;
       }
       take(guards, 'defend', (p) => travel(p.kart, base) - (['mine', 'decoy', 'sentry'].includes(p.weapon) ? 25 : 0));
@@ -253,7 +252,9 @@ export class TeamPlan {
     // Everyone left follows their own nature, as long as somebody goes for the flag
     const first = Math.floor(Math.random() * LANES.length);
     const push = late && lead < 0 ? 'attack' : null;
-    const jobs = free.map((p) => push || p.brain.style.free);
+    // Experts put the match before their own taste: those without a task go for the flag together
+    const rush = this.level.expert && !carrier && safe(own);
+    const jobs = free.map((p) => push || (rush ? 'attack' : p.brain.style.free));
     if (free.length && !carrier && !jobs.includes('attack')) {
       const i = free.findIndex((p) => p.brain.style.free === 'kill');
       jobs[Math.max(0, i)] = 'attack';
@@ -307,6 +308,14 @@ export class BotBrain {
     this.judged = new Map(); // projectile id -> evade or not
     this.evade = null;
     this.moved = null;
+  }
+
+  // Somewhere else all of a sudden: the old route means nothing here
+  replan() {
+    this.path = [];
+    this.pi = 0;
+    this.segStart = this.moved = this.patrol = null;
+    this.repathT = this.losT = this.thinkT = 0;
   }
 
   setJob(job) {
@@ -406,13 +415,21 @@ export class BotBrain {
     return home;
   }
 
-  patrolPoint(now, centre, spread) {
+  // Enemies near a place, from this driver's eyes and the team's calls
+  calls(at, reach, now) { return this.g.plans[this.p.team].near(at, reach, now); }
+
+  patrolPoint(now, centre, spread, foes = []) {
     if (!this.patrol || now > this.patrolT || gap(this.patrol, centre) > 45) {
+      let far = -1;
       for (let i = 0; i < 12; i++) {
         const a = Math.random() * 2 * Math.PI, r = 6 + Math.random() * spread;
         const pt = { x: centre.x + Math.sin(a) * r, z: centre.z + Math.cos(a) * r };
         pt.y = groundAt(pt.x, pt.z, centre.y);
-        if (pt.y > centre.y - 3 && !blocked(pt.x, pt.z, pt.y)) { this.patrol = pt; break; }
+        if (pt.y <= centre.y - 3 || blocked(pt.x, pt.z, pt.y)) continue;
+        if (!foes.length) { this.patrol = pt; break; }
+        // Of the places tried, the one furthest from any enemy
+        const room = Math.min(...foes.map((f) => gap(f, pt)));
+        if (room > far) { far = room; this.patrol = pt; }
       }
       this.patrol ??= centre;
       this.patrolT = now + 2500 + Math.random() * 3000;
@@ -431,7 +448,7 @@ export class BotBrain {
       else if (mine.state === 'dropped' && travel(k, mine) < 60) { goal = mine; key = 'ret'; }
       else {
         // Cannot score yet: stay on the move near the spawn instead of parking on the flag ring
-        goal = travel(k, base) > 50 ? base : this.patrolPoint(now, spawns[p.team][0], 14);
+        goal = travel(k, base) > 50 ? base : this.patrolPoint(now, spawns[p.team][0], 14, this.level.expert ? this.calls(k, 60, now) : []);
         key = 'wait' + this.patrolT;
       }
     } else {
@@ -452,9 +469,14 @@ export class BotBrain {
         else if (theirs.state !== 'carried') { goal = theirs; key = 'att' + theirs.state; }
         else { goal = waypoints[closest({ x: 0, y: k.y, z: 0 })]; key = 'mid'; }
       } else if (this.job === 'defend' || this.job === 'camp' || theirs.state === 'carried') {
-        goal = this.lieInWait(now, this.job !== 'camp');
-        key = goal ? 'hold' + this.spotT : 'pat' + this.patrolT;
-        goal ??= this.patrolPoint(now, base, 18);
+        const raider = this.level.expert && this.job === 'defend' && this.armed() && this.calls(base, 55, now)
+          .filter((f) => Math.abs(f.y - k.y) < 6).sort((a, b) => gap(a, base) - gap(b, base))[0];
+        if (raider) { goal = raider; key = 'track' + raider.id; }
+        else {
+          goal = this.lieInWait(now, this.job !== 'camp');
+          key = goal ? 'hold' + this.spotT : 'pat' + this.patrolT;
+          goal ??= this.patrolPoint(now, base, 18);
+        }
       } else { goal = theirs; key = 'att' + theirs.state; }
 
       const urgent = key === 'ret' || key.startsWith('chase') || (theirs.state === 'dropped' && gap(k, theirs) < 30);
@@ -467,6 +489,7 @@ export class BotBrain {
         let best = this.level.box * this.style.box * (this.job === 'defend' ? 1.6 : 1);
         g.boxes.forEach((b, i) => {
           if (!b.active || taken.has(i) || gap(b, k) > 60) return;
+          if (perched[i] && !lineClear(k.x, k.y, k.z, b.x, b.z)) return;
           const extra = travel(k, b) + travel(b, to) - direct;
           if (extra < best) { best = extra; this.box = i; }
         });
@@ -478,7 +501,9 @@ export class BotBrain {
         const d = gap(foe.kart, k), near = Math.abs(foe.kart.y - k.y) < 3 && lineClear(k.x, k.y, k.z, foe.kart.x, foe.kart.z);
         const frozen = smart && foe.frozenUntil - now > (d / MAX_SPEED) * 1000 && foe.shieldUntil <= now;
         const armed = this.armed(), marked = foe.id === this.mark && this.style.reckless;
-        const reach = (this.job === 'attack' ? 24 : 38) * this.nerve * this.style.reach;
+        // Spikes and stars only last seconds, so an expert spends them on somebody
+        const hot = this.level.expert && ['shield', 'orbit'].includes(p.action?.w);
+        const reach = hot ? 55 : (this.job === 'attack' ? 24 : 38) * this.nerve * this.style.reach;
         if (frozen && near && d < 40) { chase = foe.id; goal = null; key = 'ram' + foe.id; }
         else if (armed && near && (d < reach || foe.carrying) && now > this.bored) {
           if (!this.fightT) this.fightT = now;
@@ -514,7 +539,10 @@ export class BotBrain {
   danger(now) {
     if (!this.level.tactics || this.reckless) return null;
     const p = this.p, cost = new Array(N).fill(0), fear = p.carrying ? 3 : 0.8 * this.style.fear;
-    const foes = this.enemies(now), traps = this.g.mines.filter((m) => m.team !== p.team);
+    const seen = this.enemies(now), traps = this.g.mines.filter((m) => m.team !== p.team);
+    // With the flag on board, an expert plans around what the whole team can see
+    const known = this.level.expert && p.carrying ? this.calls(p.kart, 120, now).filter((c) => !seen.some((e) => e.id === c.id)) : [];
+    const foes = [...seen, ...known.map((c) => ({ kart: c }))];
     for (let i = 0; i < N; i++) {
       for (const e of foes) cost[i] += Math.max(0, 24 - gap(e.kart, waypoints[i])) * fear;
       for (const s of this.g.sentries) if (s.team !== p.team) cost[i] += Math.max(0, GUN.range - gap(s, waypoints[i]));
@@ -601,7 +629,7 @@ export class BotBrain {
 
     const inp = this.steerTo(tx, tz, dt, gd);
     if (inp.throttle > 0) inp.throttle = Math.min(inp.throttle, lv.pace);
-    this.wheel += clamp(inp.steer - this.wheel, -lv.slew * dt, lv.slew * dt);
+    this.wheel += clamp(inp.steer - this.wheel, -lv.slew * PACE * dt, lv.slew * PACE * dt);
     if (!this.careful) inp.steer = this.wheel;
     this.combat(now, inp);
     return inp;
@@ -707,13 +735,13 @@ export class BotBrain {
       const L = Math.hypot(sx, sz) || 1;
       const t = clamp(((k.x - a.x) * sx + (k.z - a.z) * sz) / (L * L), 0, 1);
       if (t > 1 - 2.5 / L || Math.hypot(b.x - k.x, b.z - k.z) < 3) { this.pi++; continue; }
-      const look = 4.5 + sp * 0.12;
+      const look = 4.5 + sp / PACE * 0.12;
       const remain = (1 - t) * L;
       const nb = this.pi + 1 < this.path.length ? waypoints[this.path[this.pi + 1]] : null;
       this.cornerSlow = false;
-      if (nb && remain < 6 + sp * 0.45) {
+      if (nb && remain < 6 + sp / PACE * 0.45) {
         const turn = Math.abs(wrap(Math.atan2(nb.x - b.x, nb.z - b.z) - Math.atan2(sx, sz)));
-        this.cornerSlow = turn > 0.6 && sp > 11;
+        this.cornerSlow = turn > 0.6 && sp > 11 * PACE;
       }
       if (look < remain) {
         return { tx: a.x + sx * t + (sx / L) * look, tz: a.z + sz * t + (sz / L) * look };
@@ -734,17 +762,17 @@ export class BotBrain {
     let throttle = 1;
     const sp = Math.hypot(k.vx, k.vz);
     if (ad > 1.3) throttle = 0.35;
-    else if (ad > 0.6) throttle = sp > 15 ? 0 : 0.7;
-    if (this.cornerSlow) throttle = Math.min(throttle, sp > 15 ? -0.4 : 0.2);
+    else if (ad > 0.6) throttle = sp > 15 * PACE ? 0 : 0.7;
+    if (this.cornerSlow) throttle = Math.min(throttle, sp > 15 * PACE ? -0.4 : 0.2);
     if (goalDist < 5 && this.goalKey.startsWith('pat')) throttle = 0;
     // A target inside the turning circle can only be orbited. Slow down until the kart turns tightly enough.
-    const near = Math.hypot(tx - k.x, tz - k.z), radius = sp / 2.6;
+    const near = Math.hypot(tx - k.x, tz - k.z), radius = sp / (2.6 * PACE);
     if (near < 2 * radius && ad > 0.35) {
       const side = near * Math.abs(Math.sin(diff)), ahead = near * Math.cos(diff);
-      if (Math.hypot(side - radius, ahead) < radius - 1) throttle = sp > 9 ? -0.4 : Math.min(throttle, 0.28);
+      if (Math.hypot(side - radius, ahead) < radius - 1) throttle = sp > 9 * PACE ? -0.4 : Math.min(throttle, 0.28);
     }
     // Roll up to a hiding place instead of overshooting it
-    if (!this.chaseId && this.goal?.face !== undefined && sp > 4 + goalDist * 1.1) throttle = -0.3;
+    if (!this.chaseId && this.goal?.face !== undefined && sp > (4 + goalDist * 1.1) * PACE) throttle = -0.3;
 
     // A one-way drop from the flag lands on the court. Keep the normal
     // brake check for voids and unrelated ledges.
@@ -753,7 +781,7 @@ export class BotBrain {
     // Edge safety: brake if the ground ahead disappears
     if (k.grounded) {
       // Reserve room for both tire slip and the motor's stopping distance.
-      const look = 1.5 + sp * .2 + sp * sp / 75;
+      const pace = sp / PACE, look = 1.5 + pace * .2 + pace * pace / 75;
       const vx = sp > 1 ? k.vx / sp : Math.sin(k.yaw), vz = sp > 1 ? k.vz / sp : Math.cos(k.yaw);
       let y = k.y, cliff = false;
       for (let i = 1; i <= Math.ceil(look); i++) {
@@ -770,10 +798,32 @@ export class BotBrain {
         throttle = -.38;
         // Reversing flips steering, so this swings the nose toward the target (three-point turn)
         // At speed, steer gently so the tires can still brake.
-        const grip = sp > 6 ? 0.3 : 1;
+        const grip = sp > 6 * PACE ? 0.3 : 1;
         steer = clamp((k.speed > 0.5 ? -1 : 1) * diff * 4, -grip, grip);
         this.stuckT = 0;
       }
+    }
+
+    // Brakes do nothing during a boost. Steer for the heading nearest the target that still has ground.
+    if (k.boostT > 0 && k.grounded && sp > 1) {
+      const reach = sp * 0.55, want = k.yaw + clamp(diff, -0.6, 0.6);
+      let best = null, far = 0;
+      for (const turn of BOOST_TURNS) {
+        const h = want + turn, hx = Math.sin(h), hz = Math.cos(h);
+        let y = k.y, d = 2;
+        for (; d < reach; d += 2) {
+          const g = groundAt(k.x + hx * d, k.z + hz * d, y);
+          if (g < y - 1.5) break;
+          y = g;
+        }
+        if (d > far + 0.1) { far = d; best = h; }
+        if (d >= reach) break;
+      }
+      this.careful = true;
+      // Counter the sideways slide as well as the heading
+      const slide = Math.atan2(k.vx, k.vz) - k.yaw;
+      if (best !== null) steer = clamp(-(wrap(best - k.yaw) - 0.5 * wrap(slide)) * 2.4, -0.6, 0.6);
+      return { throttle: 1, steer };
     }
 
     // Stuck recovery
@@ -796,6 +846,29 @@ export class BotBrain {
     return { throttle, steer };
   }
 
+  // Whoever is easiest to hit from here, not just the kart being chased
+  bestShot(foes, w, now) {
+    if (!RANGE[w]) return null;
+    const k = this.p.kart;
+    let best = null, least = 0.35;
+    for (const f of foes) {
+      const d = gap(f.kart, k), t = this.leadTime(d);
+      if (d > RANGE[w] || f.shieldUntil > now || Math.abs(f.kart.y - k.y) > 2.5) continue;
+      const off = Math.abs(wrap(Math.atan2(f.kart.x + f.kart.vx * t - k.x, f.kart.z + f.kart.vz * t - k.z) - k.yaw)) - (f.carrying ? 0.05 : 0);
+      if (off < least && clearShot(k, f.kart)) { least = off; best = f; }
+    }
+    return best;
+  }
+
+  // Jump when it saves a good stretch of road. Looked at now and then, as a driver would.
+  shortcut(now) {
+    const p = this.p, k = p.kart, goal = this.goalPos();
+    if (now < (this.warpT ?? 0) || !goal || !k.grounded) return;
+    this.warpT = now + 400;
+    const to = portalExit(k);
+    if (to && travel(to, goal) + 25 < travel(k, goal)) this.g.press(p);
+  }
+
   // Bots use the same press and release edges as humans.
   combat(now, inp) {
     const g = this.g, p = this.p, k = p.kart, w = p.weapon, lv = this.level;
@@ -804,9 +877,11 @@ export class BotBrain {
       return;
     }
     if (p.carrying || !w || p.action || now < p.cdUntil) { this.lined = 0; return; }
+    if (w === 'portal') { this.shortcut(now); return; }
     const foes = this.enemies(now);
-    const e = foes.find((f) => f.id === this.chaseId) || foes.reduce((a, b) => (!a || gap(b.kart, k) < gap(a.kart, k) ? b : a), null);
+    let e = foes.find((f) => f.id === this.chaseId) || foes.reduce((a, b) => (!a || gap(b.kart, k) < gap(a.kart, k) ? b : a), null);
     const theirs = g.flags[other(p.team)];
+    if (lv.expert) e = this.bestShot(foes, w, now) || e;
     // The flag replaces a held pickup, but an effect that is already running carries on
     const grabbing = lv.tactics && theirs.state !== 'carried' && this.goalKey.startsWith('att') && gap(theirs, k) < 26;
     const d = e ? gap(e.kart, k) : Infinity, level = e && Math.abs(e.kart.y - k.y) < 2.5;

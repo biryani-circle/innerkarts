@@ -50,6 +50,16 @@ h1 span { display: block; padding-left: 0.42em; color: #fff; }
 #watch:hover, #settings .pair button:hover, #settings .copy:hover, #invite [data-copy]:hover { background: var(--plum-lift); border-color: var(--lilac); }
 #watch { width: 100%; margin-top: 18px; }
 
+#lobby header { position: relative; padding-right: 60px; }
+#lobby #sound { position: absolute; z-index: 2; top: 0; right: 0; display: grid; place-items: center; width: 50px; height: 48px; padding: 0; border: 0; border-radius: 15px; background: var(--plum-lift); box-shadow: 0 4px 0 var(--plum-deep); color: var(--lilac); cursor: pointer; transition: transform 0.12s, background-color 0.15s, color 0.15s; }
+#lobby #sound:hover { transform: translateY(-2px); background: var(--violet); color: #fff; }
+#sound:active { transform: translateY(3px); box-shadow: 0 2px 0 var(--plum-deep); }
+#sound svg { width: 32px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+#sound .cone { fill: currentColor; }
+#sound .waves, #sound[aria-pressed='true'] .cross { display: none; }
+#sound .cross { stroke: #ff7a70; }
+#lobby #sound[aria-pressed='true'] { color: var(--gold); } #sound[aria-pressed='true'] .waves { display: inline; }
+
 /* One track, the chosen option filled in */
 .switcher, .levels, #settings fieldset .track { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: var(--plum-deep); }
 .switcher label, .levels label, #settings fieldset label { position: relative; flex: 1; cursor: pointer; }
@@ -93,6 +103,8 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 4px s
 .rule > span { flex: 0 0 118px; }
 .rule output { flex: 0 0 52px; text-align: right; color: var(--gold); }
 .levels { flex: 1; }
+/* Four levels need the whole width */
+.rule.wide { flex-wrap: wrap; gap: 4px 12px; padding-top: 4px; } .rule.wide .levels { flex: 1 0 100%; }
 .levels span { padding: 7px 4px; }
 
 #invite { margin: 0 0 16px; padding: 14px; border-radius: 16px; background: var(--plum-lift); }
@@ -124,10 +136,20 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 4px s
 
 #customize { width: 100%; max-width: 940px; margin: 0 auto; padding: 14px 16px; }
 #tabs, #slots, #save-kart, #art { display: flex; align-items: center; gap: 6px; }
-#tabs { padding: 4px; border-radius: 15px; background: var(--plum-deep); }
+#find { display: flex; gap: 8px; }
+#tabs { flex: 1; min-width: 0; padding: 4px; border-radius: 15px; background: var(--plum-deep); }
 #tabs button, #slots button { flex: 1; min-width: 0; min-height: 40px; padding: 4px; border: 0; border-radius: 12px; background: none; color: var(--lilac); font-size: 15px; font-weight: 800; }
 #tabs button:hover, #slots button:hover { color: #fff; }
 #tabs [aria-selected='true'] { background: var(--gold); color: var(--plum-deep) !important; }
+#search-box { position: relative; flex: 0 0 clamp(150px, 24%, 220px); }
+#search-box svg { position: absolute; left: 11px; top: 50%; width: 20px; transform: translateY(-50%); fill: none; stroke: #75689a; stroke-width: 3; stroke-linecap: round; pointer-events: none; }
+#search { width: 100%; height: 100%; min-height: 44px; padding: 0 34px 0 38px; border: 3px solid transparent; border-radius: 15px; background: #fff; color: var(--plum-deep); font: 800 15px 'Nunito', system-ui, sans-serif; }
+#search::placeholder { color: #75689a; }
+#search:focus { outline: none; border-color: var(--gold); }
+#lobby #search-clear { position: absolute; right: 6px; top: 50%; width: 28px; height: 28px; margin-top: -14px; padding: 0; border: 0; border-radius: 50%; background: #e6dcfb; color: var(--plum-deep); font-size: 17px; font-weight: 800; }
+#lobby #search-clear:hover { background: var(--gold); }
+/* While searching, no tab is the current one */
+#customize.searching #tabs { opacity: 0.6; }
 #slots { margin-top: 8px; }
 #slots button { min-height: 34px; background: var(--plum-lift); font-size: 14px; }
 #slots [aria-selected='true'] { background: var(--violet); color: #fff; }
@@ -135,8 +157,16 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 4px s
 #options { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); align-content: start; gap: 8px; --tall: clamp(118px, 21vh, 290px); height: var(--tall); margin: 10px -8px 10px 0; padding: 3px 8px 3px 3px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--violet) transparent; }
 /* The row of parts takes its room from the list, so the kart keeps its size */
 #slots:not([hidden]) ~ #options { height: calc(var(--tall) - 42px); }
-.group { grid-column: 1 / -1; font: 400 17px var(--display); }
-.group:not(:first-child) { margin-top: 6px; }
+#lobby .group { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 3px 4px; border: 0; border-radius: 9px; background: none; color: #fff; font: 400 17px var(--display); text-align: left; }
+#lobby .group:hover { background: var(--plum-lift); }
+.group::before { content: ''; width: 8px; height: 8px; margin: 0 3px 3px 4px; border: solid var(--gold); border-width: 0 3px 3px 0; transform: rotate(45deg); transition: transform 0.15s; }
+.group[aria-expanded='false']::before { margin-bottom: 0; transform: rotate(-45deg); }
+.group span { color: var(--lilac); font: 800 13px 'Nunito', system-ui, sans-serif; }
+.about { grid-column: 1 / -1; margin: 0 4px; color: var(--lilac); font-size: 13px; font-weight: 800; }
+#options small { display: block; color: #e2d5ff; font-size: 11px; font-weight: 800; }
+.none { grid-column: 1 / -1; padding: 10px 0; text-align: center; color: var(--lilac); font-size: 14px; font-weight: 800; }
+.none b { display: block; margin-bottom: 2px; color: #fff; font: 400 20px var(--display); }
+#lobby .none button { margin: 8px 3px 0; padding: 5px 14px; border: 0; border-radius: 10px; background: var(--violet); color: #fff; font-size: 14px; font-weight: 800; }
 .pick { position: relative; min-width: 0; }
 .pick > button:first-child { display: flex; flex-direction: column; justify-content: flex-start; align-items: center; width: 100%; height: 100%; padding: 0 4px 7px; border: 3px solid transparent; border-radius: 16px; background: linear-gradient(#8e63e6, #51309a); color: #fff; font-size: 13px; font-weight: 800; line-height: 1.15; overflow: hidden; }
 .pick > button:first-child:hover { background: linear-gradient(#a57df5, #6440b6); transform: translateY(-2px); }
@@ -210,6 +240,8 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 4px s
   #customize { order: 2; padding: 12px; }
   #options { --tall: 270px; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); }
   #tabs { gap: 2px; }
+  #find { flex-wrap: wrap; } #tabs { flex: 1 0 100%; } #search-box { flex: 1 0 100%; }
+  #lobby header { position: static; padding-right: 0; } #lobby #sound { top: 18px; right: 14px; background: var(--plum); }
   #tabs button, #slots button { font-size: 13px; padding: 4px 2px; }
 }
 @media (max-width: 430px) {

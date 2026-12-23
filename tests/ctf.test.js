@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { ARENA, TEAMS, flagBases, spawns, groundAt, blocked, boxSpots, waypoints, wpEdges } from '../shared/map.js';
 import { FLAG_MOVES, FLAG_STATES, RETURN_MS } from '../shared/ctf.js';
-import { newKart, stepKart, collideKarts, knockKart } from '../shared/physics.js';
+import { newKart, stepKart, collidePair, collideKarts, knockKart, CARRY_SPEED, MAX_SPEED } from '../shared/physics.js';
 
 // An empty stretch of ground away from both bases, and one place with nothing below
 const FIELD = ARENA === 'showdown' ? { x: 95, z: 35 } : { x: 66, z: 0 };
@@ -20,7 +20,7 @@ function match(t, options = {}) {
     p.shieldUntil = 0;
     return p;
   };
-  const put = (p, at, y = groundAt(at.x, at.z, 50)) => { p.kart = newKart(at.x, y, at.z, 0); };
+  const put = (p, at, y = groundAt(at.x, at.z, 50)) => { p.kart = Object.assign(newKart(at.x, y, at.z, 0), { carry: p.kart.carry }); };
   const tick = (n = 1) => { for (let i = 0; i < n; i++) { now += 1000 / 30; game.tick(); } };
   const flagLog = () => log.filter((e) => e.k === 'flag').map((e) => e.a);
   const steal = (p) => { put(p, flagBases[p.team === 'red' ? 'blue' : 'red']); tick(); };
@@ -41,10 +41,12 @@ test('a full steal and capture scores once, sends the flag home and credits the 
   put(blue, FIELD);
   steal(red);
   assert.equal(game.flags.blue.state, 'carried');
+  assert.equal(red.kart.carry, 1);
   put(red, flagBases.red);
   tick(20);
   assert.deepEqual(game.score, { red: 1, blue: 0 });
   assert.equal(red.caps, 1);
+  assert.equal(red.kart.carry, 0, 'the penalty ends with the capture');
   assert.equal(game.flags.blue.state, 'resetting');
   tick(home);
   assert.equal(game.flags.blue.state, 'home');
@@ -107,6 +109,7 @@ test('an eliminated carrier drops the flag where it was wrecked', (t) => {
   assert.ok(top > y + 5, 'pops up first');
   assert.equal(f.y, y, 'then rests on the ground');
   assert.equal(log.find((e) => e.k === 'kill').f, 'blue');
+  assert.equal(red.kart.carry, 0);
 });
 
 test('a carrier wrecked inside the capture zone does not score', (t) => {
@@ -302,25 +305,46 @@ test('whoever helped wreck a kart gets an assist', (t) => {
   assert.deepEqual([red.kills, red.assists, mate.kills, mate.assists], [0, 1, 1, 0]);
 });
 
-test('a flag carrier drives as fast as everyone else', (t) => {
-  const { join, put, tick, steal } = match(t);
-  const red = join('red');
-  put(join('blue'), FIELD);
-  steal(red);
-  assert.equal(red.carrying, 'blue');
-  const free = newKart(red.kart.x, red.kart.y, red.kart.z, red.kart.yaw), loaded = { ...red.kart };
-  Object.assign(loaded, free);
-  for (let i = 0; i < 60; i++) for (const k of [free, loaded]) stepKart(k, { throttle: 1, steer: i > 30 ? 1 : 0 }, 1 / 60);
-  assert.deepEqual([loaded.speed, loaded.yaw, loaded.x], [free.speed, free.yaw, free.x]);
-  tick();
+test('a carrier is slower but keeps full control, on the server and in prediction', () => {
+  const run = (carry, steer, frames) => {
+    const k = newKart(FIELD.x, groundAt(FIELD.x, FIELD.z, 50), ARENA === 'showdown' ? 30 : 3, 0);
+    if (ARENA !== 'showdown') k.x = 90;
+    k.carry = carry;
+    k.speed = k.vz = steer ? 12 : MAX_SPEED;
+    for (let i = 0; i < frames; i++) stepKart(k, { throttle: 1, steer }, 1 / 60);
+    return k;
+  };
+  const free = run(0, 0, 30), loaded = run(1, 0, 30);
+  assert.equal(free.speed, MAX_SPEED);
+  assert.ok(Math.abs(loaded.speed - MAX_SPEED * CARRY_SPEED) < 1e-9);
+  const turn = run(1, 1, 60).yaw / run(0, 1, 60).yaw;
+  assert.ok(turn > 0.9 && turn < 1, String(turn));
 });
 
-test('a kart that drives into another is held back and does not shove it', () => {
-  const y = groundAt(FIELD.x, FIELD.z, 50), a = newKart(FIELD.x, y, FIELD.z, 0), b = newKart(FIELD.x, y, FIELD.z + 2, 0);
-  a.vz = a.speed = 20;
-  collideKarts(a, [b]);
-  assert.ok(Math.abs(b.z - a.z - 2.5) < 1e-9 && a.vz < 0 && a.vz > -4.1);
-  assert.deepEqual([b.vx, b.vz, b.z], [0, 0, FIELD.z + 2]);
+test('a kart contact is the same whoever joined first, and keeps momentum', () => {
+  const y = groundAt(FIELD.x, FIELD.z, 50);
+  const make = () => {
+    const a = newKart(FIELD.x, y, FIELD.z, 0), b = newKart(FIELD.x, y, FIELD.z + 2, 0);
+    a.vz = a.speed = 20;
+    return [a, b];
+  };
+  const [a, b] = make(), [c, d] = make();
+  collidePair(a, b);
+  collidePair(d, c);
+  assert.deepEqual([a, b], [c, d]);
+  assert.ok(Math.abs(a.vz + b.vz - 20) < 1e-9);
+  assert.ok(b.vz > a.vz && b.vz <= 12.1, 'the kart in front is pushed ahead');
+  assert.ok(Math.abs(b.z - a.z - 2.5) < 1e-9);
+  const [mine, other] = make();
+  collideKarts(mine, [other]);
+  assert.deepEqual(mine, a, 'the browser predicts the same for its own kart');
+});
+
+test('a chain of blasts cannot fling a kart faster and faster', () => {
+  const k = newKart(FIELD.x, 0, FIELD.z, 0);
+  for (let i = 0; i < 20; i++) knockKart(k, 12, 7, 0);
+  assert.ok(Math.hypot(k.vx, k.vz) <= 28.001);
+  assert.equal(k.vy, 7);
 });
 
 // ---------- arena ----------
@@ -357,23 +381,20 @@ test('both teams have the same way to go, from the flag, the spawns and the pick
   for (const team of TEAMS) for (const s of [...spawns[team], flagBases[team]]) assert.equal(blocked(s.x, s.z, s.y, s.yaw ?? 0), false);
 });
 
-test('reckless driving rarely leaves Showdown and never gets a kart stuck in a wall', { skip: ARENA !== 'showdown' }, () => {
+test('reckless driving never leaves Showdown or gets a kart stuck in a wall', { skip: ARENA !== 'showdown' }, () => {
   let seed = 5;
   const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  let fell = 0; // a kart at full speed off a high deck can clear a rail
   for (let run = 0; run < 24; run++) {
     const s = [...spawns.red, ...spawns.blue][run % 18], k = newKart(s.x, s.y, s.z, s.yaw);
-    let inp = { throttle: 1, steer: 0 };
+    let inp = { throttle: 1, steer: 0, drift: 0 };
     for (let i = 0; i < 60 * 60; i++) {
-      if (i % 40 === 0) inp = { throttle: rnd() < 0.8 ? 1 : -1, steer: Math.round(rnd() * 2 - 1) };
+      if (i % 40 === 0) inp = { throttle: rnd() < 0.8 ? 1 : -1, steer: Math.round(rnd() * 2 - 1), drift: rnd() < 0.4 ? 1 : 0 };
       if (i % 700 === 699) knockKart(k, (rnd() - 0.5) * 30, 10, (rnd() - 0.5) * 30);
       stepKart(k, inp, 1 / 60);
-      assert.ok([k.x, k.y, k.z, k.vx, k.vz].every(Number.isFinite), `run ${run}`);
-      if (k.y < -6) { fell++; break; }
+      assert.ok(k.y > -6 && [k.x, k.z, k.vx, k.vz].every(Number.isFinite), `run ${run} left the map at ${k.x}, ${k.y}, ${k.z}`);
     }
     assert.equal(blocked(k.x, k.z, k.y), false);
   }
-  assert.ok(fell <= 2, `${fell} of 24 minutes ended in a fall`);
 });
 
 test('the flag of the winning capture still lands at home behind the results', (t) => {
@@ -389,4 +410,21 @@ test('the flag of the winning capture still lands at home behind the results', (
   assert.equal(game.phase, 'ended');
   assert.equal(game.flags.blue.state, 'home');
   assert.deepEqual(game.score, { red: 1, blue: 0 });
+});
+
+test('by default only the tenth capture ends a match, however long it takes', (t) => {
+  let now = 1e9;
+  t.mock.method(Date, 'now', () => now);
+  const game = new Game({ bots: false });
+  const p = game.addHuman(null, 'A', 'red');
+  now += 5 * 3600 * 1000;
+  game.match.judge(now);
+  assert.equal(game.phase, 'playing');
+  assert.equal(game.match.timeLeft(now), -1);
+  for (let i = 1; i <= 10; i++) {
+    assert.equal(game.phase, 'playing', `after ${i - 1}`);
+    game.onCapture(p);
+  }
+  assert.deepEqual([game.phase, game.match.winner, game.score.red], ['ended', 'red', 10]);
+  assert.ok(game.match.timeLeft(now) > 0, 'the results still count down');
 });

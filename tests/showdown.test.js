@@ -16,7 +16,7 @@ import {
 } from '../shared/map.js';
 import { W, FLAG_HEIGHT, DECK_HEIGHT } from '../shared/showdown.js';
 import { newKart, stepKart } from '../shared/physics.js';
-import { lineClear } from '../server/bots.js';
+import { lineClear, perched } from '../server/bots.js';
 import { buildShowdown, railChains } from '../public/js/showdown.js';
 
 const arena = ARENA === 'showdown' ? test : test.skip;
@@ -90,10 +90,12 @@ arena('drive both ways across every ramp and through both cuts', () => {
         for (const [[x, z], [X, Z]] of [pair, pair.slice().reverse()]) {
           const k = newKart(x * s * W, 100, z * d * W, Math.atan2((X - x) * s, (Z - z) * d));
           k.y = groundAt(k.x, k.z, 100);
-          let reached = false;
+          let reached = false, air = 0;
           for (let i = 0; i < 360; i++) {
             stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
-            assert.ok(k.grounded, JSON.stringify({ pair, k }));
+            // A crest taken at speed makes a short hop, low enough to stay between the rails
+            air = k.grounded ? 0 : air + 1;
+            assert.ok(air < 45 && k.y - groundAt(k.x, k.z, k.y) < 1.5, JSON.stringify({ pair, k }));
             if (Math.hypot(X * s * W - k.x, Z * d * W - k.z) < 0.45) {
               reached = true;
               break;
@@ -313,5 +315,40 @@ arena('the nose stops at the flag platform and rolling off its edge never jerks 
       stepKart(k, { throttle: i < coast ? 1 : 0, steer: 0 }, 1 / 60);
       assert.ok(Math.hypot(k.x - x, k.z - z) < Math.max(Math.hypot(vx, vz), Math.hypot(k.vx, k.vz)) / 60 + 0.45);
     }
+  }
+});
+
+arena('each corner triangle has one box in its middle, reached from the flag platform or in reverse', () => {
+  const wings = platforms.filter((p) => p.kind === 'wing');
+  assert.equal(wings.length, 4);
+  for (const p of wings) {
+    const on = boxSpots.filter((b) => b.y === p.top && b.x > p.x0 && b.x < p.x1 && b.z > p.z0 && b.z < p.z1);
+    assert.equal(on.length, 1);
+    const b = on[0], s = Math.sign(b.x), d = Math.sign(b.z);
+    assert.ok(perched[boxSpots.indexOf(b)], 'bots on the ground leave it alone');
+    const reaches = (x, z, throttle) => {
+      const y = groundAt(x, z, 20), yaw = Math.atan2(b.x - x, b.z - z) + (throttle < 0 ? Math.PI : 0), k = newKart(x, y, z, yaw);
+      for (let i = 0; i < 180; i++) {
+        stepKart(k, { throttle, steer: 0 }, 1 / 60);
+        if (Math.hypot(k.x - b.x, k.z - b.z) < 2.7 && Math.abs(k.y - b.y) < 2.5) return true;
+      }
+      return false;
+    };
+    assert.ok(reaches(s * 55 * W, 0, 1), 'off the flag platform');
+    assert.ok(reaches(b.x - s * 20, b.z, -1), 'in reverse from the middle');
+    assert.ok(reaches(b.x, b.z + d * 20, -1), 'in reverse from the outside');
+  }
+  assert.equal(perched.filter(Boolean).length, 4, 'every other box is on a road');
+});
+
+arena('the outer rails stop a kart at any height, and shots still fly over them', () => {
+  const outer = walls.filter((w) => w.fence);
+  assert.ok(outer.length > 40, String(outer.length));
+  for (const w of outer) {
+    const [[x, , z], [X, , Z]] = w.line, mx = (x + X) / 2, mz = (z + Z) / 2;
+    const roof = platforms.some((p) => p.top > w.top + 0.1 && mx > p.x0 && mx < p.x1 && mz > p.z0 && mz < p.z1);
+    if (roof) continue; // the hub's roof carries traffic over these
+    assert.ok(blocked(mx, mz, w.top + 0.5) && blocked(mx, mz, w.top + 12));
+    assert.equal(solidAt(mx, w.top + 3, mz), false);
   }
 });

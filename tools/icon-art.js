@@ -107,6 +107,17 @@ const scenes = {
   },
   decoy: () => { const o = equipment('crate'); o.scale.setScalar(1.72); o.rotation.set(0.32, 0.5, -0.12, 'ZXY'); return [o]; },
   airstrike: () => [put('airstrike', [0, -0.35], [0.12, 0.42, 1], 1.95, [0, 1, 0]), ...[[-1.25, 1.75], [1.25, 1.85], [0, 2.5]].map(([x, y]) => ribbon([[x, y - 0.5], [x, y], [x, y + 0.75]], (t) => 0.34 * (1 - t * 0.5), (t) => [t < 0.4 ? 0xffc02e : 0xff6a1c, 1 - t], -2))],
+  portal: () => {
+    // The gun in front of an open portal
+    const swirl = Array.from({ length: 3 }, (_, k) => ribbon(Array.from({ length: 9 }, (_, i) => {
+      const a = k * 2.094 + i * 0.42, r = 2.35 - i * 0.24;
+      return [Math.cos(a) * r * 0.92, 0.25 + Math.sin(a) * r];
+    }), (t) => 0.34 * (1 - t * 0.6), (t) => [t < 0.5 ? 0x7b4bff : 0x7fe9ff, 1 - t * 0.35], -2));
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(2.3, 64), new THREE.MeshBasicMaterial({ color: 0x2a1454 }));
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(2.36, 0.2, 16, 72), new THREE.MeshStandardMaterial({ color: 0xffc93a, roughness: 0.35, emissive: 0xffa21a, emissiveIntensity: 0.25 }));
+    for (const o of [disc, rim]) { o.position.set(0, 0.25, o === disc ? -2.4 : -2); o.scale.x = 0.92; }
+    return [disc, ...swirl, rim, put('portal', [-0.55, -1.0, 1], [0.95, 0.75, 0.6], 1.6, [-0.35, 1, 0.7])];
+  },
   slash: () => [put('slash', [-1.15, -1.15, 1], [1, 0.95, 0.2], 1.6, [0, 0.15, 1]),
     ribbon([[-2.5, 0.6], [-1.3, 2.1], [0.6, 2.5], [2.3, 1.5]], (t) => 0.42 * Math.sin(Math.PI * t), (t) => [t > 0.5 ? 0xffffff : 0x39c6ff, 0.35 + 0.65 * t], -1),
     ribbon([[-1.5, -2.3], [0.5, -2.35], [2, -1.2], [2.5, 0.4]], (t) => 0.3 * Math.sin(Math.PI * t), (t) => [t > 0.5 ? 0xffffff : 0x39c6ff, 0.35 + 0.65 * t], -1),

@@ -6,7 +6,7 @@ export const STEP = 0.7;
 // The nose is ahead of the wheels, so near the top of a ramp it sees a taller step.
 const NOSE_STEP = 1;
 // A kart held against a wall keeps enough wheel speed to steer at the full rate.
-const WALL_SPEED = 7;
+const WALL_SPEED = 8.4;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -46,8 +46,8 @@ function touches(p, x, z, yaw) {
   return true;
 }
 // Does the side of p stop a kart here, rather than being low enough to drive onto?
-function stops(p, x, z, y, yaw) {
-  const above = topAt(p, x, z) - y;
+function stops(p, x, z, y, yaw, fenced) {
+  const above = fenced ? Infinity : topAt(p, x, z) - y;
   if (above <= STEP) return false;
   return contains(p, x, z, KART_RADIUS) || (yaw !== undefined && above > NOSE_STEP && touches(p, x, z, yaw));
 }
@@ -100,6 +100,21 @@ export function surfaceQueries(platforms, walls) {
     }
     return best;
   }
+  // The same ground with its slope, written into out: dx and dz are the rise per unit along x and z.
+  // They come from the ramp itself, so they are exact and change only where the visible slope does.
+  function footing(x, z, y, out) {
+    out.y = -Infinity;
+    out.dx = out.dz = 0;
+    for (const p of near(x, z)) {
+      if (!contains(p, x, z, 0)) continue;
+      const t = topAt(p, x, z), r = p.ramp;
+      if (t > y + STEP || t <= out.y) continue;
+      out.y = t;
+      out.dx = r?.axis === 'x' ? (r.y1 - r.y0) / (p.x1 - p.x0) : 0;
+      out.dz = r?.axis === 'z' ? (r.y1 - r.y0) / (p.z1 - p.z0) : 0;
+    }
+    return out;
+  }
   // The rear wheels can climb a side triangle or the step between the flag and the pillars.
   function reverseLedge(k, x, z) {
     for (const p of near(x, z)) {
@@ -118,11 +133,22 @@ export function surfaceQueries(platforms, walls) {
     }
     return null;
   }
+  // An outer rail reaches up to the sky, except for a kart on a floor that passes over it.
+  const floors = new Set(platforms);
+  function fenced(p, x, z, y) {
+    if (!p.fence) return false;
+    for (const q of near(x, z)) {
+      if (!floors.has(q) || !contains(q, x, z, 0)) continue;
+      const t = topAt(q, x, z);
+      if (t > p.top + 0.1 && t <= y + STEP) return false;
+    }
+    return true;
+  }
   // With a heading, the kart's full length has to fit.
   function blocked(x, z, y, yaw) {
     for (const p of near(x, z)) {
-      if ((p.bottom ?? p.y0) >= y + KART_HEIGHT || (p.top ?? p.y1) <= y + STEP) continue;
-      if (stops(p, x, z, y, yaw)) return true;
+      if ((p.bottom ?? p.y0) >= y + KART_HEIGHT || (!p.fence && (p.top ?? p.y1) <= y + STEP)) continue;
+      if (stops(p, x, z, y, yaw, fenced(p, x, z, y))) return true;
     }
     return false;
   }
@@ -144,7 +170,7 @@ export function surfaceQueries(platforms, walls) {
     for (let pass = 0; pass < 4; pass++) {
       let moved = false;
       for (const p of near(k.x, k.z)) {
-        if ((p.bottom ?? p.y0) >= k.y + KART_HEIGHT || !stops(p, k.x, k.z, k.y, k.yaw)) continue;
+        if ((p.bottom ?? p.y0) >= k.y + KART_HEIGHT || !stops(p, k.x, k.z, k.y, k.yaw, fenced(p, k.x, k.z, k.y))) continue;
         const { depth, face } = exit(p, k), move = Math.min(depth + 0.001, limit);
         if (move <= 0) continue;
         limit -= move;
@@ -172,5 +198,29 @@ export function surfaceQueries(platforms, walls) {
     }
     return false;
   }
-  return { groundAt, blocked, solidAt, separateKart, reverseLedge, slideOff };
+  // The face a small object enters between a, in the open, and b, inside something solid or under
+  // its top. Returns the outward normal and f, the fraction of the way at which they touch.
+  function surfaceHit(a, b) {
+    let best = null;
+    for (const p of near(b.x, b.z)) {
+      const r = p.ramp, dx = r?.axis === 'x' ? (r.y1 - r.y0) / (p.x1 - p.x0) : 0, dz = r?.axis === 'z' ? (r.y1 - r.y0) / (p.z1 - p.z0) : 0;
+      if (!contains(p, b.x, b.z, 0) || b.y > topAt(p, b.x, b.z)) continue;
+      const top = topAt(p, b.x, b.z), bottom = p.bottom ?? p.y0;
+      if (b.y < bottom && a.y < bottom) continue;
+      let f = -1, n = null;
+      // Each face as the distance outside it at a and at b. The last one crossed is where it goes in.
+      const face = (from, to, x, y, z) => {
+        if (from < 0 || from - to < 1e-9) return;
+        const t = from / (from - to);
+        if (t > f) { f = t; n = { x, y, z }; }
+      };
+      const len = Math.hypot(dx, 1, dz);
+      face(a.y - (top + (a.x - b.x) * dx + (a.z - b.z) * dz), b.y - top, -dx / len, 1 / len, -dz / len);
+      if (b.y >= bottom) face(bottom - a.y, bottom - b.y, 0, -1, 0);
+      for (const e of p.edges ?? box(p)) face(e.c - a.x * e.nx - a.z * e.nz, e.c - b.x * e.nx - b.z * e.nz, -e.nx, 0, -e.nz);
+      if (n && (!best || f < best.f)) best = { f: Math.min(1, f), n };
+    }
+    return best;
+  }
+  return { groundAt, footing, surfaceHit, blocked, solidAt, separateKart, reverseLedge, slideOff };
 }

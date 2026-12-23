@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { blocked, solidAt, ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, groundLift, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, chargeTime, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashKart, slashHits } from '../shared/weapons.js';
+import { WEAPONS, BOX_ITEMS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, chargeTime, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashKart, slashHits } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 
 // Two human protocol endpoints on one match clock. Use an empty straight
@@ -171,10 +171,10 @@ test('weighted item intervals and a restricted two-player pool produce the expec
   }
   assert.equal(draw(0.6), 'frost');
   assert.equal(draw(0.63), 'shield');
-  game.itemPool = Object.keys(WEAPONS);
+  game.itemPool = BOX_ITEMS;
   const total = Object.values(WEAPONS).reduce((s, w) => s + w.weight, 0);
   let i = 0;
-  for (const [name, w] of Object.entries(WEAPONS)) {
+  for (const [name, w] of Object.entries(WEAPONS).filter(([name]) => name !== 'portal')) {
     for (const part of [0.05, 0.5, 0.95]) assert.equal(draw((i + w.weight * part) / total), name);
     i += w.weight;
   }
@@ -416,15 +416,15 @@ test('Invincibility is a touch faster than Spiky in prediction and on the server
   use(red, 'shield');
   const predicted = { ...red.kart };
   assert.equal(predicted.starT, 5);
-  for (let i = 1; i <= 38; i++) {
+  for (let i = 1; i <= 33; i++) {
     input(red, i);
     tick();
     for (let j = 0; j < 2; j++) stepKart(predicted, { throttle: 1, steer: 0 }, 1 / 60);
     assert.deepEqual(snap(red).kart, predicted);
   }
   assert.ok(Math.abs(predicted.speed - MAX_SPEED * STAR_MULTIPLIER) < 1e-9);
-  assert.equal(SPIKY_MULTIPLIER, 1.1);
-  assert.equal(STAR_MULTIPLIER, 1.12);
+  assert.equal(SPIKY_MULTIPLIER, 1.3);
+  assert.equal(STAR_MULTIPLIER, 1.4);
   tick(120);
   assert.equal(red.kart.starT, 0);
   use(red, 'shield');
@@ -721,7 +721,7 @@ test('anywhere on the map, all four lobs land where they were aimed and the arro
     game.giveWeapon(red, w);
     red.lag = 0;
     const power = chargePower(held * chargeTime(w), w), from = { ...red.kart };
-    const first = w === 'cannon' ? volleyPower(power, 0) : power, seen = lobPreview(from, first), end = w === 'airstrike' ? strikeSpot(from, power) : lobPath(from, first).at(-1);
+    const first = w === 'cannon' ? volleyPower(power, 0) : power, seen = lobPreview(from, first), end = w === 'airstrike' ? strikeSpot(from, power) : lobPath(from, first, w === 'cannon' ? 'shell' : w).at(-1);
     game.press(red);
     game.throwLob(red, held * chargeTime(w));
     if (w === 'cannon') game.updateActions(Date.now());
@@ -975,7 +975,7 @@ test('pickups come in three tiers, with Invincibility and the Airstrike the rare
   assert.deepEqual(TIERS[0].items.toSorted(), ['burst', 'minigun', 'rocket']);
   assert.deepEqual(TIERS[2].items.toSorted(), ['airstrike', 'shield']);
   for (const w of ['sentry', 'cannon', 'sticky']) assert.equal(WEAPONS[w].tier, 1);
-  assert.deepEqual(TIERS.flatMap((x) => x.items).toSorted(), Object.keys(WEAPONS).toSorted());
+  assert.deepEqual(TIERS.flatMap((x) => x.items).toSorted(), BOX_ITEMS.toSorted());
   const total = Object.values(WEAPONS).reduce((s, w) => s + w.weight, 0);
   assert.ok(WEAPONS.shield.weight / total < 0.04 && WEAPONS.shield.weight < WEAPONS.sentry.weight && WEAPONS.rocket.weight / total > 0.15);
 });

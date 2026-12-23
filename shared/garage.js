@@ -16,6 +16,41 @@ export const PARTS = {
     'Germany', 'Italy', 'Nigeria', 'Sweden', 'Pride', 'Progress', 'Trans', 'Lesbian', 'Gay Men', 'Bi', 'Pan', 'Ace',
     'Non-binary', 'Stonks', 'Red Flag', 'Bruh'],
 };
+// The long lists, sorted into sections. Every option is in exactly one (the tests check it).
+export const PART_GROUPS = {
+  hat: {
+    Classics: ['None', 'Crown', 'Top Hat', 'Party', 'Propeller', 'Chef', 'Viking', 'Cowboy', 'Pirate', 'Santa', 'Mohawk', 'Halo', 'Headphones'],
+    Animals: ['Bunny', 'Cat', 'Unicorn', 'Shark Fin', 'Duck', 'Cheetah'],
+    Food: ['Donut', 'Mushroom', 'Burger', 'Ice Cream', 'Banana', 'Chai', 'Cheese'],
+    Silly: ['Cone', 'Cactus', 'Plunger', 'Alien', 'Toilet', 'Poop', 'Chappal', 'Tinfoil'],
+  },
+  face: {
+    Classics: ['None', 'Moustache', 'Shades', 'Beard', 'Monocle'],
+    Silly: ['Clown', 'Googly', 'Grin', 'Pig', 'Tongue', 'Cheetah'],
+    Memes: ['Deal With It', 'Crying', 'Side Eye', 'Chad'],
+  },
+  wheels: {
+    Racing: ['Racer', 'Off-road', 'Gold', 'Whitewall', 'Spiked', 'Rainbow'],
+    Silly: ['Donut', 'Pizza', 'Smiley', 'Eyeball', 'Melon', 'Cheese'],
+  },
+  flag: {
+    Fun: ['None', 'Smiley', 'Cool', 'Silly', 'Skull', 'Heart', 'Checkered', 'Stonks', 'Red Flag', 'Bruh'],
+    Countries: ['India', 'USA', 'Brazil', 'Japan', 'France', 'Germany', 'Italy', 'Nigeria', 'Sweden'],
+    Pride: ['Pride', 'Progress', 'Trans', 'Lesbian', 'Gay Men', 'Bi', 'Pan', 'Ace', 'Non-binary'],
+  },
+};
+// name, what it is, and other words people may search for
+export const SLOTS = {
+  hat: ['Hats', 'Goes on top of the helmet', 'headgear driver'],
+  face: ['Faces', 'Worn on the visor', 'mask glasses driver'],
+  front: ['Front', 'The nose of the kart', 'bumper nose'],
+  rear: ['Back', 'Bolted on behind the driver', 'rear spoiler tail'],
+  sides: ['Sides', 'Along both sides of the kart', 'pods panels'],
+  hood: ['Hood', 'The pattern on the bodywork', 'bonnet pattern paint stripes'],
+  trim: ['Trim', 'The finish of the metal parts', 'metal color chrome'],
+  wheels: ['Wheels', 'All four wheels', 'tires tyres rims'],
+  flag: ['Flags', 'Flies from the back of the kart', 'banner'],
+};
 const DEFAULTS = Object.fromEntries(Object.entries(PARTS).map(([slot, list]) => [slot, list[0]]));
 
 // Ready-made karts. Parts left out are the default.
@@ -79,6 +114,27 @@ export const PRESET_GROUPS = { Memes: memes, Pride: pride, Classics: classics };
 // Classic stays first
 export const PRESETS = { ...classics, ...memes, ...pride };
 export const presetLook = (name) => cleanLook(PRESETS[name]);
+
+// Everything in the garage that matches all the words typed, by name, kind or section.
+// Names that start with the words come first within their kind.
+const plain = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export function searchGarage(query) {
+  const words = plain(query).split(' ').filter(Boolean), found = [];
+  if (!words.length) return found;
+  const add = (slot, name, about) => {
+    const text = ' ' + plain(`${name} ${about}`);
+    if (words.every((w) => text.includes(' ' + w))) found.push({ slot, name, first: plain(name).startsWith(words.join(' ')) });
+  };
+  for (const [group, karts] of Object.entries(PRESET_GROUPS)) for (const name of Object.keys(karts)) add('preset', name, `presets ready made karts ${group}`);
+  for (const [slot, list] of Object.entries(PARTS)) {
+    const [title, , more] = SLOTS[slot];
+    for (const name of list) {
+      const group = Object.entries(PART_GROUPS[slot] ?? {}).find(([, names]) => names.includes(name))?.[0] ?? '';
+      add(slot, name, `${title} ${slot} ${more} ${group}`);
+    }
+  }
+  return found.sort((a, b) => b.first - a.first);
+}
 
 export const EMOTES = [
   ['💀', 'Khel khatam!'],

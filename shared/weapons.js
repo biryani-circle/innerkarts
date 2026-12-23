@@ -2,7 +2,7 @@
 // count is the number of volleys, rounds, drops or seconds shown in the badge.
 // Opponents cannot see a secret pickup on the kart until it is used.
 // A single activation with multiple simultaneous projectiles has no badge.
-import { groundAt, solidAt, blocked } from './map.js';
+import { groundAt, solidAt, blocked, surfaceHit, footing } from './map.js';
 import { bodyDist2, KART_RADIUS, KART_REACH } from './surfaces.js';
 import { groundTilt } from './physics.js';
 
@@ -21,6 +21,8 @@ export const WEAPONS = {
   sentry:  { family: 'lob', count: 1, label: 'Lob Sentry', unit: 'Hold for range · guards the spot' },
   airstrike: { family: 'lob', secret: true, count: 1, label: 'Airstrike', unit: 'Hold for range · rockets rain down' },
   slash:   { family: 'shot', count: 1, label: 'Sonic Slash', unit: 'Flash forward · kills in a line' },
+  // Never in a loot box, only earned as a perk (see perks.js and portal.js)
+  portal:  { family: 'warp', count: 1, label: 'Portal Gun', unit: 'One jump, straight through walls', weight: 0 },
 };
 // Every pickup in a tier is equally likely. weight is its share of the draw.
 export const TIERS = [
@@ -30,6 +32,7 @@ export const TIERS = [
 ];
 TIERS.forEach(({ weight, items }, tier) => { for (const w of items) Object.assign(WEAPONS[w], { weight, tier }); });
 export const WEAPON_LIST = Object.keys(WEAPONS);
+export const BOX_ITEMS = WEAPON_LIST.filter((w) => WEAPONS[w].weight > 0);
 export const MAX_HP = 100;
 // Strong enough that a full throw still rises as high as it did when it flew 0.15 s longer.
 export const LOB_GRAVITY = 84;
@@ -45,7 +48,8 @@ const NUKE_FALLOFF = [[3, MAX_HP], [7.7, 45], [13.02, 10]];
 const MINE_FALLOFF = [[2.07, MAX_HP], [5.01, 50], [6.44, 20], [8.98, 5]];
 
 // Direct hits and area damage are separate. splash is [close, at the blast edge].
-// Speeds and distances use arena units.
+// Speeds and distances use arena units. wall and floor: how much of its speed into the surface
+// a thrown object bounces back with. Without them it goes off, or lands, on contact.
 export const PROJ = {
   bullet: { speed: 90, grav: 0, life: 1.39, r: 1.5, dmg: 13, blast: 0 },
   rocket: { speed: 55.5, grav: 0, life: 5, r: 1.7, dmg: MAX_HP, splash: [25, 10], blast: 4.5 },
@@ -53,7 +57,7 @@ export const PROJ = {
   frost:  { speed: 52, grav: 0, life: 1.19, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
   shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, ...blast(1.1, 3.52, 6.82) },
   sticky: { grav: LOB_GRAVITY, life: 4, r: 1.69, dmg: MAX_HP, blast: 8.98, falloff: MINE_FALLOFF, fromBody: true, stick: true, wreck: true }, // r: 3% of leeway on a direct hit
-  sentry: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0 },
+  sentry: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0, wall: 0.25 },
   airstrike: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0, through: true }, // the flare. Nothing stops it: rockets come from the sky
 };
 // Browsers draw other karts this far in the past, so there is always a later
@@ -167,8 +171,26 @@ export function advanceProjectile(s, gravity, dt) {
   s.vy -= gravity * dt;
 }
 
-// Shots without gravity fly in a straight line along the nose of the kart that fired them.
+// Rockets, the Nuke, bullets and snowballs keep the line they were fired on: along the nose of the kart.
+// They never climb or dip with the ground, so a ramp in the way stops them like a wall. Only lobs feel gravity.
 export const flyShot = (s, kind, dt) => advanceProjectile(s, PROJ[kind].grav, dt);
+
+const FLAT = 0.6; // a face pointing up at least this much is a floor
+const WALL_GRIP = 0.6; // speed along a wall that is left after a bounce
+// A thrown object met something solid on the way from old to s. Puts it at the exact point of contact
+// and says what happened: 'end' where it goes off, sticks or lands, else 'bounce'.
+export function meetSurface(s, kind, old) {
+  const bounce = PROJ[kind].wall, hit = surfaceHit(old, s), n = hit?.n ?? { x: 0, y: 1, z: 0 }, f = hit?.f ?? 0;
+  // A hair off the surface, so the next step starts in the open
+  for (const a of ['x', 'y', 'z']) s[a] = old[a] + (s[a] - old[a]) * f + n[a] * 0.02;
+  if (solidAt(s.x, s.y, s.z)) Object.assign(s, { x: old.x, y: old.y, z: old.z });
+  if (n.y > FLAT || bounce === undefined) return 'end';
+  const into = Math.min(0, s.vx * n.x + s.vy * n.y + s.vz * n.z), out = -into * bounce;
+  s.vx = (s.vx - into * n.x) * WALL_GRIP + out * n.x;
+  s.vy = (s.vy - into * n.y) * WALL_GRIP + out * n.y;
+  s.vz = (s.vz - into * n.z) * WALL_GRIP + out * n.z;
+  return 'bounce';
+}
 export function hitsTerrain(s, previousY) {
   return solidAt(s.x, s.y, s.z) || s.y <= groundAt(s.x, s.z, previousY);
 }
@@ -185,14 +207,15 @@ export function blastDamage(spec, d) {
   return damage === MAX_HP && B < A ? MAX_HP - 1 : damage; // only the lethal core kills outright
 }
 
-// Where a throw flies until it meets the ground.
-export function lobPath(k, power) {
-  const s = lobLaunch(k, power), pts = [];
-  for (let i = 0; i < 1000 && s.y > -20; i++) {
-    pts.push([s.x, s.y, s.z]);
-    const y = s.y;
+// The path a throw takes, with its bounces, up to where it goes off or lands.
+export function lobPath(k, power, kind = 'shell') {
+  const s = lobLaunch(k, power), pts = [[s.x, s.y, s.z]];
+  for (let i = 0; i < 1000; i++) {
+    const old = { x: s.x, y: s.y, z: s.z };
     advanceProjectile(s, LOB_GRAVITY, 1 / 240);
-    if (hitsTerrain(s, y)) break;
+    const met = hitsTerrain(s, old.y) && meetSurface(s, kind, old);
+    pts.push([s.x, s.y, s.z]);
+    if ((met && met !== 'bounce') || s.y < -20) break;
   }
   return pts;
 }
@@ -236,7 +259,10 @@ export function slashKart(k) {
   const path = slashPath(k);
   [k.x, k.y, k.z] = path.at(-1);
   // It comes out already lying on the slope there, instead of digging in until it has swung over
-  if (k.grounded && k.y - groundAt(k.x, k.z, k.y) < 0.1) Object.assign(k, groundTilt(k.x, k.y, k.z, k.yaw), { pitchV: 0, rollV: 0 });
+  if (k.grounded && k.y - groundAt(k.x, k.z, k.y) < 0.1) {
+    const { dx, dz } = footing(k.x, k.z, k.y, {});
+    Object.assign(k, groundTilt(k.x, k.y, k.z, k.yaw), { pitchV: 0, rollV: 0, dx, dz, vy: k.vx * dx + k.vz * dz });
+  }
   k.hops = (k.hops || 0) + 1;
   return path;
 }

@@ -3,15 +3,19 @@ import { cleanLook, presetLook, PRESETS, EMOTES, EMOTE_MS } from '../shared/gara
 import {
   ARENA, TEAMS, spawns, boxSpots, groundAt, blocked, solidAt, KILL_Y,
 } from '../shared/map.js';
-import { newKart, stepKart, collideKarts, freezeKart, knockKart, ramming } from '../shared/physics.js';
+import { newKart, stepKart, collidePair, freezeKart, knockKart, ramming } from '../shared/physics.js';
 import { FLAG_STATES, PHASES } from '../shared/ctf.js';
+import { DEFAULT_LEVEL } from '../shared/setup.js';
 import { FlagManager } from './flags.js';
 import { Match } from './match.js';
+import { Perks } from './perks.js';
+import { PERKS } from '../shared/perks.js';
+import { portalExit } from '../shared/portal.js';
 import { isSuperUser } from './super.js';
 import { isSuperName } from '../shared/setup.js';
 import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
-  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, lobLaunch, orbitBall, SLASH, slashKart, slashHits,
+  WEAPONS, WEAPON_LIST, BOX_ITEMS, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, meetSurface, lobLaunch, orbitBall, SLASH, slashKart, slashHits,
 } from '../shared/weapons.js';
 import { BotBrain, TeamPlan, BOT_LEVELS, pickStyle } from './bots.js';
 
@@ -60,12 +64,12 @@ function aroundEdge(x, y, z, tx, ty, tz) {
 const shotInfo = (s) => ({ i: s.id, o: s.owner, n: s.tag, ...(s.from ? { a: s.from, ki: PROJ_KINDS.indexOf(s.kind), tm: s.team === 'red' ? 0 : 1 } : {}) });
 
 export class Game {
-  constructor({ teamSize = 4, capLimit = 3, matchSeconds = 480, bots = true, botCount = null, botLevel = 'normal', alwaysRun = false, items = null,
-    countdownSeconds = 0, overtimeSeconds = 120, flagReturnSeconds = 20 } = {}) {
+  constructor({ teamSize = 4, capLimit = 10, matchSeconds = 0, bots = true, botCount = null, botLevel = DEFAULT_LEVEL, alwaysRun = false, items = null,
+    countdownSeconds = 0, overtimeSeconds = 120, flagReturnSeconds = 20, perks = !items?.length } = {}) {
     this.alwaysRun = alwaysRun;
     // Optional restricted drop pool for calibration sessions
-    this.itemPool = items && items.length ? items.filter((w) => WEAPON_LIST.includes(w)) : WEAPON_LIST;
-    if (!this.itemPool.length) this.itemPool = WEAPON_LIST;
+    this.itemPool = items && items.length ? items.filter((w) => WEAPON_LIST.includes(w)) : BOX_ITEMS;
+    if (!this.itemPool.length) this.itemPool = BOX_ITEMS;
     this.teamSize = teamSize;
     this.capLimit = capLimit;
     this.botsEnabled = bots;
@@ -73,7 +77,7 @@ export class Game {
     this.levels = {};
     this.plans = {};
     for (const t of TEAMS) {
-      this.levels[t] = BOT_LEVELS[botLevel[t] || botLevel] || BOT_LEVELS.normal;
+      this.levels[t] = BOT_LEVELS[botLevel[t] || botLevel] || BOT_LEVELS[DEFAULT_LEVEL];
       this.plans[t] = new TeamPlan(this, t, this.levels[t]);
     }
     this.players = new Map();
@@ -84,6 +88,7 @@ export class Game {
     this.missed = new WeakMap(); // connection -> events it still has to get
     this.stepMs = 0; // how long a tick takes to work out, on average
     this.lastRoster = 0;
+    this.perks = new Perks(this, perks ? PERKS : null);
     this.flags = new FlagManager(this, flagReturnSeconds * 1000);
     this.match = new Match(this, { matchMs: matchSeconds * 1000, overtimeMs: overtimeSeconds * 1000, countdownMs: countdownSeconds * 1000 });
     this.resetMatch();
@@ -101,7 +106,7 @@ export class Game {
       id: this.nextId++, name, team, bot, ws: null,
       kart: newKart(0, 50, 0, 0), hp: MAX_HP, alive: false, respawnAt: 0, spawnSeq: 0,
       weapon: null, ammo: 0, pickupId: 0, lastSeq: -1, cdUntil: 0, charge: null, action: null,
-      shieldUntil: 0, guarded: false, frozenUntil: 0, awayUntil: 0,
+      shieldUntil: 0, guarded: false, frozenUntil: 0, awayUntil: 0, streak: 0, unlucky: 0, comeback: false, perk: null, perkPid: -1, perkUntil: 0, bornAt: 0,
       kills: 0, deaths: 0, caps: 0, returns: 0, assists: 0, carrying: null, lastAttacker: 0, lastAttackT: 0, hurtBy: new Map(),
     };
   }
@@ -244,6 +249,7 @@ export class Game {
     p.lag = 0;
     p.held = null;
     p.ack = p.lastInput = 0;
+    this.perks.onSpawn(p, now);
     if (p.bot) p.brain.reset();
     else this.sendTo(p, { t: 'respawn', x: best.x, y: best.y, z: best.z, yaw: best.yaw, seq: p.spawnSeq });
   }
@@ -257,7 +263,7 @@ export class Game {
             !Number.isFinite(m.throttle) || !Number.isFinite(m.steer)) return;
         p.lastInput = m.s;
         const axis = x => Math.max(-1, Math.min(1, x));
-        p.controls.push({ s: m.s, time: now, throttle: axis(m.throttle), steer: axis(m.steer) });
+        p.controls.push({ s: m.s, time: now, throttle: axis(m.throttle), steer: axis(m.steer), drift: m.drift ? 1 : 0 });
         // Commands describe intent only. Backlogs cannot buy extra simulation time.
         if (p.controls.length > 6) { p.controls.shift(); p.owed = Math.max(0, p.owed - 1); }
         break;
@@ -345,6 +351,7 @@ export class Game {
     for (const t of TEAMS) this.plans[t].next = 0;
     for (const p of this.players.values()) {
       p.kills = p.deaths = p.caps = p.returns = p.assists = 0;
+      this.perks.reset(p);
       p.alive = false; // so nobody avoids where a kart stood in the last match
     }
     for (const p of this.players.values()) this.spawn(p);
@@ -378,6 +385,7 @@ export class Game {
     this.score[p.team]++;
     this.sendRoster();
     this.match.judge(Date.now());
+    this.perks.onCapture(p, Date.now());
     return !this.match.scoring;
   }
 
@@ -417,6 +425,7 @@ export class Game {
   press(p, seq = 0, timed = false) {
     const now = Date.now();
     if (!this.canUse(p, now)) { this.refuse(p, seq); return; }
+    if (WEAPONS[p.weapon].family === 'warp') { this.warp(p); return; }
     this.dropGuard(p);
     p.shotSeq = seq;
     p.shotN = 0;
@@ -455,6 +464,21 @@ export class Game {
     shoot();
     this.spend(p);
     this.spawnShots(p, w);
+  }
+
+  // The Portal Gun. With nowhere safe to come out it does nothing and is not used up.
+  warp(p) {
+    const k = p.kart, away = TEAMS.map((t) => this.flags[t]).filter((f) => f.state !== 'home');
+    const to = portalExit(k, away, [...this.players.values()].filter((o) => o !== p && o.alive).map((o) => o.kart));
+    if (!to) return false;
+    this.dropGuard(p);
+    const from = [r2(k.x), r2(k.y), r2(k.z)];
+    Object.assign(k, to, { vy: 0 }); // speed and heading carry over
+    p.trail = []; // nobody saw it drive there
+    p.brain?.replan();
+    this.spend(p);
+    this.events.push({ k: 'warp', p: p.id, a: from, b: [r2(to.x), r2(to.y), r2(to.z)], yaw: Math.round(k.yaw * 1000) / 1000 });
+    return true;
   }
 
   release(p, cancel = false) {
@@ -578,7 +602,10 @@ export class Game {
   dropMine(p, t, decoy = false) {
     const k = p.kart;
     const fx = Math.sin(k.yaw), fz = Math.cos(k.yaw);
-    const mx = k.x - fx * 2.8, mz = k.z - fz * 2.8;
+    // Against a wall it drops in front of the wall, not inside it
+    let back = 0;
+    while (back < 2.8 && !solidAt(k.x - fx * (back + 0.6), k.y + 0.9, k.z - fz * (back + 0.6))) back += 0.2;
+    const mx = k.x - fx * back, mz = k.z - fz * back;
     // Mines fall to the ground. A fake box floats where it is let go.
     const g = decoy && !k.grounded ? k.y : groundAt(mx, mz, k.y + 0.5);
     if (g > -Infinity) {
@@ -817,6 +844,7 @@ export class Game {
     v.killedBy = attacker && attacker !== v ? attacker.id : 0; // hunters want revenge
     v.lastAttacker = 0;
     if (attacker && attacker !== v) attacker.kills++;
+    this.perks.onKill(v, attacker && attacker !== v && attacker.team !== v.team ? attacker : null, now);
     for (const [id, t] of v.hurtBy) {
       const helper = this.players.get(id);
       if (helper && helper !== attacker && helper.team !== v.team && now - t < ASSIST_MS) helper.assists++;
@@ -921,19 +949,20 @@ export class Game {
         if (pr.kind === 'airstrike') { ended(pr.x, pr.y, pr.z, 0); this.callStrike(pr, now); }
         return true;
       }
-      if (d.stick && hitWorld) {
+      const met = hitWorld && d.grav ? meetSurface(pr, pr.kind, { x: px, y: py, z: pz }) : null;
+      if (met === 'bounce') { if (pr.life > 0) continue; return true; }
+      if (met && d.stick) {
         // It stays where it hit, on the ground or up on a wall
-        Object.assign(pr, { x: px, y: py, z: pz, vx: 0, vy: 0, vz: 0, stuck: true, fuseAt: when + STICKY.quietMs + STICKY.fuseMs, liveAt: when + STICKY.armMs });
-        this.events.push({ k: 'stick', x: r2(px), y: r2(py), z: r2(pz) });
+        Object.assign(pr, { vx: 0, vy: 0, vz: 0, stuck: true, fuseAt: when + STICKY.quietMs + STICKY.fuseMs, liveAt: when + STICKY.armMs });
+        this.events.push({ k: 'stick', x: r2(pr.x), y: r2(pr.y), z: r2(pr.z) });
         return false;
       }
       if (pr.kind === 'sentry') {
-        pr.x = px; pr.y = py; pr.z = pz;
         this.deploySentry(pr, now);
         return true;
       }
       if (d.blast) {
-        if (hitWorld) boom(px, py, pz);
+        if (hitWorld && !met) boom(px, py, pz);
         else boom(pr.x, pr.y, pr.z, target);
       } else {
         ended(pr.x, pr.y, pr.z, pr.kind === 'frost' ? 1 : 0);
@@ -1025,7 +1054,10 @@ export class Game {
       // Measure the incoming ram before collision response removes the impact speed.
       if (playing) this.updateContacts(now);
       const alive = all.filter((p) => p.alive);
-      for (const p of alive) collideKarts(p.kart, alive.filter((o) => o.team === p.team || !(ramming(p.kart) || ramming(o.kart))).map((o) => o.kart));
+      for (let a = 0; a < alive.length; a++) for (let b = a + 1; b < alive.length; b++) {
+        const p = alive[a], o = alive[b];
+        if (p.team === o.team || !(ramming(p.kart) || ramming(o.kart))) collidePair(p.kart, o.kart);
+      }
     }
 
     for (const p of all) {
@@ -1048,6 +1080,7 @@ export class Game {
       this.updateStrikes(now);
       if (this.match.scoring) this.updateFlags(now, dt);
       this.match.judge(now);
+      this.perks.update(now);
       if (this.match.live) this.updateBoxes(now);
     } else this.flags.settle(now);
 
@@ -1106,7 +1139,7 @@ export class Game {
     for (const p of this.players.values()) {
       if (p.bot || p.ws?.readyState !== 1) continue;
       if (this.congested(p.ws)) continue;
-      const self = { q: p.spawnSeq, ack: p.ack, gives: p.gives || 0, owed: p.owed || 0, kart: p.kart, frozen: Math.max(0, p.frozenUntil - now) };
+      const self = { q: p.spawnSeq, ack: p.ack, gives: p.gives || 0, owed: p.owed || 0, kart: p.kart, frozen: Math.max(0, p.frozenUntil - now), perk: this.perks.view(p, now), dead: p.alive ? 0 : Math.max(0, p.respawnAt - now) };
       p.ws.send(`${this.caughtUp(p.ws, snapshot, text).slice(0, -1)},"self":${JSON.stringify(self)}}`);
     }
     if (this.watchers.size) {

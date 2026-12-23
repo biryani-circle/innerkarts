@@ -1,7 +1,7 @@
 import { stepKart, collideKarts } from '../../shared/physics.js';
 import { slashKart } from '../../shared/weapons.js';
 
-const DRAWN = ['x', 'y', 'z', 'yaw', 'pitch', 'roll', 'dip'];
+const DRAWN = ['x', 'y', 'z', 'yaw', 'pitch', 'roll', 'dip', 'sus', 'vy'];
 const neutral = { throttle: 0, steer: 0 };
 
 // One 30 Hz command spans two 60 Hz simulation steps. A partial pair stays
@@ -32,7 +32,7 @@ export class Prediction {
   }
 
   command(input) {
-    const cmd = { t: 'input', q: this.q, s: ++this.sequence, throttle: input.throttle, steer: input.steer };
+    const cmd = { t: 'input', q: this.q, s: ++this.sequence, throttle: input.throttle, steer: input.steer, drift: input.drift };
     this.pending.push(cmd);
     if (this.pending.length > 45) this.pending.shift();
     this.send(cmd);

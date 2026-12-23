@@ -117,7 +117,7 @@ test('the aim preview ends where the thrown bomb sticks', () => {
   t.fire(1);
   t.run(450);
   const held = (t.now - t.p.charge.t0) / 1000;
-  const preview = lobPath(k, chargePower(held, 'sticky'));
+  const preview = lobPath(k, chargePower(held, 'sticky'), 'sticky');
   t.fire(0);
   t.run(3000);
   const stuck = t.game.projectiles.find((pr) => pr.kind === 'sticky' && pr.stuck)
@@ -130,8 +130,8 @@ test('the aim preview ends where the thrown bomb sticks', () => {
 
 test('every pickup has a family the server handles', () => {
   for (const [name, w] of Object.entries(WEAPONS)) {
-    assert.ok(['shot', 'seq', 'lob', 'self'].includes(w.family), name);
-    assert.ok(w.count >= 1 && w.weight > 0, name);
+    assert.ok(['shot', 'seq', 'lob', 'warp'].includes(w.family), name);
+    assert.ok(w.count >= 1 && (name === 'portal' ? w.weight === 0 : w.weight > 0), name);
   }
 });
 

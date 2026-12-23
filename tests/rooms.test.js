@@ -13,7 +13,9 @@ test('game rules are clamped to safe values', () => {
   assert.deepEqual(cleanSetup({ level: 'hard', bots: 500, captures: -3, minutes: 4.4 }),
     { level: 'hard', bots: 11, captures: 1, minutes: 4 });
   assert.deepEqual(cleanSetup({ level: '__proto__', bots: 'x', captures: NaN }),
-    { level: 'normal', bots: 7, captures: 3, minutes: 8 });
+    { level: 'hard', bots: 7, captures: 10, minutes: 0 });
+  assert.equal(cleanSetup({ level: 'extreme', minutes: 0 }).level, 'extreme');
+  assert.deepEqual([cleanSetup({ minutes: 1 }).minutes, cleanSetup({ minutes: 99 }).minutes], [2, 30]);
   assert.deepEqual(cleanSetup(null), cleanSetup({}));
 });
 
@@ -70,4 +72,9 @@ test('create a game over HTTP and join it by code', async (t) => {
   ws.close();
   const [code] = await once(new WebSocket(`ws://localhost:${port}/?room=NOPE`), 'close');
   assert.equal(code, 4404);
+});
+
+test('created games follow the server setting for perks', () => {
+  const on = (options) => !!new Rooms(options).create({}).game.perks.config;
+  assert.deepEqual([on({}), on({ perks: false }), on({ items: ['rocket'] })], [true, false, false]);
 });

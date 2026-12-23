@@ -68,7 +68,7 @@ test('a lob thrown at full speed over a 266 ms connection leaves the kart at onc
   const from = now();
   c.run(300);
   const s = lobLaunch(c.kart, chargePower((now() - from) / 1000, 'sticky'));
-  const landing = lobPath(c.kart, chargePower((now() - from) / 1000, 'sticky')).at(-1);
+  const landing = lobPath(c.kart, chargePower((now() - from) / 1000, 'sticky'), 'sticky').at(-1);
   c.send(0);
   c.launch('sticky', s);
   c.run(FRAME);
@@ -84,7 +84,7 @@ test('a lob thrown at full speed over a 266 ms connection leaves the kart at onc
   c.run(1100);
   assert.equal(c.shots.visible().length, 1, 'one bomb, not a copy of each');
   assert.equal(c.shots.visible()[0].ghost, false, 'handed over to the server');
-  assert.ok(jump < 0.6, 'smooth hand-over: ' + jump);
+  assert.ok(jump < Math.hypot(s.vx, s.vz) * 0.01, 'smooth hand-over: ' + jump); // in proportion to the speed of the throw
   const real = game.projectiles[0];
   assert.ok(Math.hypot(real.x - landing[0], real.z - landing[2]) < 1.5, 'lands where the preview showed');
 });

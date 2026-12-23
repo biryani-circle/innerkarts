@@ -4,20 +4,23 @@ import { Box3, Vector3 } from 'three';
 import { createRacer } from '../public/js/kart.js';
 import { ARENA, platforms, spawns, groundAt, solidAt } from '../shared/map.js';
 import { referenceCamera } from '../public/js/reference-camera.js';
-import { newKart, stepKart, freezeKart, groundTilt, MAX_SPEED } from '../shared/physics.js';
+import { newKart, stepKart, freezeKart, groundTilt, MAX_SPEED, PACE } from '../shared/physics.js';
+
+// The recording was driven at PACE 1. Faster karts take the same lines in less time,
+// so these tests divide the step by PACE and compare against the recorded distances.
 
 function openCourt() {
   return ARENA === 'showdown' ? newKart(95, 0, 35, 0) : newKart(91, 0, 8, 0);
 }
 
-test('holding W+D or W+A slides round about 2.2 kart lengths at the recorded lap time', () => {
+test('holding W+D or W+A slides round a two-kart diameter at the recorded lap time', () => {
   const racer = createRacer('red');
   const length = new Box3().setFromObject(racer.body).getSize(new Vector3()).z;
   racer.dispose();
   for (const steer of [-1, 1]) {
     for (const entry of [0, MAX_SPEED]) {
       const k = openCourt();
-      if (ARENA !== 'showdown') Object.assign(k, { x: steer > 0 ? 90 : 84, z: 3 });
+      if (ARENA !== 'showdown') Object.assign(k, { x: entry ? 86 : 90, z: 3 });
       k.speed = k.vz = entry;
       const xs = [], zs = [];
       let yaw;
@@ -32,10 +35,10 @@ test('holding W+D or W+A slides round about 2.2 kart lengths at the recorded lap
       assert.ok(-steer * k.yaw > 2 * Math.PI);
       for (const axis of [xs, zs]) {
         const diameter = (Math.max(...axis) - Math.min(...axis)) / length;
-        assert.ok(Math.abs(diameter - 2.2) < 0.05, String(diameter));
+        assert.ok(Math.abs(diameter - 2) < 0.04, String(diameter));
       }
       const lap = 2 * Math.PI / (Math.abs(k.yaw - yaw) / (164 / 60));
-      assert.ok(Math.abs(lap - 2.25) < 0.03, String(lap));
+      assert.ok(Math.abs(lap * PACE - 2.25) < 0.03, String(lap));
       // The nose points well inside the direction of travel, with no extra key.
       const slip = Math.abs(Math.atan2(k.vx * Math.cos(k.yaw) - k.vz * Math.sin(k.yaw), k.vx * Math.sin(k.yaw) + k.vz * Math.cos(k.yaw)));
       assert.ok(slip > 0.7 && slip < 0.87, String(slip));
@@ -57,12 +60,12 @@ test('W builds speed progressively from rest', () => {
   k.yaw = Math.PI;
   const start = k.z;
   for (let i = 1; i <= 75; i++) {
-    stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
-    if (i === 30) assert.ok(-k.vz > 6 && -k.vz < 8);
+    stepKart(k, { throttle: 1, steer: 0 }, 1 / 60 / PACE);
+    if (i === 30) assert.ok(-k.vz > 6 * PACE && -k.vz < 8 * PACE);
   }
   assert.ok(Math.abs(start - k.z - 12.61) < 0.05);
-  assert.equal(k.speed, 24);
-  assert.ok(-k.vz > 21 && -k.vz < 23);
+  assert.equal(k.speed, MAX_SPEED);
+  assert.ok(-k.vz > 21 * PACE && -k.vz < 23 * PACE);
 });
 
 test('coast through the logged W release and D hold, then stop even with D held', () => {
@@ -71,13 +74,13 @@ test('coast through the logged W release and D hold, then stop even with D held'
     const k = openCourt();
     k.z = ARENA === 'showdown' ? 35 : -5;
     k.speed = k.vz = MAX_SPEED;
-    const drive = throttle => stepKart(k, { throttle, steer: sign }, 1 / 60);
+    const drive = throttle => stepKart(k, { throttle, steer: sign }, 1 / 60 / PACE);
     for (let i = 0; i < 3; i++) drive(1);
     const start = k.z;
     for (let i = 1; i <= 90; i++) {
       drive(0);
-      if (i === 30) assert.ok(k.z - start > 9 && Math.hypot(k.vx, k.vz) > 15);
-      if (i === 60) assert.ok(Math.hypot(k.vx, k.vz) > 6 && -sign * k.yaw > 1.9);
+      if (i === 30) assert.ok(k.z - start > 9 && Math.hypot(k.vx, k.vz) > 15 * PACE);
+      if (i === 60) assert.ok(Math.hypot(k.vx, k.vz) > 6 * PACE && -sign * k.yaw > 1.9);
     }
     assert.ok(-sign * k.yaw > 2.45 && -sign * k.yaw < 3);
     assert.equal(Math.hypot(k.vx, k.vz), 0);
@@ -105,12 +108,12 @@ test('brief corrections retain straight-line speed and releasing steering restor
   if (ARENA !== 'showdown') Object.assign(k, { x: 90, z: 3 });
   k.speed = k.vz = MAX_SPEED;
   const drive = (frames, steer) => {
-    for (let i = 0; i < frames; i++) stepKart(k, { throttle: 1, steer }, 1 / 60);
+    for (let i = 0; i < frames; i++) stepKart(k, { throttle: 1, steer }, 1 / 60 / PACE);
   };
   drive(6, 1);
   assert.ok(Math.hypot(k.vx, k.vz) > MAX_SPEED * 0.94);
   drive(54, 1);
-  assert.ok(Math.hypot(k.vx, k.vz) < MAX_SPEED * 0.65);
+  assert.ok(Math.hypot(k.vx, k.vz) < MAX_SPEED * 0.6);
   drive(60, 0);
   assert.ok(Math.hypot(k.vx, k.vz) > MAX_SPEED * 0.99);
   assert.ok(Math.abs(k.vx * Math.cos(k.yaw) - k.vz * Math.sin(k.yaw)) < 0.3, 'the slide ends once the wheels straighten');
@@ -140,7 +143,7 @@ test('each racer has four grounded wheels with independent steering and finite g
 test('every visible pickup has a finite, reusable equipment mesh', async () => {
   const { equipment } = await import('../public/js/equipment.js');
   const { WEAPONS, WEAPON_LIST } = await import('../shared/weapons.js');
-  assert.equal(WEAPON_LIST.length, 14);
+  assert.equal(WEAPON_LIST.length, 15);
   // Secret pickups never appear on the kart, so they have no model
   assert.deepEqual(WEAPON_LIST.filter((w) => WEAPONS[w].secret), ['mine', 'orbit', 'shield', 'decoy', 'airstrike']);
   for (const name of WEAPON_LIST.filter((w) => !WEAPONS[w].secret)) {
@@ -162,6 +165,26 @@ test('every pickup has a badge picture, and thrown models are finite', async () 
   for (const name of ['missile', 'bullet', 'snowball', 'shell', 'spikes', 'crate', 'rotor', 'mine:friend', 'mine:enemy', 'drone:friend', 'drone:enemy', 'airstrike', 'flare', 'gunbody', 'barrels']) {
     for (const attr of Object.values(equipment(name).geometry.attributes)) assert.ok(attr.array.every(Number.isFinite), name);
   }
+});
+
+test('drifting slides the kart diagonally, costs a little speed and ends with the key', () => {
+  const run = (drift) => {
+    const k = newKart(ARENA === 'showdown' ? 95 : 90, 0, ARENA === 'showdown' ? 25 : -6, 0);
+    k.speed = k.vz = MAX_SPEED;
+    let slip = 0;
+    for (let i = 0; i < 70; i++) stepKart(k, { throttle: 1, steer: 1, drift }, 1 / 60);
+    slip = Math.abs(Math.atan2(k.vx * Math.cos(k.yaw) - k.vz * Math.sin(k.yaw), k.vx * Math.sin(k.yaw) + k.vz * Math.cos(k.yaw)));
+    return { k, slip, speed: Math.hypot(k.vx, k.vz) };
+  };
+  const { k, slip, speed } = run(1), turn = run(0);
+  assert.ok(slip > 0.5 && slip < 0.9, 'slip ' + slip);
+  assert.ok(speed > MAX_SPEED * 0.75 && speed < MAX_SPEED * 0.95, 'speed ' + speed);
+  assert.ok(speed > turn.speed * 1.2, 'faster than an ordinary tight turn');
+  for (let i = 0; i < 30; i++) stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+  assert.equal(k.drift, 0);
+  const straight = newKart(k.x, 0, 25, 0), held = { ...straight };
+  for (let i = 0; i < 30; i++) { stepKart(straight, { throttle: 1, steer: 0 }, 1 / 60); stepKart(held, { throttle: 1, steer: 0, drift: 1 }, 1 / 60); }
+  assert.deepEqual(held, straight, 'the key does nothing without steering');
 });
 
 test('karts tilt with a ramp whichever way they face, and lean out over an edge', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {

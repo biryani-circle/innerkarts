@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { createRacer } from './kart.js';
-import { cleanLook, presetLook, PRESETS, PRESET_GROUPS, PARTS, DECAL_SIZE } from '../../shared/garage.js';
+import { cleanLook, presetLook, PRESETS, PRESET_GROUPS, PARTS, PART_GROUPS, SLOTS, searchGarage, DECAL_SIZE } from '../../shared/garage.js';
 
 const $ = (id) => document.getElementById(id);
-const key = 'innerkarts-look-v1', savedKey = 'innerkarts-karts-v1';
+const key = 'innerkarts-look-v1', savedKey = 'innerkarts-karts-v1', recentKey = 'innerkarts-recent-v1', foldedKey = 'innerkarts-folded-v1';
 const MAX_SAVED = 24;
 const TABS = { Presets: [], Driver: ['hat', 'face'], Kart: ['front', 'rear', 'sides', 'hood', 'trim'], Wheels: ['wheels'], Flag: ['flag'], Image: [] };
-const SLOT_NAMES = { hat: 'Hats', face: 'Faces', front: 'Front', rear: 'Back', sides: 'Sides', hood: 'Hood', trim: 'Trim' };
+const RECENT = 5; // options kept under Recently used
 
 // Where to point the camera to show off each kind of part: center, zoom and kart angle
 const CLOSE = {
@@ -203,7 +203,15 @@ export function bindGarage() {
     .filter((k) => typeof k?.name === 'string').map((k) => ({ name: k.name.slice(0, 16), look: cleanLook(k.look) }));
   const stage = preview();
   const status = $('art-status'), options = $('options');
-  let tab = 'Presets', slot = null;
+  let tab = 'Presets', slot = null, query = '';
+  const strings = (name) => (Array.isArray(read(name)) ? read(name) : []).filter((v) => typeof v === 'string');
+  const folded = new Set(strings(foldedKey)); // sections the player closed
+  const exists = (id) => { const [kind, name] = id.split(':'); return kind === 'preset' ? !!PRESETS[name] : !!PARTS[kind]?.includes(name); };
+  let recent = strings(recentKey).filter(exists).slice(0, RECENT);
+  function used(id) {
+    recent = [id, ...recent.filter((r) => r !== id)].slice(0, RECENT);
+    write(recentKey, recent);
+  }
   const side = () => (document.querySelector('input[name=team]:checked').value === 'red' ? 'red' : 'blue');
   function say(text, error = false) {
     status.textContent = text;
@@ -226,59 +234,134 @@ export function bindGarage() {
     stage.picture(art, side(), picture, view);
     return box;
   }
-  const heading = (text) => {
-    const el = document.createElement('div');
+  // A section that can be folded away. Returns whether its options should be drawn.
+  function section(title, count, id = title) {
+    const el = document.createElement('button'), n = document.createElement('span');
+    const open = !folded.has(id);
+    el.type = 'button';
     el.className = 'group';
-    el.textContent = text;
+    el.setAttribute('aria-expanded', String(open));
+    n.textContent = count;
+    el.append(title, n);
+    el.onclick = () => {
+      if (!folded.delete(id)) folded.add(id);
+      write(foldedKey, [...folded]);
+      const top = options.scrollTop;
+      drawOptions();
+      options.scrollTop = top;
+      [...options.querySelectorAll('.group')].find((g) => g.firstChild.data === title)?.focus({ preventScroll: true });
+    };
     options.append(el);
-  };
+    return open;
+  }
+  function presetCard(name) {
+    // Your own image stays on when you try another kart
+    const kart = presetLook(name), dressed = () => ({ ...kart, image: look.image, mode: look.mode });
+    return card(name, kart, 'kart', () => { used('preset:' + name); wear(dressed()); }, () => sameKart(look, dressed()));
+  }
+  function partCard(part, name) {
+    return card(name, cleanLook({ [part]: name }), part, () => { used(`${part}:${name}`); wear({ [part]: name }); }, () => look[part] === name);
+  }
+  const anyCard = (part, name) => (part === 'preset' ? presetCard(name) : partCard(part, name));
+
+  function drawResults() {
+    const found = searchGarage(query);
+    const karts = mine.filter((k) => k.name.toLowerCase().includes(query.toLowerCase()));
+    const total = found.length + karts.length;
+    // Results share one grid, each with the part it belongs to
+    const label = (box, kind) => {
+      const el = document.createElement('small');
+      el.textContent = kind;
+      box.querySelector('button').append(el);
+    };
+    for (const kart of karts) label(savedCard(kart), 'My karts');
+    for (const { slot: part, name } of found) label(anyCard(part, name), part === 'preset' ? 'Kart' : SLOTS[part][0]);
+    if (total) return;
+    const none = document.createElement('div'), title = document.createElement('b');
+    none.className = 'none';
+    title.textContent = `Nothing called “${query}”`;
+    none.append(title, 'Try a name, a part or a theme:', document.createElement('br'));
+    for (const idea of ['hat', 'gold', 'food', 'countries']) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = idea;
+      btn.onclick = () => { search.value = idea; find(); search.focus(); };
+      none.append(btn);
+    }
+    options.append(none);
+  }
+  function savedCard(kart) {
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'delete';
+    del.textContent = '×';
+    del.setAttribute('aria-label', `Delete ${kart.name}`);
+    del.onclick = () => {
+      mine.splice(mine.indexOf(kart), 1);
+      write(savedKey, mine);
+      drawOptions();
+      say(`Deleted ${kart.name}`);
+    };
+    const box = card(kart.name, kart.look, 'kart', () => wear(kart.look), () => sameKart(look, kart.look));
+    box.append(del);
+    return box;
+  }
+
   function drawOptions() {
     options.replaceChildren();
     options.scrollTop = 0;
-    options.hidden = tab === 'Image';
-    $('art').hidden = tab !== 'Image';
-    if (tab === 'Presets') {
-      if (mine.length) heading('My karts');
-      for (const kart of mine) {
-        const del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'delete';
-        del.textContent = '×';
-        del.setAttribute('aria-label', `Delete ${kart.name}`);
-        del.onclick = () => {
-          mine.splice(mine.indexOf(kart), 1);
-          write(savedKey, mine);
-          drawOptions();
-          say(`Deleted ${kart.name}`);
-        };
-        card(kart.name, kart.look, 'kart', () => wear(kart.look), () => sameKart(look, kart.look)).append(del);
-      }
+    options.hidden = tab === 'Image' && !query;
+    $('art').hidden = tab !== 'Image' || !!query;
+    if (query) drawResults();
+    else if (tab === 'Presets') {
+      if (mine.length && section('My karts', mine.length)) mine.forEach(savedCard);
+      if (recent.length > 2 && section('Recently used', recent.length)) for (const id of recent) anyCard(...id.split(':'));
       for (const [title, group] of Object.entries(PRESET_GROUPS)) {
-        heading(title);
-        for (const name of Object.keys(group)) {
-          // Your own image stays on when you try another kart
-          const kart = presetLook(name), dressed = () => ({ ...kart, image: look.image, mode: look.mode });
-          card(name, kart, 'kart', () => wear(dressed()), () => sameKart(look, dressed()));
-        }
+        const names = Object.keys(group);
+        if (section(title, names.length)) names.forEach(presetCard);
       }
     } else if (slot) {
-      for (const name of PARTS[slot]) card(name, cleanLook({ [slot]: name }), slot, () => wear({ [slot]: name }), () => look[slot] === name);
+      const about = document.createElement('p');
+      about.className = 'about';
+      about.textContent = SLOTS[slot][1];
+      options.append(about);
+      const groups = PART_GROUPS[slot];
+      if (!groups) for (const name of PARTS[slot]) partCard(slot, name);
+      else for (const [title, names] of Object.entries(groups)) if (section(title, names.length, `${slot}:${title}`)) for (const name of names) partCard(slot, name);
     }
     refresh();
   }
+
+  const search = $('search');
+  let typing = 0;
+  function find() {
+    clearTimeout(typing);
+    const next = search.value.trim();
+    $('search-clear').hidden = !search.value;
+    if (next === query) return;
+    if (!next) say('');
+    query = next;
+    drawTabs();
+  }
+  function endSearch() { search.value = ''; find(); }
+  search.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(find, search.value ? 110 : 0); });
+  search.addEventListener('keydown', (e) => { if (e.key === 'Escape') endSearch(); if (e.key === 'Enter') find(); });
+  $('search-clear').onclick = () => { endSearch(); search.focus(); };
+
   function drawTabs() {
     const fill = (root, names, current, pick) => root.replaceChildren(...names.map(([id, label]) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = label;
       btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', String(id === current));
-      btn.onclick = () => { pick(id); say(''); drawTabs(); };
+      btn.setAttribute('aria-selected', String(id === current && !query));
+      btn.onclick = () => { search.value = query = ''; $('search-clear').hidden = true; pick(id); say(''); drawTabs(); };
       return btn;
     }));
     fill($('tabs'), Object.keys(TABS).map((t) => [t, t]), tab, (t) => { tab = t; slot = TABS[t][0] || null; });
-    fill($('slots'), TABS[tab].map((t) => [t, SLOT_NAMES[t]]), slot, (t) => { slot = t; });
-    $('slots').hidden = TABS[tab].length < 2;
+    fill($('slots'), TABS[tab].map((t) => [t, SLOTS[t][0]]), slot, (t) => { slot = t; });
+    $('slots').hidden = TABS[tab].length < 2 || !!query;
+    $('customize').classList.toggle('searching', !!query);
     drawOptions();
   }
 
@@ -288,7 +371,7 @@ export function bindGarage() {
     for (const mode of ['sticker', 'wrap']) $(mode).setAttribute('aria-pressed', String(look.mode === mode));
     $('remove-image').hidden = !look.image;
     $('upload').textContent = look.image ? 'Replace' : '+ Add image';
-    if (tab === 'Image') say(look.image ? 'Image added · Visible to everyone in the match' : 'PNG, JPG or WebP · Visible to everyone in the match');
+    if (tab === 'Image' && !query) say(look.image ? 'Image added · Visible to everyone in the match' : 'PNG, JPG or WebP · Visible to everyone in the match');
     if (!write(key, look)) say('This look will last for this session only.');
   }
 
@@ -302,6 +385,7 @@ export function bindGarage() {
     else mine.unshift(kart);
     const kept = write(savedKey, mine);
     $('kart-name').value = '';
+    endSearch();
     tab = 'Presets';
     slot = null;
     drawTabs();
@@ -351,6 +435,7 @@ export function bindGarage() {
   panel.ondrop = (e) => {
     e.preventDefault();
     panel.classList.remove('dragging');
+    endSearch();
     tab = 'Image';
     slot = null;
     drawTabs();

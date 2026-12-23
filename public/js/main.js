@@ -7,7 +7,7 @@ import { World } from './world.js';
 import { Sfx } from './audio.js';
 import { bindLobby } from './lobby.js';
 import { icons } from './icons.js';
-import { loadSettings, bindSettings } from './settings.js';
+import { loadSettings, saveSettings, bindSettings } from './settings.js';
 import { Announcer, RANK, flagStatus, flagBanner, objective, mvp } from './ctf-hud.js';
 import { isSuperName } from '/shared/setup.js';
 import { ServerClock } from './clock.js';
@@ -15,6 +15,8 @@ import { Stats, verdict, rows } from './stats.js';
 import { FLAG, PHASES, isLive } from '/shared/ctf.js';
 import { newKart, freezeKart, knockKart, ramming, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { bodyDist2, bodiesTouch } from '/shared/surfaces.js';
+import { portalExit } from '/shared/portal.js';
+import { nextStreak } from '/shared/perks.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
 import { WEAPONS, WEAPON_LIST, MAX_HP, PROJ, SEQ, SLASH, slashHits, chargePower, volleyPower, chargeFraction, lobPreview, strikeSpot, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
 
@@ -28,7 +30,7 @@ const garage = bindGarage();
 const lobby = bindLobby();
 const looks = new Map();
 let world = null, ws = null;
-let myId = 0, myTeam = 'red', capLimit = 3;
+let myId = 0, myTeam = 'red', capLimit = 10;
 const roster = new Map();
 const remote = new Map();     // id -> { buf, fl, hp, w, am, rs, pose }
 let kart = null, meAlive = false, prediction = null;
@@ -134,10 +136,33 @@ function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 
 const settings = loadSettings();
 const dialog = $('settings');
-bindSettings(dialog.querySelector('form'), settings, applySetting);
+const showSettings = bindSettings(dialog.querySelector('form'), settings, (key) => {
+  // Reaching for the volume means wanting to hear something
+  if (key === 'volume' && !settings.sound) setSound(true);
+  applySetting(key);
+});
+
+// The speaker on the start screen, the switch in the settings and the M key are one setting
+function setSound(on) {
+  settings.sound = on;
+  saveSettings(settings);
+  showSettings();
+  applySetting('sound');
+}
+$('sound').addEventListener('click', () => {
+  sfx.init(); // browsers only allow sound after a click
+  setSound(!settings.sound);
+  if (settings.sound) sfx.play('pickup');
+});
+applySetting('sound');
 
 function applySetting(key) {
   const v = settings[key];
+  if (key === 'sound') {
+    sfx.setMuted(!v);
+    $('sound').setAttribute('aria-pressed', String(v));
+    $('sound').title = v ? 'Turn the sound off' : 'Turn the sound on';
+  }
   if (key === 'volume') sfx.setVolume(v / 100);
   if (key === 'quality') world.setQuality(v);
   if (key === 'camera') world.referenceView = v === 'far';
@@ -183,10 +208,50 @@ function spectatorFocus(poses) {
   const pose = poses.get(watchId);
   if (pose && remote.get(watchId).fl & 1) {
     if (!watchPos) world.snapCamera(pose);
-    watchPos = { ...pose, y: Math.max(pose.y, -6) };
+    watchPos = { ...pose, id: watchId, y: Math.max(pose.y, -6) };
   }
   else if (watchPos) Object.assign(watchPos, world.wreckPose(watchId));
   return watchPos;
+}
+
+// ---------- deathcam ----------
+
+const WRECK_MS = 450, GLIDE_S = 0.65; // a look at the wreck, then over to the driver who did it
+let death = null; // { killer, how, at, view, dropped }
+let backAt = 0; // when this kart returns, by this page's clock
+
+function startDeathCam(e) {
+  death = { killer: e.a, how: e.how, at: performance.now(), view: null, dropped: !!e.f };
+}
+
+// What the camera follows while this driver waits: their wreck, then the killer's kart, seen as the
+// killer sees it. If the killer is wrecked too or leaves, it stays where they were last.
+function deathFocus(poses, t) {
+  const wreck = deathPos && Object.assign(deathPos, world.wreckPose(myId));
+  if (!death?.killer || !isLive(phase) || t - death.at < WRECK_MS) return wreck;
+  const pose = remote.get(death.killer)?.fl & 1 && poses.get(death.killer);
+  if (pose) {
+    // Not worth the trip if the kart is about to come back
+    if (!death.view && backAt - t < 900) return wreck;
+    if (!death.view) world.glideTo(pose, GLIDE_S);
+    else if (Math.hypot(pose.x - death.view.x, pose.z - death.view.z) > 15) world.snapCamera(pose); // a portal
+    death.view = { ...pose, id: death.killer, y: Math.max(pose.y, -6) };
+  }
+  return death.view || wreck;
+}
+
+function updateDeathHud(t) {
+  const dead = !meAlive && !!myId && isLive(phase);
+  $('respawn').classList.toggle('hidden', !dead);
+  $('hud').classList.toggle('dead', dead);
+  if (!dead) return;
+  const left = backAt - t;
+  setText('respawn-n', left > 250 ? Math.ceil(left / 1000) : 'RESPAWNING…');
+  $('respawn').classList.toggle('now', left <= 250);
+  const by = death?.killer && roster.has(death.killer) ? nameOf(death.killer) : '';
+  setText('respawn-by', by ? `${death.view ? 'Watching' : 'Wrecked by'} ${by}${HOW_LABEL[death.how]?.length > 2 ? ' · ' + HOW_LABEL[death.how] : ''}`
+    : death?.how === 'fell' ? 'Into the clouds' : 'Wrecked');
+  $('respawn-by').className = by ? teamOf(death.killer) : '';
 }
 
 // ---------- reactions ----------
@@ -299,7 +364,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyJ') firePress(e.code);
   if (e.code === 'Tab') showBoard = true;
-  if (e.code === 'KeyM') announce(sfx.toggleMute() ? 'Sound off' : 'Sound on', '#fff', 900);
+  if (e.code === 'KeyM') { setSound(!settings.sound); announce(settings.sound ? 'Sound on' : 'Sound off', '#fff', 900); }
   if (spectating) spectatorKey(e.code);
   if (e.code === 'KeyR' && meAlive) send({ t: 'reset' });
 });
@@ -332,6 +397,11 @@ function firePress(src) {
 
 function beginFire() {
   if (!meAlive || (!me.weapon && !(me.fl & 8)) || (me.fl & 16) || !isLive(phase)) return;
+  if (me.weapon === 'portal' && !(me.fl & (8 | 128)) && !portalExit(kart, flagsAway(), othersNow())) {
+    sfx.play('denied');
+    announce('No room for a portal there', '#fff', 1100, { sub: 'Aim at open ground' });
+    return;
+  }
   firePid = me.pid;
   send({ t: 'fire', d: 1, s: ++fireSeq, w: firePid, ...stamp() });
   chargeT0 = 0;
@@ -339,12 +409,24 @@ function beginFire() {
   pressSeq = fireSeq;
   shotN = 0;
   const w = me.weapon, family = WEAPONS[w]?.family;
+  if (family === 'warp') return; // the server moves the kart, or leaves the gun loaded
   if (family === 'lob') { chargeT0 = performance.now(); return; }
   spentPid = me.pid;
   if (w !== 'mine') sfx.play(SHOOT_SOUND[w], 1); // each mine clicks as it drops
   if (w === 'burst') volley = { w, next: performance.now(), i: 0 };
   else if (w === 'slash') slash();
   else if (PROJ[w]) for (const s of shotLaunch(kart, w)) launch(w, s);
+}
+
+// What a portal has to stay clear of, as this screen knows it
+const flagsAway = () => (flags || []).filter((f) => f[0] !== FLAG.HOME).map(([, x, , z]) => ({ x, z }));
+const othersNow = () => [...remote].filter(([id, r]) => id !== myId && r.fl & 1 && r.buf.length).map(([, r]) => r.buf.at(-1));
+let exitT = 0, exitSpot = null;
+function updateExit(t, dt) {
+  const armed = me.weapon === 'portal' && meAlive && kart && !(me.fl & (8 | 16 | 128)) && isLive(phase);
+  if (!armed) exitSpot = null;
+  else if (t - exitT > 50) { exitT = t; exitSpot = portalExit(kart, flagsAway(), othersNow()); }
+  world.markExit(exitSpot, dt);
 }
 
 // Jump ahead on this screen at once, and wreck whoever is on the line as they are drawn here
@@ -472,7 +554,7 @@ function readInput() {
   const k = (c) => keys.has(c);
   const throttle = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0);
   const steer = (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0);
-  return { throttle, steer };
+  return { throttle, steer, drift: k('ShiftLeft') || k('ShiftRight') ? 1 : 0 };
 }
 
 // ---------- network messages ----------
@@ -488,6 +570,7 @@ function onMsg(m) {
       if (m.su && !superUser) showWeaponMenu();
       kart = prediction = deathPos = watchPos = null;
       meAlive = false;
+      death = world.glide = null;
       watchId = chargeT0 = 0;
       firePid = spentPid = -1;
       gaveN = gotN = 0;
@@ -501,6 +584,8 @@ function onMsg(m) {
       world.syncMines([]);
       world.syncSentries([]);
       world.clearStrikes();
+      world.clearPortals();
+      perk = NO_PERK;
       rammed.clear();
       banner.clear();
       clockKey = '';
@@ -527,6 +612,8 @@ function onMsg(m) {
       prediction = new Prediction(m.seq, send);
       acc = 0;
       meAlive = true;
+      death = null;
+      world.glide = null;
       world.snapCamera(kart);
       break;
     case 'kb':
@@ -583,8 +670,9 @@ function onSnap(m) {
   }
   for (const id of [...remote.keys()]) if (!seen.has(id)) remote.delete(id);
 
+  if (m.self) { perk = m.self.perk; if (m.self.dead) backAt = now + m.self.dead; }
   if (meAlive && m.self && prediction) {
-    const others = m.p.filter((a) => a[0] !== myId && solid(a[0])).map(([, x, y, z]) => ({ x, y, z }));
+    const others = m.p.filter((a) => a[0] !== myId && solid(a[0])).map(([id, x, y, z]) => ({ x, y, z, ...velocity(remote.get(id).buf) }));
     frozenUntil = now + m.self.frozen;
     stats.corrected(now, prediction.reconcile(kart, m.self, others, isLive(phase)));
   }
@@ -606,6 +694,8 @@ function onSnap(m) {
 }
 
 // Counts the match in and out, once per second shown
+const NO_PERK = [0, '', 0, 0];
+let perk = NO_PERK; // streak, waiting perk, its seconds, seconds left on the one in hand
 let clockKey = '';
 function onClock() {
   const key = phase + timeLeft;
@@ -645,7 +735,11 @@ function handleEvent(e) {
         announce(spectating || ours ? 'FLAG CARRIER ELIMINATED!' : 'OUR CARRIER WAS ELIMINATED!', ours ? TONES.good : spectating ? TONES.plain : TONES.bad, 2000,
           { rank: RANK.objective, sub: spectating ? nameOf(e.v) : e.how === 'fell' ? '' : ours ? 'Our flag has been dropped: touch it to return it' : 'Pick the enemy flag back up' });
       }
-      if (e.v === myId) { meAlive = false; announce(e.a ? `${nameOf(e.a)} · ${HOW_LABEL[e.how] || "Wrecked"}` : e.how === 'fell' ? 'Into the clouds!' : 'Wrecked!', '#ffd23f', 1800, { rank: RANK.personal, sub: e.f ? 'You dropped the flag' : '' }); }
+      if (e.v === myId) {
+        meAlive = false;
+        startDeathCam(e);
+        if (e.f) announce('You dropped the flag', '#ffd23f', 1800, { rank: RANK.personal });
+      }
       else if (e.a === myId) {
         // The news of a slashed kart waits until it falls apart
         setTimeout(() => { sfx.play('kill'); announce(`You wrecked ${nameOf(e.v)}!`, '#fff', 1400, { rank: RANK.personal }); }, world.cutLeft(e.v));
@@ -700,6 +794,13 @@ function handleEvent(e) {
     case 'box':
       if (e.p === myId) sfx.play('pickup');
       break;
+    case 'perk': perkEvent(e); break;
+    case 'warp':
+      world.addPortals(e.a, e.b, e.yaw);
+      sfx.play('portal', e.p === myId ? 1 : Math.max(volAt(e.a[0], e.a[2]), volAt(e.b[0], e.b[2])));
+      if (e.p === myId && kart) { world.snapCamera(kart); world.addShake(0.3); }
+      else if (spectating && e.p === watchId) watchPos = null;
+      break;
     case 'flag': flagEvent(e); break;
     case 'join': feed(`<span class="${e.tm[0]}">${esc(e.n)}</span> joined`); break;
     case 'leave': feed(`<span class="${e.tm[0]}">${esc(e.n)}</span> left`); break;
@@ -720,6 +821,17 @@ function handleEvent(e) {
       break;
     }
   }
+}
+
+function perkEvent(e) {
+  if (e.p !== myId) {
+    if (e.a === 'earned' && e.w === 'portal') feed(`<span class="${teamOf(e.p)[0]}">${esc(nameOf(e.p))}</span> earned a ${WEAPONS[e.w].label}`);
+    return;
+  }
+  const { label } = WEAPONS[e.w];
+  if (e.a === 'earned') { sfx.play('perk'); announce(`${e.why.toUpperCase()}!`, '#ffd23f', 2000, { rank: RANK.personal, sub: `Perk: ${label}` }); }
+  else if (e.a === 'ready') sfx.play('pickup');
+  else { sfx.play('fade'); announce(`${label} ran out`, '#fff', 1200); }
 }
 
 const TONES = { good: '#9dffa0', bad: '#ff8a83', plain: '#fff', red: '#ff8a83', blue: '#8fbaff' };
@@ -796,7 +908,7 @@ function updateMarkers(poses) {
     const top = (1 - marker.y) * innerHeight / 2;
     const side = behind || left < 75 || left > innerWidth - 75;
     const mx = Math.max(75,Math.min(innerWidth - 75,left));
-    let my = side ? innerHeight * 0.48 : Math.max(168,Math.min(innerHeight-100,top));
+    let my = side ? innerHeight * 0.48 : Math.max(190,Math.min(innerHeight-100,top));
     if (previous && Math.abs(previous.x - mx) < 140 && Math.abs(previous.y - my) < 60) {
       my = previous.y + (previous.y > innerHeight / 2 ? -64 : 64);
     }
@@ -820,12 +932,17 @@ function setText(id, text) {
 const FLAG_CLASS = ['home', 'carried', 'dropped', 'returning', 'returning'];
 let hpShown = -1, endedAt = -1e9;
 function updateHud() {
-  setText('sc-red', score[0]);
-  setText('sc-blue', score[1]);
+  for (const [i, team] of ['red', 'blue'].entries()) {
+    const el = $('sc-' + team), n = String(score[i]);
+    if (el.textContent === n) continue;
+    el.classList.toggle('bump', +n > +el.textContent);
+    el.textContent = n;
+  }
   const t = Math.max(0, timeLeft);
-  const clock = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  const clock = timeLeft < 0 ? '∞' : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
   setText('timer', { waiting: 'Warm-up', countdown: 'Ready', playing: clock, overtime: 'OT ' + clock, ended: `Next ${t}` }[phase]);
-  $('timer').classList.toggle('late', phase === 'overtime' || (phase === 'playing' && t <= 30));
+  $('timer').classList.toggle('forever', phase === 'playing' && timeLeft < 0);
+  $('timer').classList.toggle('late', phase === 'overtime' || (phase === 'playing' && timeLeft >= 0 && t <= 30));
   setText('countdown', phase === 'countdown' && t > 0 ? t : '');
   if (flags) {
     for (const [i,team] of ['red','blue'].entries()) {
@@ -861,7 +978,27 @@ function updateHud() {
     const percent = Math.round(chargeFraction((performance.now() - chargeT0) / 1000, w) * 100);
     txt = percent + (def.autoAt ? '% · auto at full power' : '% · release to fire');
   }
+  // A perk in hand shows how long it lasts
+  if (perk[3] && def && !chargeT0) txt = `${def.unit} · ${perk[3]}s`;
+  slot.classList.toggle('perk', !!perk[3] && !!def);
   setText('w-ammo', txt);
+  const waiting = meAlive && perk[1];
+  if ($('perk').hidden === !!waiting) $('perk').hidden = !waiting;
+  if (waiting) {
+    if ($('pk-icon').dataset.item !== waiting) {
+      $('pk-icon').dataset.item = waiting;
+      $('pk-icon').replaceChildren(icons[waiting].cloneNode());
+    }
+    setText('pk-name', WEAPONS[waiting].label);
+    setText('pk-text', `${carrying ? 'After the flag' : 'Up next'} · ${perk[2]}s`);
+  }
+  const aim = nextStreak(perk[0]), streak = meAlive && perk[0] > 0;
+  $('streak').hidden = !streak;
+  if (streak) {
+    if ($('streak').firstElementChild.textContent !== String(perk[0])) $('streak').firstElementChild.textContent = perk[0];
+    const text = aim ? `streak · perk at ${aim}` : 'streak';
+    if ($('streak').lastElementChild.textContent !== text) $('streak').lastElementChild.textContent = text;
+  }
   setText('w-count', def && def.count > 1 ? me.ammo : '');
   const mineI = myTeam === 'red' ? 0 : 1;
   const goal = !spectating && flags && myTeam && (meAlive || !isLive(phase)) ? objective({ phase, team: myTeam, carrying, own: flags[mineI], enemy: flags[1 - mineI], nameOf }) : null;
@@ -873,16 +1010,16 @@ function updateHud() {
   world.captureHint = carrying ? { team: myTeam, open: goal?.mode === 'go' } : null;
   $('reactions').hidden = !meAlive || !isLive(phase);
   if ($('reactions').hidden && !$('emotes').hidden) openEmotes(false);
-  const dead = !meAlive && isLive(phase) && myId;
-  $('respawn').classList.toggle('hidden', !dead);
-  if (dead) setText('respawn-t', me.respawnIn > 0 ? `Respawning in ${me.respawnIn}` : 'Respawning…');
+  updateDeathHud(performance.now());
   const board = showBoard || (phase === 'ended' && performance.now() - endedAt > 2600); // after the result banner
   $('scoreboard').classList.toggle('hidden', !board);
   if (board) {
     if (boardDirty) renderScoreboard();
     setText('sb-title', phase === 'ended' ? (winner === 'draw' ? 'Draw!' : `${teamName(winner)} Team Wins!`) : 'Scoreboard');
     $('sb-title').style.color = phase === 'ended' && winner !== 'draw' ? (winner === 'red' ? '#ff8a83' : '#8fbaff') : '#fff';
-    setText('sb-foot', phase === 'ended' ? `Next match in ${t}s` : `Red ${score[0]} : ${score[1]} Blue · First to ${capLimit}`);
+    setText('sb-foot', phase === 'ended' ? `Next match in ${t}s` : `First to ${capLimit} captures${phase === 'playing' && timeLeft < 0 ? ' · No time limit' : ''}`);
+    setText('sb-n-red', score[0]);
+    setText('sb-n-blue', score[1]);
   }
 }
 
@@ -977,6 +1114,13 @@ function drawMinimap(poses) {
 // Did a kart get from a to b by a respawn or a Sonic Slash instead of driving?
 const jumped = (a, b) => b.hop || Math.hypot(b.x - a.x, b.z - a.z) > 15;
 
+// From the two newest updates, so a predicted bump pushes about as hard as the real one
+function velocity(buf) {
+  const b = buf[buf.length - 1], a = buf[buf.length - 2];
+  if (!a || b.t <= a.t || jumped(a, b)) return { vx: 0, vz: 0 };
+  return { vx: (b.x - a.x) / (b.t - a.t) * 1000, vz: (b.z - a.z) / (b.t - a.t) * 1000 };
+}
+
 function sample(buf, rt) {
   if (!buf.length) return null;
   if (rt <= buf[0].t) return buf[0];
@@ -1013,6 +1157,10 @@ function tickFuses(list, clock) {
 
 // ---------- main loop ----------
 
+// Development view of the kart physics, see debug-view.js
+let debug = null;
+if (new URLSearchParams(location.search).has('physics')) import('./debug-view.js').then((m) => { debug = m.createDebugView(() => world.scene); });
+
 let last = performance.now(), acc = 0, deathPos = null, minimapT = 0;
 function loop(t) {
   requestAnimationFrame(loop);
@@ -1041,9 +1189,10 @@ function loop(t) {
     while (acc >= 1 / 60) {
       const { vx, vz, grounded } = kart;
       const ev = prediction.advance(kart, inp, others);
+      debug?.step();
       if (ev === 'jump') sfx.play('jump');
       else if (ev === 'boostpad') sfx.play('boost', 0.5);
-      else if (ev === 'land') sfx.play('land', 0.6);
+      else if (ev === 'land') { if (kart.impact > 3) sfx.play('land', Math.min(1.6, kart.impact / 10)); }
       else if (grounded) { // hit a wall or another kart
         const jolt = Math.hypot(kart.vx - vx, kart.vz - vz);
         if (jolt > 5) sfx.play('bump', Math.min(1, jolt / 18));
@@ -1075,7 +1224,8 @@ function loop(t) {
     world.setAimArc(lobPreview(from, far), w === 'airstrike' ? strikeSpot(from, power) : null);
   } else world.setAimArc(null);
 
-  const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));
+  updateExit(t, dt);
+  const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || deathFocus(poses, t);
   // Shots, tested against the karts exactly as they are drawn this frame
   const mine = meAlive && !world.isAway(myId) && poses.get(myId);
   foes = [];
@@ -1090,13 +1240,17 @@ function loop(t) {
 
   const speedFrac = kart && meAlive ? Math.max(0, (Math.hypot(kart.vx, kart.vz) - MAX_SPEED * 0.6) / (BOOST_SPEED - MAX_SPEED * 0.6)) : 0;
   world.update(dt, focus, speedFrac);
+  debug?.update(kart, mine, world.karts.get(myId)?.wheels);
   let star = 0;
   for (const [id, r] of remote) if (r.fl & 1 && r.fl & 128 && WEAPON_NAMES[r.w] === 'shield') {
     const p = poses.get(id);
     if (p) star = Math.max(star, id === myId ? 1 : volAt(p.x, p.z) ** 2 * 0.6);
   }
   sfx.star(star);
-  sfx.engine(kart ? Math.hypot(kart.vx, kart.vz) : 0, kart && meAlive);
+  const slip = kart && meAlive && kart.grounded ? Math.abs(kart.vx * Math.cos(kart.yaw) - kart.vz * Math.sin(kart.yaw)) : 0;
+  sfx.skid(kart && slip ? Math.max(kart.drift * Math.abs(kart.corner), Math.min(0.5, (slip - 5) / 14)) : 0);
+  const climb = kart ? Math.sin(kart.yaw) * kart.dx + Math.cos(kart.yaw) * kart.dz : 0;
+  sfx.engine(dt, kart ? kart.speed : 0, kart && meAlive, Math.min(1, Math.max(0, Math.abs(inp.throttle) * 0.5 + climb * 2)), kart && !kart.grounded);
 
   banner.tick(t);
   updateHud();

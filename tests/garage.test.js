@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { cleanLook, DECAL_SIZE, EMOTE_MS, PARTS, PRESETS, presetLook } from '../shared/garage.js';
+import { cleanLook, DECAL_SIZE, EMOTE_MS, PARTS, PRESETS, PRESET_GROUPS, PART_GROUPS, SLOTS, searchGarage, presetLook } from '../shared/garage.js';
 import { createRacer } from '../public/js/kart.js';
 import * as parts from '../public/js/kart-parts.js';
 
@@ -102,4 +102,21 @@ test('emotes use the sender identity, respect cooldown, and never activate picku
     game.events.some((e) => e.k === 'charge' || e.k === 'shoot'),
     false,
   );
+});
+
+test('sections hold every option exactly once, so none can go missing from the garage', () => {
+  assert.deepEqual(Object.keys(SLOTS), Object.keys(PARTS));
+  for (const [slot, groups] of Object.entries(PART_GROUPS)) assert.deepEqual(Object.values(groups).flat().sort(), [...PARTS[slot]].sort(), slot);
+  assert.deepEqual(Object.values(PRESET_GROUPS).flatMap((g) => Object.keys(g)).sort(), Object.keys(PRESETS).sort());
+});
+
+test('garage search finds options by name, kind and section', () => {
+  const names = (q) => searchGarage(q).map((f) => f.slot + ':' + f.name);
+  for (const [slot, list] of Object.entries(PARTS)) for (const name of list) assert.ok(names(name).includes(slot + ':' + name), name);
+  for (const name of Object.keys(PRESETS)) assert.ok(names(name).includes('preset:' + name), name);
+  assert.deepEqual(names('hats').sort(), PARTS.hat.map((n) => 'hat:' + n).sort());
+  assert.ok(names('COUNTRIES').every((n) => n.startsWith('flag:')) && names('countries').length === 9);
+  assert.deepEqual(names('gold wheels'), ['wheels:Gold']);
+  assert.equal(names('off-road')[0], 'wheels:Off-road');
+  assert.deepEqual([names(''), names('  '), names('.*'), names('zzz')], [[], [], [], []]);
 });

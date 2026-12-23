@@ -6,8 +6,8 @@ import { buildShowdown, MESAS } from './showdown.js';
 import { bakeArenaLight } from './arena-lighting.js';
 import * as THREE from 'three';
 import { referenceCamera } from './reference-camera.js';
-import { MAX_SPEED, tiltKart, supportAt, groundTilt, groundLift } from '/shared/physics.js';
-import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, solidAt, KILL_Y } from '/shared/map.js';
+import { MAX_SPEED, BOOST_SPEED, TRAVEL, tiltKart, ride, supportAt, groundTilt, groundLift } from '/shared/physics.js';
+import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, footing, solidAt, KILL_Y } from '/shared/map.js';
 import { PROJ, PROJ_KINDS, MAX_HP, WEAPON_LIST, SEQ, WEAPONS, STRIKE, orbitBall } from '/shared/weapons.js';
 
 import { FLAG, CAPTURE_RADIUS, RETURN_MS } from '/shared/ctf.js';
@@ -54,7 +54,7 @@ function crateFace(g, red, light, dark) {
   for (const x of [11,117]) for (const y of [11,117]) g.fillRect(x-4,y-4,8,8);
 }
 
-const UP = new THREE.Vector3(0, 1, 0), TURN = new THREE.Quaternion();
+const UP = new THREE.Vector3(0, 1, 0);
 // Which way the wall faces that something hangs on, or null if it lies on the ground
 function wallBehind(x, y, z) {
   if (y - groundAt(x, z, y) < 0.5) return null;
@@ -305,11 +305,11 @@ class Particles {
     this.mesh.frustumCulled = false;
     scene.add(this.mesh);
   }
-  emit(x, y, z, vx, vy, vz, life, s0, s1, color, grav = 0, opacity = 1, cloud = false) {
+  emit(x, y, z, vx, vy, vz, life, s0, s1, color, grav = 0, opacity = 1, cloud = false, floor = -Infinity) {
     const p = this.pool[this.i];
     this.i = (this.i + 1) % this.pool.length;
     p.color.setHex(color);
-    Object.assign(p, { x, y, z, life, max: life, vx, vy, vz, s0, s1, grav, op: opacity, cloud });
+    Object.assign(p, { x, y, z, life, max: life, vx, vy, vz, s0, s1, grav, op: opacity, cloud, floor });
   }
   update(dt, eye) {
     const { live } = this;
@@ -320,6 +320,7 @@ class Particles {
       if (p.life <= 0) continue;
       p.vy -= p.grav * dt;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      if (p.y < p.floor && p.vy < 0) { p.y = p.floor; p.vy *= -0.4; p.vx *= 0.6; p.vz *= 0.6; }
       p.d = (p.x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (p.z - eye.z) ** 2;
       live.push(p);
     }
@@ -334,6 +335,8 @@ class Particles {
     this.puff.needsUpdate = this.tint.needsUpdate = live.length > 0;
   }
 }
+
+const FORWARD = new THREE.Vector3(0, 0, 1), WOBBLE = new THREE.Quaternion();
 
 // ---------- shared effect models ----------
 
@@ -421,6 +424,25 @@ const AIM_MATERIAL = new THREE.ShaderMaterial({
       #include <colorspace_fragment>
     }`,
 });
+// A portal: a hoop with a turning whirl inside
+const PORTAL_MS = 1.5; // seconds
+const HOOP = new THREE.TorusGeometry(1, 0.075, 10, 48), DISC = new THREE.CircleGeometry(1, 48);
+const portalMaterials = (rim, a, b) => [
+  new THREE.MeshBasicMaterial({ color: rim, toneMapped: false }),
+  new THREE.ShaderMaterial({
+    uniforms: { t: { value: 0 }, a: { value: new THREE.Color(a) }, b: { value: new THREE.Color(b) } },
+    vertexShader: 'varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform float t; uniform vec3 a, b; varying vec2 p;
+      void main() {
+        float r = length(p), w = sin(atan(p.y, p.x) * 3.0 + r * 9.0 - t * 11.0) * 0.5 + 0.5;
+        vec3 c = mix(a, b, smoothstep(0.25, 0.95, w) * (0.35 + 0.65 * r));
+        gl_FragColor = vec4(mix(vec3(1.0), c, smoothstep(0.0, 0.28, r)), 0.93);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  }),
+];
+const PORTALS = [portalMaterials(0x9a6bff, 0x2a1454, 0x8d5bff), portalMaterials(0xffd23f, 0x5a2a08, 0xffb02e)]; // in, out
 const RED = 0xff1420; // everything an airstrike marks on the ground
 const STRIKE_WARN_MS = 900; // how long before its rocket a landing spot lights up
 const RING = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
@@ -577,7 +599,23 @@ export class World {
     this.aimSpot.visible = false;
     this.camTurn = 3.9;
     this.scene.add(this.aimSpot);
+    // Where the Portal Gun would come out
+    this.exitMark = new THREE.Group();
+    for (const [r, R, o] of [[1.9, 2.25, 0.95], [0.5, 0.8, 0.8]]) {
+      const m = spot(r, R, o);
+      m.material.color.setHex(0xb794ff);
+      this.exitMark.add(m);
+    }
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 5, 32, 1, true).translate(0, 2.5, 0),
+      new THREE.MeshBasicMaterial({ color: 0x9a6bff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+    this.exitMark.add(beam);
+    this.exitMark.visible = false;
+    this.scene.add(this.exitMark);
+    this.portals = [];
+    this.glide = null;
     this.armLen = 1;
+    this.camLift = 16;
+    this.camGrade = 0;
     this.particles = new Particles(this.scene, 900);
     // Each skid quad starts at the previous tire edge, so both sides of a
     // turn stay connected even when the outside wheel travels much farther.
@@ -1238,7 +1276,7 @@ export class World {
         k.bubble.position.y = (fl & 8 ? 6.4 : 5.55) + 0.24*t;
       }
     }
-    if (!alive || !pose) { k.skid = null; return; }
+    if (!alive || !pose) { k.skid = null; k.air = 0; k.lastYaw = undefined; return; }
     k.root.position.set(pose.x, pose.y, pose.z);
     k.root.rotation.y = pose.yaw;
     k.vx = pose.vx ?? k.vx;
@@ -1247,26 +1285,41 @@ export class World {
 
     // My own kart brings its simulated tilt. Others are worked out from the ground they are on.
     const fx = Math.sin(pose.yaw), fz = Math.cos(pose.yaw);
-    if (pose.pitch !== undefined) k.tilt = { pitch: pose.pitch, roll: pose.roll, dip: pose.dip };
+    if (pose.pitch !== undefined) k.tilt = { pitch: pose.pitch, roll: pose.roll, dip: pose.dip, sus: pose.sus, vy: pose.vy, grounded: pose.grounded };
     else {
-      const under = supportAt(pose.x, pose.y, pose.z);
-      const tilt = { ...k.tilt, x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, vy: 0, grounded: Math.abs(pose.y - under) < 0.4 };
-      tiltKart(tilt, dt);
+      const under = supportAt(pose.x, pose.y, pose.z), was = k.tilt, near = Math.abs(pose.y - under) < 0.12;
+      const vy = Math.abs(pose.y - k.lastY) < 3 ? (pose.y - k.lastY) / Math.max(dt, 0.001) : 0;
+      const tilt = { ...was, x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, grounded: near, sus: was.sus || 0, susV: was.susV || 0 };
+      tilt.vy = (was.vy || 0) + (vy - (was.vy || 0)) * (1 - Math.exp(-dt * 25));
+      const step = Math.min(dt, 1 / 30);
+      tiltKart(tilt, step);
+      ride(tilt, near ? Math.max(-14, Math.min(3, (was.vy || 0) - tilt.vy)) : 0, step);
       k.tilt = tilt;
     }
-    // The weight shifts as a kart speeds up and brakes. Only for show, so the aim stays true.
+    k.lastY = pose.y;
+    // The weight shifts as a kart speeds up, brakes and corners. Only for show, so the aim stays true.
     const pace = (pose.x - k.lastX) * fx + (pose.z - k.lastZ) * fz, own = pose.pitch !== undefined;
     // My own kart knows its real speed. The way it moves on screen also holds small network corrections, which would rock it.
     const v = own ? pose.vx * fx + pose.vz * fz : Math.abs(pace) < 3 ? pace / Math.max(dt, 0.001) : 0;
-    k.pace = (k.pace ?? v) + (v - (k.pace ?? v)) * Math.min(1, dt * 14);
+    k.pace = (k.pace ?? v) + (v - (k.pace ?? v)) * (1 - Math.exp(-dt * 14));
     const push = Math.max(-45, Math.min(45, (k.pace - (k.wasPace ?? k.pace)) / Math.max(dt, 0.001)));
     k.wasPace = k.pace;
-    k.dive = (k.dive || 0) + (push * -0.0022 - (k.dive || 0)) * Math.min(1, dt * 8);
+    const spun = pose.yaw - (k.lastYaw ?? pose.yaw), turn = Math.atan2(Math.sin(spun), Math.cos(spun)) / Math.max(dt, 0.001);
+    k.lastYaw = pose.yaw;
+    const loaded = k.tilt.grounded ? 1 : 0, ease = 1 - Math.exp(-dt * 8);
+    k.dive = (k.dive || 0) + (push * -0.0022 * loaded - (k.dive || 0)) * ease;
+    k.sway = (k.sway || 0) + (Math.max(-0.08, Math.min(0.08, turn * k.pace * 0.0018)) * loaded - (k.sway || 0)) * ease;
     k.body.rotation.x = k.tilt.pitch + k.dive;
-    k.body.rotation.z = k.tilt.roll;
-    // Up at once where a part would be underground, then back down gently
-    k.lift = Math.max(groundLift({ x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: k.body.rotation.x, roll: k.body.rotation.z, dip: k.tilt.dip }), (k.lift || 0) * Math.exp(-dt * 12));
-    k.body.position.y = k.lift - (k.tilt.dip || 0);
+    k.body.rotation.z = k.tilt.roll + k.sway;
+    // Up at once where a part would be underground, then back down gently. The springs move on top of that.
+    k.lift = Math.max(groundLift({ x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: k.tilt.pitch, roll: k.tilt.roll, dip: k.tilt.dip }), (k.lift || 0) * Math.exp(-dt * 12));
+    k.body.position.y = k.lift + (k.tilt.sus || 0) - (k.tilt.dip || 0);
+    this.placeWheels(k, pose, fx, fz, dt);
+    // Touching down after a real drop throws up dust from all four wheels
+    if (k.tilt.grounded) {
+      if (k.air > 0.12 && k.fall < -6) this.landing(k, pose, fx, fz, Math.min(1, -k.fall / 20));
+      k.air = k.fall = 0;
+    } else { k.air = (k.air || 0) + dt; k.fall = Math.min(k.fall || 0, k.tilt.vy || 0); }
     const ground = groundAt(pose.x,pose.z,pose.y);
     k.contact.visible = Number.isFinite(ground) && Math.abs(pose.y - ground) < .3;
     if (k.contact.visible) k.contact.position.y = ground - pose.y + .13;
@@ -1279,17 +1332,23 @@ export class World {
     // Use simulation velocity for slip, including frames between physics steps.
     const moved = Math.hypot(pose.x - k.lastX, pose.z - k.lastZ);
     const slip = Math.abs((pose.vx || 0) * fz - (pose.vz || 0) * fx);
-    if (k.contact.visible && slip > 1.6 && moved < 4) {
+    // Wheels turning much slower than the kart moves are locked by the brakes
+    const locked = pose.speed === undefined ? push < -30 : (pose.vx * fx + pose.vz * fz - pose.speed) * Math.sign(pose.speed || 1) > 4;
+    if (k.contact.visible && k.tilt.grounded && (slip > 1.6 || locked) && moved < 4) {
       const gap = k.skid ? Math.hypot(pose.x - k.skid.x, pose.z - k.skid.z) : Infinity;
       if (gap > 0.45) {
-        const next = { x: pose.x, z: pose.z, fx, fz, y: ground + 0.055 };
-        for (const side of [-1.15, 1.15]) {
-          if (gap < 4 && Math.abs(next.y - k.skid.y) < 0.9) this.addSkid(k.skid, next, side);
-          if (slip > 4 && Math.random() < 0.75) {
-            this.particles.emit(pose.x - fx * 1.1 + fz * side, pose.y + 0.35, pose.z - fz * 1.1 - fx * side,
+        const next = { x: pose.x, z: pose.z, fx, fz, y: [] };
+        [-1.15, 1.15].forEach((side, i) => {
+          // Each track lies on the ground under its own tire, also across a slope
+          const x = pose.x - fx * 1.1 + fz * side, z = pose.z - fz * 1.1 - fx * side, y = groundAt(x, z, pose.y);
+          next.y[i] = Math.abs(y - pose.y) < 0.9 ? y + 0.055 : null;
+          if (next.y[i] === null) return;
+          if (gap < 4 && k.skid.y[i] != null && Math.abs(next.y[i] - k.skid.y[i]) < 0.9) this.addSkid(k.skid, next, side, i);
+          if ((slip > 4 || locked) && Math.random() < 0.75) {
+            this.particles.emit(x, y + 0.35, z,
               rand(-0.5, 0.5), rand(0.1, 0.5), rand(-0.5, 0.5), rand(0.3, 0.65), rand(1.1, 2.1), 0.2, 0xa9d3e6, 0, 0.62, true);
           }
-        }
+        });
         k.skid = next;
       }
     } else k.skid = null;
@@ -1299,7 +1358,7 @@ export class World {
     if (moved < 5) k.spin += (moved / 0.46) * dir;
     k.lastX = pose.x; k.lastZ = pose.z;
     for (const w of k.wheels) w.rotation.x = k.spin;
-    for (const f of k.fronts) f.rotation.y += (-steer * 0.45 - f.rotation.y) * Math.min(1, dt * 10);
+    for (const f of k.fronts) f.rotation.y += (-steer * 0.45 - f.rotation.y) * (1 - Math.exp(-dt * 14));
 
     const star = k.star && !!(fl & 2);
     if (star) {
@@ -1354,12 +1413,37 @@ export class World {
     }
   }
 
-  addSkid(from, to, side) {
+  // Every wheel finds the ground under it and moves against the body to stay there, within the
+  // travel of its spring. In the air the wheels hang down.
+  placeWheels(k, pose, fx, fz, dt) {
+    const { pitch } = k.tilt, sp = Math.sin(k.body.rotation.x), sr = Math.sin(k.body.rotation.z), ease = 1 - Math.exp(-dt * 30);
+    for (const w of k.wheels) {
+      const hub = w.parent, { x, z } = hub.position;
+      const ground = groundAt(pose.x + fz * x + fx * z, pose.z - fx * x + fz * z, pose.y + 0.3);
+      const plane = k.body.position.y + x * sr - z * sp; // where the body would hold this wheel
+      const reach = ground - pose.y - plane;
+      const to = reach > -0.7 && pitch !== undefined ? Math.max(-TRAVEL, Math.min(TRAVEL, reach)) : -TRAVEL * 0.8;
+      w.userData.reach = ground - pose.y < -0.7 ? null : reach;
+      w.userData.travel = (w.userData.travel ?? to) + (to - (w.userData.travel ?? to)) * ease;
+      hub.position.y = 0.46 + w.userData.travel;
+    }
+  }
+
+  landing(k, pose, fx, fz, hard) {
+    for (const side of [-1.15, 1.15]) for (const ahead of [-1.1, 1.15]) for (let i = 0; i < 1 + Math.round(hard * 3); i++) {
+      const out = Math.sign(side) * rand(1, 4) * hard;
+      this.particles.emit(pose.x + fz * side + fx * ahead, pose.y + 0.25, pose.z - fx * side + fz * ahead,
+        fz * out + rand(-0.6, 0.6), rand(0.4, 1.6), -fx * out + rand(-0.6, 0.6), rand(0.35, 0.6), 0.6, 1.2 + 1.4 * hard, 0xe9d3b4, 1, 0.5);
+    }
+    if (pose.speed !== undefined) this.addShake(hard * 0.25); // my own
+  }
+
+  addSkid(from, to, side, wheel) {
     const v = this.skidVertices;
     let i = this.skidI;
     for (const p of [from, to]) {
       for (const offset of [side - 0.23, side + 0.23]) {
-        v.setXYZ(i++, p.x - p.fx * 1.1 + p.fz * offset, p.y, p.z - p.fz * 1.1 - p.fx * offset);
+        v.setXYZ(i++, p.x - p.fx * 1.1 + p.fz * offset, p.y[wheel], p.z - p.fz * 1.1 - p.fx * offset);
       }
     }
     this.skidI = i % v.count;
@@ -1531,6 +1615,53 @@ export class World {
     this.aimArc.visible = true;
   }
 
+  // exit: where the local driver's portal would open, or null
+  markExit(exit, dt) {
+    const m = this.exitMark;
+    if (exit) {
+      const far = Math.hypot(exit.x - m.position.x, exit.z - m.position.z) > 12;
+      (this.exitAt ??= new THREE.Vector3()).set(exit.x, exit.y + 0.16, exit.z);
+      m.position.lerp(this.exitAt, m.visible && !far ? 1 - Math.exp(-dt * 20) : 1);
+      m.scale.setScalar(1 + Math.sin(this.time * 7) * 0.05);
+    }
+    m.visible = !!exit;
+  }
+
+  // One hoop where the kart goes in and one where it comes out
+  addPortals([ax, ay, az], [bx, by, bz], yaw) {
+    [[ax, ay, az, 1.2], [bx, by, bz, -1.4]].forEach(([x, y, z, ahead], i) => {
+      const [rim, whirl] = PORTALS[i], g = new THREE.Group().add(new THREE.Mesh(HOOP, rim), new THREE.Mesh(DISC, whirl));
+      g.position.set(x + Math.sin(yaw) * ahead, y + 1.7, z + Math.cos(yaw) * ahead);
+      g.rotation.y = yaw;
+      g.scale.setScalar(0.01);
+      this.scene.add(g);
+      this.portals.push({ g, t: i * -0.05 });
+      this.shockwave(x, y + 0.3, z, 5, i ? 0xffd23f : 0x9a6bff);
+      for (let n = 0; n < 22; n++) {
+        const a = Math.random() * 6.28, s = rand(3, 8);
+        this.particles.emit(g.position.x, g.position.y, g.position.z, Math.cos(a) * Math.cos(yaw) * s, Math.sin(a) * s, -Math.cos(a) * Math.sin(yaw) * s,
+          rand(0.35, 0.8), 0.45, 0.05, [0x9a6bff, 0x7fe9ff, 0xffd23f][n % 3], 4, 1);
+      }
+    });
+  }
+
+  updatePortals(dt) {
+    for (const [, whirl] of PORTALS) whirl.uniforms.t.value = this.time;
+    for (let i = this.portals.length - 1; i >= 0; i--) {
+      const p = this.portals[i];
+      p.t += dt;
+      if (p.t >= PORTAL_MS) { this.scene.remove(p.g); this.portals.splice(i, 1); continue; } // shapes and materials are shared
+      const open = Math.min(1, Math.max(0.01, p.t / 0.14)), shut = Math.min(1, (PORTAL_MS - p.t) / 0.3);
+      p.g.scale.set(2.1 * open * shut, 2.5 * open * shut, 2.2);
+    }
+  }
+
+  clearPortals() {
+    for (const p of this.portals) this.scene.remove(p.g);
+    this.portals.length = 0;
+    this.exitMark.visible = false;
+  }
+
   // Red shape that lies on whatever ground is below it, seen from the sky.
   groundPatch(x, y, z, r, R, opacity, rows = 1, around = 72) {
     const pos = [], idx = [];
@@ -1639,11 +1770,26 @@ export class World {
     if (Math.random() < 0.4) this.particles.emit(x, y, z, out[0] * 0.2, 1.4, out[1] * 0.2, 0.45, 0.4, 1.3, 0x8d857e, 0, 0.5);
   }
 
+  // Which way out of the nearest wall an impact faces. Zero on open ground.
+  facing(x, y, z) {
+    const n = { x: 0, z: 0 };
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4, dx = Math.sin(a), dz = Math.cos(a);
+      if (solidAt(x + dx * 0.7, y, z + dz * 0.7)) { n.x -= dx; n.z -= dz; }
+    }
+    const d = Math.hypot(n.x, n.z);
+    if (d > 0.01) { n.x /= d; n.z /= d; }
+    return n;
+  }
+
   spark(x, y, z, frost) {
     if (frost) this.dome(x, y, z, 2.6, 0x8fe3ff);
     else this.impact(x, y, z);
-    for (let i = 0; i < 6; i++) {
-      this.particles.emit(x, y, z, rand(-3, 3), rand(1, 4), rand(-3, 3), 0.3, 0.4, 0.9, frost ? 0xbfefff : 0xffe27a, 6, 1);
+    // Chips fly away from the wall that was hit, or up from the floor
+    const n = this.facing(x, y, z);
+    for (let i = 0; i < 8; i++) {
+      this.particles.emit(x + n.x * 0.2, y, z + n.z * 0.2, n.x * rand(2, 6) + rand(-3, 3) * (1 - Math.abs(n.x)), rand(1, 4), n.z * rand(2, 6) + rand(-3, 3) * (1 - Math.abs(n.z)),
+        0.35, 0.4, frost ? 0.9 : 0.15, frost ? 0xbfefff : 0xffe27a, 12, 1);
     }
   }
 
@@ -1758,9 +1904,10 @@ export class World {
       this.dome(x, y, z, fire * 0.62, 0xff5a10, 0.95);
       this.dome(x, y, z, fire * 0.4, 0xffe45c, 1);
       this.particles.emit(x, y + 0.6, z, 0, 0, 0, 0.16, fire * 1.5, fire * 2.1, 0xfffbe6, 0, 1);
-      for (let i = 0; i < 16; i++) { // burning debris
+      const floor = groundAt(x, z, y + 0.5);
+      for (let i = 0; i < 16; i++) { // burning debris that bounces once it lands
         const a = Math.random() * 6.28, s = rand(6, 15);
-        this.particles.emit(x, y + 0.4, z, Math.cos(a) * s, rand(6, 15), Math.sin(a) * s, rand(0.5, 0.9), 0.55, 0.1, i % 2 ? 0xff7a1a : 0xffd84a, 26, 1);
+        this.particles.emit(x, y + 0.4, z, Math.cos(a) * s, rand(6, 15), Math.sin(a) * s, rand(0.5, 0.9), 0.55, 0.1, i % 2 ? 0xff7a1a : 0xffd84a, 26, 1, false, floor + 0.2);
       }
       for (let i = 0; i < 14; i++) { // fireball
         const a = i * 0.9, out = i % 2 ? 4.5 : 2;
@@ -1967,11 +2114,17 @@ export class World {
 
   snapCamera(target) {
     this.slide = null;
-    this.cameraSpeed = 0;
+    this.cameraSpeed = Math.min(1, Math.hypot(target.vx || 0, target.vz || 0) / MAX_SPEED);
     this.camYaw = target.yaw;
     this.camReady = false;
     this.duck = 0;
     this.camY = null;
+  }
+
+  // Fly from where the camera is now to wherever it belongs next, instead of cutting
+  glideTo(target, seconds) {
+    this.glide = { at: performance.now(), seconds, from: this.camera.position.clone(), turn: this.camera.quaternion.clone() };
+    this.snapCamera(target);
   }
 
   // Draw one of everything while the match loads. Otherwise the first rocket, mine
@@ -1994,6 +2147,8 @@ export class World {
       temp.push(this.makeMine(team), this.makeSentry(team), this.makeDecoy(team));
     }
     this.explosion(0, 0, 0, 4, true);
+    this.addPortals([0, 0, 0], [0, 0, 0], 0);
+    temp.push(...this.portals.map((p) => p.g), this.exitMark);
     this.slash(0, [[0, 0, 0], [0, 0, 5]], 0);
     this.shootRound(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 5));
     temp.push(this.bullets[0].m, this.muzzles[0].m, this.rings[0].m, this.flashes[0].m, this.slashes[0].m, this.aimArc, this.aimSpot);
@@ -2008,12 +2163,13 @@ export class World {
     this.particles.update(0, this.camera.position);
     this.renderer.render(this.scene, this.camera);
     for (const [o, visible, culled] of undo) { o.visible = visible; o.frustumCulled = culled; }
-    const keep = new Set([this.aimArc, this.aimSpot, ...Object.values(this.flagObjs).map((f) => f.flag)]);
+    const keep = new Set([this.aimArc, this.aimSpot, this.exitMark, ...Object.values(this.flagObjs).map((f) => f.flag)]);
     for (const root of temp) if (!keep.has(root)) this.scene.remove(root);
     while (this.flashes.length) this.freeFlashes.push(this.flashes.pop().m);
     this.freeBullets.push(this.bullets.pop().m);
     this.freeMuzzles.push(this.muzzles.pop().m);
-    this.freeRings.push(this.rings.pop().m);
+    while (this.rings.length) { const { m } = this.rings.pop(); this.scene.remove(m); this.freeRings.push(m); }
+    this.portals.length = 0;
     this.slashes.length = 0; // not disposed either, for the same reason
     this.wrecks.length = 0; // not disposed, so the fading shader stays compiled
     for (const p of this.particles.pool) p.life = 0;
@@ -2068,11 +2224,17 @@ export class World {
         if (r.heldAt !== r.x + r.z) { r.heldAt = r.x + r.z; r.wall = wallBehind(r.x, r.y, r.z); }
         g.position.set(x, y, z);
         g.scale.setScalar((SHOT_SCALE[r.kind] || 1) * (1 + 0.28 * pulse));
-        g.rotation.z = Math.sin(t * 45) * 0.06 * pulse;
-        if (r.wall) { // its bottom lies flat against the wall, with the clock facing out
-          g.quaternion.setFromUnitVectors(UP, r.wall).multiply(TURN.setFromAxisAngle(UP, g.rotation.z));
-          g.position.addScaledVector(r.wall, -0.1);
+        if (r.lies !== r.heldAt) {
+          r.lies = r.heldAt;
+          const f = footing(x, z, y, {});
+          g.rotation.set(0, 0, 0);
+          // Flat on the slope, or with its bottom against the wall it hit and the clock facing out
+          g.quaternion.setFromUnitVectors(UP, r.wall || new THREE.Vector3(-f.dx, 1, -f.dz).normalize());
+          r.lie = g.quaternion.clone();
+          for (let i = 0; i < 5; i++) this.particles.emit(x, y + 0.2, z, rand(-2, 2), rand(0.3, 1.2), rand(-2, 2), 0.4, 0.5, 1.2, 0xe9d3b4, 1, 0.5);
         }
+        g.quaternion.copy(r.lie).multiply(WOBBLE.setFromAxisAngle(FORWARD, Math.sin(t * 45) * 0.06 * pulse));
+        if (r.wall) g.position.addScaledVector(r.wall, -0.1);
         const light = g.getObjectByName('light');
         if (light) { light.visible = pulse > 0.4; light.scale.setScalar(1 + pulse * 1.4); }
         if (r.lit && Math.random() < dt * 40) this.particles.emit(x, y + 0.9, z, rand(-1.5, 1.5), rand(1, 3), rand(-1.5, 1.5), 0.22, 0.3, 0.05, 0xffd75a, 6, 1); // fuse
@@ -2107,6 +2269,7 @@ export class World {
     }
     this.updateSentries(dt, t);
     this.updateGunfire(dt);
+    this.updatePortals(dt);
     STAR_MATERIAL.uniforms.t.value = AIM_MATERIAL.uniforms.t.value = t;
     for (let i = this.slashes.length - 1; i >= 0; i--) {
       const { m } = this.slashes[i], k = (this.slashes[i].t += dt) / this.slashes[i].life;
@@ -2174,7 +2337,14 @@ export class World {
       }
       // Curbs and lips lift the kart in one frame. The camera takes a moment longer.
       if (this.camY === null || Math.abs(focus.y - this.camY) > 5) this.camY = focus.y;
-      this.camY += (focus.y - this.camY) * (1 - Math.exp(-dt * 16));
+      const { grounded = true, vy = 0 } = this.karts.get(focus.id)?.tilt ?? focus;
+      // In the air it follows softly, so a jump shows as the kart rising and not as the world sinking
+      this.camLift += ((grounded ? 16 : 6) - this.camLift) * (1 - Math.exp(-dt * 8));
+      this.camY += (focus.y - this.camY) * (1 - Math.exp(-dt * this.camLift));
+      // Look down a slope while driving down it, and up it while climbing
+      const run = Math.hypot(focus.vx || 0, focus.vz || 0);
+      const grade = grounded && run > 3 ? Math.max(-0.35, Math.min(0.35, vy / run)) : 0;
+      this.camGrade += (grade - this.camGrade) * (1 - Math.exp(-dt * 3));
       const fy = this.camY;
       const back = reference?.back ?? 9.5;
       let up = reference?.up ?? 4.3;
@@ -2186,7 +2356,7 @@ export class World {
           if (h > 4) room = Math.min(room, h - 1.1); // lower than that is a wall, not a roof
           break;
         }
-      this.duck += (up - room - this.duck) * Math.min(1, dt * 7);
+      this.duck += (up - room - this.duck) * (1 - Math.exp(-dt * 7));
       up -= this.duck;
       // Spring arm: pull in at once when cover blocks the view, ease back out after it clears
       let arm = 1;
@@ -2194,11 +2364,11 @@ export class World {
         const f = i / 16;
         if (solidAt(focus.x - Math.sin(this.camYaw) * back * f, fy + 1.5 + (up - 1.5) * f, focus.z - Math.cos(this.camYaw) * back * f)) { arm = Math.max(0.045, (i - 1.5) / 16); break; }
       }
-      this.armLen = arm < this.armLen ? arm : this.armLen + (arm - this.armLen) * Math.min(1, dt * 1.5);
+      this.armLen = arm < this.armLen ? arm : this.armLen + (arm - this.armLen) * (1 - Math.exp(-dt * 1.5));
       const desired = this.camGoal.set(focus.x - Math.sin(this.camYaw) * back * this.armLen, fy + 1.5 + (up - 1.5) * Math.max(.37, this.armLen), focus.z - Math.cos(this.camYaw) * back * this.armLen);
       if (reference || !this.camReady) { cam.position.copy(desired); this.camReady = true; }
-      else cam.position.lerp(desired, Math.min(1, dt * 8));
-      const look = this.camLook.set(focus.x + Math.sin(this.camYaw) * 5, fy + (reference?.aimHeight ?? 1.4), focus.z + Math.cos(this.camYaw) * 5);
+      else cam.position.lerp(desired, 1 - Math.exp(-dt * 8));
+      const look = this.camLook.set(focus.x + Math.sin(this.camYaw) * 5, fy + (reference?.aimHeight ?? 1.4) + this.camGrade * (back + 5) * 0.4, focus.z + Math.cos(this.camYaw) * 5);
       if (this.shake > 0) {
         // A quick sway that fades out, the same at any frame rate
         const kick = this.shakeOn ? this.shake * this.shake * 0.6 : 0;
@@ -2207,8 +2377,18 @@ export class World {
         this.shake = Math.max(0, this.shake - dt * 2.5);
       }
       cam.lookAt(look);
-      const fov = reference?.fov ?? (70 + Math.max(0, speedFrac) * 10);
-      if (Math.abs(cam.fov - fov) > 0.05) { cam.fov += (fov - cam.fov) * Math.min(1, dt * 4); cam.updateProjectionMatrix(); }
+      if (this.glide) {
+        const g = this.glide, f = Math.min(1, (performance.now() - g.at) / 1000 / g.seconds), e = f * f * f * (f * (f * 6 - 15) + 10);
+        const lift = Math.sin(Math.PI * e) * Math.min(30, g.from.distanceTo(cam.position) * 0.18); // over the walls in between
+        cam.position.lerpVectors(g.from, cam.position, e);
+        cam.position.y += lift;
+        cam.quaternion.slerpQuaternions(g.turn, cam.quaternion, e);
+        if (f >= 1) this.glide = null;
+      }
+      // The fitted lens stays at normal speed and opens a little beyond it: boosts, power-ups, downhill
+      const rush = Math.max(0, Math.min(1, (run - MAX_SPEED) / (BOOST_SPEED - MAX_SPEED)));
+      const fov = reference ? reference.fov + rush * 6 : 70 + Math.max(0, speedFrac) * 10;
+      if (Math.abs(cam.fov - fov) > 0.02) { cam.fov += (fov - cam.fov) * (1 - Math.exp(-dt * 4)); cam.updateProjectionMatrix(); }
       // Center the shadow map ahead of the camera, where the player is looking
       this.aimSun(focus.x + Math.sin(this.camYaw) * 45, 0, focus.z + Math.cos(this.camYaw) * 45, 90);
     } else {

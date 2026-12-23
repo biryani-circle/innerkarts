@@ -24,16 +24,18 @@ const pacing = {
   overtimeSeconds: seconds('OVERTIME_SECONDS', 120),
   flagReturnSeconds: seconds('FLAG_RETURN_SECONDS', 20),
 };
+const perks = process.env.PERKS === '0' ? false : undefined;
 const game = new Game({
   ...pacing,
   teamSize: Number(process.env.TEAM_SIZE) || 4,
-  capLimit: Number(process.env.CAPTURE_LIMIT) || (showdown ? 20 : 3),
-  matchSeconds: Number(process.env.MATCH_SECONDS) || (showdown ? 900 : 480),
+  capLimit: Number(process.env.CAPTURE_LIMIT) || (showdown ? 20 : 10),
+  matchSeconds: seconds('MATCH_SECONDS', showdown ? 900 : 0),
   bots: process.env.BOTS ? process.env.BOTS !== '0' : !showdown,
   botLevel: process.env.BOT_LEVEL,
   items,
+  perks,
 });
-const rooms = new Rooms({ items, pacing });
+const rooms = new Rooms({ items, pacing, perks });
 
 const lanAddress = () => Object.values(os.networkInterfaces()).flat()
   .find((n) => n.family === 'IPv4' && !n.internal)?.address;

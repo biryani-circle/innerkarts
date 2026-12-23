@@ -1,6 +1,6 @@
 // Player preferences: saved in the browser, edited in the Escape window.
 const KEY = 'innerkarts-settings';
-const defaults = { volume: 70, quality: 'auto', camera: 'far', shake: true, minimap: true };
+const defaults = { sound: false, volume: 70, quality: 'auto', camera: 'far', shake: true, minimap: true };
 const allowed = { quality: ['auto', 'high', 'low'], camera: ['far', 'close'] };
 
 export function loadSettings() {

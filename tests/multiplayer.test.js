@@ -453,14 +453,14 @@ test('stars pass through a Fake Loot Box and snowballs knock Spiky off', (t) => 
   assert.equal(blue.kart.orbitT, 0);
 });
 
-test('a Lob-Grenuke ticks for 2.5 seconds, or until an enemy comes up to it', (t) => {
+test('a Lob-Grenuke lies silent for 3 seconds and ticks for 2.5, or goes off once an enemy comes up to it', (t) => {
   const { game, red, blue, tick, now } = match(t);
   const k = blue.kart;
   game.spawnProj(red, 'sticky', k.x + 5, k.y + 1, k.z, 0, 0, 0);
   while (!game.projectiles[0].stuck) tick();
   const landed = now();
   while (game.projectiles.length) { assert.equal(blue.hp, 100); tick(); }
-  assert.ok(Math.abs(now() - landed - 2500) < 40, String(now() - landed));
+  assert.ok(Math.abs(now() - landed - 5500) < 40, String(now() - landed));
   assert.ok(blue.alive && blue.hp < 100);
 
   blue.hp = 100;
@@ -618,7 +618,7 @@ test('only a super user with the password can take any weapon', (t) => {
   assert.equal(boss.weapon, WEAPON_LIST.at(-1));
 });
 
-test('cannonballs deal 100, 65 and 20 in three rings, a Lob-Grenuke fades like a smaller Nuke, never a fraction', (t) => {
+test('cannonballs deal 100, 76 and 44 in three rings, a Lob-Grenuke fades like a smaller Nuke, never a fraction', (t) => {
   const { game, red, blue } = match(t);
   const hurt = (kind, gap) => {
     Object.assign(blue, { alive: true, hp: 100 });
@@ -628,15 +628,15 @@ test('cannonballs deal 100, 65 and 20 in three rings, a Lob-Grenuke fades like a
   };
   for (const kind of ['shell']) {
     const [[core], [mid], [edge]] = PROJ[kind].rings;
-    assert.deepEqual([core - 0.05, core + 0.05, mid - 0.05, mid + 0.05, edge - 0.05, edge + 0.05].map((d) => hurt(kind, d)), [100, 65, 65, 20, 20, 0], kind);
+    assert.deepEqual([core - 0.05, core + 0.05, mid - 0.05, mid + 0.05, edge - 0.05, edge + 0.05].map((d) => hurt(kind, d)), [100, 76, 76, 44, 44, 0], kind);
   }
   assert.ok(PROJ.sticky.blast > PROJ.shell.blast);
-  assert.ok(Math.abs(PROJ.sticky.blast / PROJ.heavy.blast - 0.6) < 0.001);
-  const nuke = (d) => hurt('heavy', d / 0.6);
-  assert.equal(hurt('sticky', 1.7), 100);
-  for (let d = 1.9; d < 4.3; d += 0.2) assert.ok(Math.abs(hurt('sticky', d) - nuke(d)) <= 2, `like the Nuke above 50: ${d}`);
-  for (let d = 5; d < 7.7; d += 0.3) assert.ok(hurt('sticky', d) < nuke(d) - 2, `steeper below 50: ${d}`);
-  assert.equal(hurt('sticky', 7.9), 0);
+  assert.ok(Math.abs(PROJ.sticky.blast / PROJ.heavy.blast - 0.69) < 0.001);
+  const nuke = (d) => hurt('heavy', d / 0.69);
+  assert.equal(hurt('sticky', 2), 100);
+  for (let d = 2.2; d < 4.9; d += 0.2) assert.ok(Math.abs(hurt('sticky', d) - nuke(d)) <= 2, `like the Nuke above 50: ${d}`);
+  for (let d = 5.8; d < 8.8; d += 0.3) assert.ok(hurt('sticky', d) < nuke(d) - 2, `steeper below 50: ${d}`);
+  assert.equal(hurt('sticky', 9.1), 0);
   for (let d = 0; d < 6; d += 0.13) assert.ok(Number.isInteger(hurt('rocket', d)));
 });
 
@@ -651,7 +651,7 @@ for (const w of ['cannon', 'sticky']) {
       use(red, w);
       game.release(red);
       let low = 100;
-      for (let i = 0; i < 90; i++) { tick(); if (!blue.alive) return 0; low = Math.min(low, blue.hp); }
+      for (let i = 0; i < 180; i++) { tick(); if (!blue.alive) return 0; low = Math.min(low, blue.hp); }
       return low;
     };
     assert.equal(tap(1.5 * 4.42), 0);

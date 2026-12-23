@@ -152,5 +152,5 @@ export class Shots {
   visible() { return [...this.live.values()].filter((s) => s.draw && s.popped === undefined); }
 }
 
-// 0 at landing, 1 when the dynamite goes off
-export const fuseProgress = (s, clock) => Math.min(1, Math.max(0, (clock - s.stuckAt) / STICKY.fuseMs));
+// 0 until the dynamite starts ticking, 1 when it goes off
+export const fuseProgress = (s, clock) => Math.min(1, Math.max(0, (clock - s.stuckAt - STICKY.quietMs) / STICKY.fuseMs));

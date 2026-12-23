@@ -1930,7 +1930,7 @@ export class World {
         g.rotation.z = Math.sin(t * 45) * 0.06 * pulse;
         const light = g.getObjectByName('light');
         if (light) { light.visible = pulse > 0.4; light.scale.setScalar(1 + pulse * 1.4); }
-        if (Math.random() < dt * 40) this.particles.emit(x, y + 0.9, z, rand(-1.5, 1.5), rand(1, 3), rand(-1.5, 1.5), 0.22, 0.3, 0.05, 0xffd75a, 6, 1); // fuse
+        if (r.lit && Math.random() < dt * 40) this.particles.emit(x, y + 0.9, z, rand(-1.5, 1.5), rand(1, 3), rand(-1.5, 1.5), 0.22, 0.3, 0.05, 0xffd75a, 6, 1); // fuse
         continue;
       }
       g.position.set(x, y + (SHOT_LIFT[r.kind] || 0), z);

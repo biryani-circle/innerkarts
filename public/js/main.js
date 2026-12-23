@@ -896,12 +896,14 @@ function sample(buf, rt) {
   return { ...b, x: b.x + (b.x - a.x) * v * ms, z: b.z + (b.z - a.z) * v * ms, vx: (b.x - a.x) * v * 1000, vz: (b.z - a.z) * v * 1000 };
 }
 
-// Tick faster and faster until the dynamite goes off
+// Silent at first, then faster and faster ticks until the dynamite goes off
 function tickFuses(list, clock) {
   for (const s of list) {
     if (s.kind !== 'sticky' || !s.stuck) continue;
-    const beat = Math.floor(8 * fuseProgress(s, clock) ** 1.6);
-    s.pulse = 1 - (8 * fuseProgress(s, clock) ** 1.6 - beat);
+    const lit = fuseProgress(s, clock), beat = Math.floor(8 * lit ** 1.6);
+    s.lit = lit > 0;
+    if (!s.lit) { s.pulse = 0; continue; }
+    s.pulse = 1 - (8 * lit ** 1.6 - beat);
     if (beat !== s.beat) { s.beat = beat; sfx.play('tick', volAt(s.x, s.z)); }
   }
 }

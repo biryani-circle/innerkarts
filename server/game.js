@@ -865,7 +865,7 @@ export class Game {
       }
       if (d.stick && hitWorld) {
         if (!settleSticky(pr, px, py, pz)) { if (pr.life > 0 && py > KILL_Y) continue; return true; }
-        Object.assign(pr, { x: px, y: py, z: pz, vx: 0, vy: 0, vz: 0, stuck: true, fuseAt: when + STICKY.fuseMs, liveAt: when + STICKY.armMs });
+        Object.assign(pr, { x: px, y: py, z: pz, vx: 0, vy: 0, vz: 0, stuck: true, fuseAt: when + STICKY.quietMs + STICKY.fuseMs, liveAt: when + STICKY.armMs });
         this.events.push({ k: 'stick', x: r2(px), y: r2(py), z: r2(pz) });
         return false;
       }

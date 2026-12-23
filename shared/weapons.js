@@ -31,15 +31,15 @@ export const MAX_HP = 100;
 // Strong enough that a full throw still rises as high as it did when it flew 0.15 s longer.
 export const LOB_GRAVITY = 84;
 export const KART_LENGTH = 4.42;
-// Blasts are measured from the kart's body and fall off in three rings of whole
-// damage: lethal in the middle, about two thirds around it, a fifth out to the edge.
-const RING_DAMAGE = [MAX_HP, 65, 20];
+// Blasts are measured from the kart's body. A cannonball's falls off in three rings of whole
+// damage: lethal in the middle, about three quarters around it, under half out to the edge.
+const RING_DAMAGE = [MAX_HP, 76, 44];
 const blast = (...radii) => ({ blast: radii[2], rings: radii.map((r, i) => [r, RING_DAMAGE[i]]), fromBody: true });
 // The Nuke has no steps. Its damage slides from one [distance, damage] point to the next, and
 // height counts half, so it reaches karts on top of the platform whose wall it hits.
 const NUKE_FALLOFF = [[3, MAX_HP], [7.7, 45], [13.02, 10]];
-// The Lob-Grenuke's is the Nuke's at 60% of the size down to 50 damage, then drops faster.
-const MINE_FALLOFF = [[1.8, MAX_HP], [4.36, 50], [5.6, 20], [7.81, 5]];
+// The Lob-Grenuke's is the Nuke's at 69% of the size down to 50 damage, then drops faster.
+const MINE_FALLOFF = [[2.07, MAX_HP], [5.01, 50], [6.44, 20], [8.98, 5]];
 
 // Direct hits and area damage are separate. splash is [close, at the blast edge].
 // Speeds and distances use arena units.
@@ -48,8 +48,8 @@ export const PROJ = {
   rocket: { speed: 55.5, grav: 0, life: 5, r: 1.7, dmg: MAX_HP, splash: [25, 10], blast: 4.5 },
   heavy:  { speed: 40.5, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, blast: 13.02, falloff: NUKE_FALLOFF, tall: 2, fromBody: true, wreck: true },
   frost:  { speed: 52, grav: 0, life: 1.19, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
-  shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, ...blast(1, 3.2, 6.2) },
-  sticky: { grav: LOB_GRAVITY, life: 4, r: 1.69, dmg: MAX_HP, blast: 7.81, falloff: MINE_FALLOFF, fromBody: true, stick: true, wreck: true }, // r: 3% of leeway on a direct hit
+  shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, ...blast(1.1, 3.52, 6.82) },
+  sticky: { grav: LOB_GRAVITY, life: 4, r: 1.69, dmg: MAX_HP, blast: 8.98, falloff: MINE_FALLOFF, fromBody: true, stick: true, wreck: true }, // r: 3% of leeway on a direct hit
   sentry: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0 },
   airstrike: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0, through: true }, // the flare. Nothing stops it: rockets come from the sky
 };
@@ -66,8 +66,9 @@ export const DECOY = { dmg: MAX_HP, splash: [5, 2], blast: 5 };
 export const WRECK = { dmg: MAX_HP, splash: [MAX_HP, MAX_HP], blast: 4.5, wreck: true };
 // It lies there like a proximity mine, counted from the landing. An enemy whose body comes within
 // near sets it off, which is inside the lethal core. One getting away from it within reach sets it
-// off as well, and takes less the further it got.
-export const STICKY = { fuseMs: 2500, armMs: 150, near: 1.3, reach: 4.4 };
+// off as well, and takes less the further it got. With nobody near, it lies silent for quietMs and
+// then ticks for fuseMs until it goes off by itself.
+export const STICKY = { quietMs: 3000, fuseMs: 2500, armMs: 150, near: 1.43, reach: 4.84 };
 export const TRAP_ARM_MS = 200;
 // The Machine Gun and the sentry are the same gun. power is damage per hundred rounds,
 // carried over between ticks so every hit takes whole health points.
@@ -86,7 +87,7 @@ export const chargePower = (heldS, weapon) => { const p = chargeFraction(heldS, 
 
 // Landing distance from the middle of a standing kart. The longest throw carries from the
 // tip of a flag platform to the first purple diamond in the middle of Showdown.
-const LOB_NEAR = 8.6, LOB_FAR = 100;
+const LOB_NEAR = 8.9, LOB_FAR = 100;
 const LOB_AHEAD = 1.9, LOB_UP = 2.15;
 // A ball passes over anyone closer than this, so a tap kills from about 1.5 kart lengths
 // away without wrecking the kart right in front.

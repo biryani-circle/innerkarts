@@ -142,7 +142,7 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 42 damage per second. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
 | Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 30% speed and acceleration and reduces nonlethal base damage by 10%. |
-| Lob-Grenuke | `sticky` | A proximity mine. Falls to the ground and lies there for 2.5 seconds. Same range as the cannon. Auto-launches after 0.88 seconds of aiming. A direct hit explodes at once and kills. An enemy who drives into it dies. One speeding away from it sets it off too, but takes less the further it got. Its [blast](#blasts) is 60% as wide as the Nuke's. |
+| Lob-Grenuke | `sticky` | A proximity mine. Falls to the ground and lies there, silent for 3 seconds. Then it ticks for 2.5 more and goes off by itself. Same range as the cannon. Auto-launches after 0.88 seconds of aiming. A direct hit explodes at once and kills. An enemy who drives into it dies. One speeding away from it sets it off too, but takes less the further it got. Its [blast](#blasts) is 69% as wide as the Nuke's. |
 | Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk outward, the last landing at the aimed range. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 0.88 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
 | Invincibility | `shield` | For five seconds, adds 40% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
@@ -153,11 +153,11 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 
 Cannonballs deal damage in three rings, measured from the kart's body:
 
-| Blast | 100 damage | 65 damage | 20 damage |
+| Blast | 100 damage | 76 damage | 44 damage |
 | --- | --- | --- | --- |
-| Cannonballs | up to 1 unit | up to 3.2 | up to 6.2 |
+| Cannonballs | up to 1.1 units | up to 3.5 | up to 6.8 |
 
-The Lob-Grenuke kills up to 1.8 units from the body, then fades to 50 damage at 4.4 units, 20 at 5.6 and 5 at 7.8.
+The Lob-Grenuke kills up to 2.1 units from the body, then fades to 50 damage at 5 units, 20 at 6.4 and 5 at 9.
 
 The Nuke has no steps. It kills up to 3 units from the body, then fades to 45 damage at 7.7 units and 10 at 13. Height counts half, and the blast climbs walls: hit the side of the flag platform from below to hurt karts near its edge, even behind a rail.
 

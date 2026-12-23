@@ -76,7 +76,6 @@ After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends 
 | --- | --- |
 | Accelerate, brake or reverse | **W** / **S** or **↑** / **↓** |
 | Steer | **A** / **D** or **←** / **→** |
-| Drift | Hold **Shift** while accelerating and steering |
 | Use a pickup | **Space**, **E**, **J**, or left click |
 | Aim and throw | Hold the pickup button to preview the arc, then release |
 | Show scoreboard | Hold **Tab** |
@@ -86,9 +85,11 @@ After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends 
 | Toggle sound | **M** |
 | Settings | **Esc** |
 
-Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Steering slides the kart on its own. Hold **Shift** in a turn to drift: the kart swings into a wide diagonal slide and gives up about a seventh of its speed, far less than a tight turn costs. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) about two kart lengths across.
+Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Steering slides the kart on its own. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) a little over two kart lengths across.
 
 Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its key on the number row (**1** to **=**), from "Khel khatam!" to "GG!". It appears above your kart for 2.5 seconds. You can send another when it disappears.
+
+For debugging, join as `super user` with the password `super user`. The emote menu then hands you any weapon. Set `SUPER_PASSWORD` on the server to use another password.
 
 Press **Esc** to change volume, graphics quality, chase camera distance, camera shake and the minimap. Choices are saved in your browser. The match keeps running while the window is open.
 
@@ -136,13 +137,13 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | --- | --- | --- |
 | Nuke | `heavy` | One direct hit kills. Has the [widest blast](#blasts). The wrecked kart explodes and takes nearby teammates with it. |
 | Rockets | `rocket` | Three rockets that spread out over distance. Two direct hits at 50 each kill. Splash deals 10 to 25. |
-| Snowball Blaster | `frost` | Three shots, 7 damage each, reaching about 70 units. Touch a frozen opponent within three seconds to shatter them. Also knocks an active Spiky-Go-Round off. |
-| Bullets | `burst` | Nine groups of three, 12 damage per bullet. Three full groups kill. Steer between groups. |
-| Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 38 damage per second. |
+| Snowball Blaster | `frost` | Three shots, 7 damage each, reaching about 60 units. Touch a frozen opponent within three seconds to shatter them. Also knocks an active Spiky-Go-Round off. |
+| Bullets | `burst` | Nine groups of three, 13 damage per bullet. Three full groups kill. Steer between groups. |
+| Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 40 damage per second. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
 | Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 30% speed and acceleration and reduces nonlethal base damage by 10%. |
-| Lob-Grenuke | `sticky` | Falls to the ground and lies there. Same range as the cannon. Auto-launches after 1.3 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks for 2.5 seconds, or goes off as soon as an enemy comes up to it, which is lethal. Its [blast](#blasts) is three quarters as wide as the Nuke's. |
-| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk outward, the last landing at the aimed range. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 1.3 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
+| Lob-Grenuke | `sticky` | Falls to the ground and lies there. Same range as the cannon. Auto-launches after 1.1 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks for 2.5 seconds, or goes off as soon as an enemy comes up to it, which is lethal. Its [blast](#blasts) is three quarters as wide as the Nuke's. |
+| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk outward, the last landing at the aimed range. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 1.1 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
 | Invincibility | `shield` | For five seconds, adds 40% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
@@ -158,9 +159,9 @@ The Nuke, Lob-Grenuke and Cannonballs deal damage in three rings, measured from 
 | Lob-Grenuke | up to 1.5 units | up to 4.6 | up to 9.3 |
 | Nuke | up to 2.5 units | up to 5.5 | up to 12.4 |
 
-All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. The ring at the end of the aim line shows the reach of the blast.
+All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. Arrows show the first half of the throw, not where it lands.
 
-Karts tilt with ramps, and every shot leaves along the tilted kart. Stop with up to half the kart over an edge and it balances there, nose down, for an angled shot. Arrive too fast and its weight carries it over. Straight shots glide over the floor instead of digging in, and a Nuke stays at kart height along ramps. Shots keep the speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
+Karts tilt with ramps, and every shot leaves along the tilted kart. Stop with up to half the kart over an edge and it balances there, nose down, for an angled shot. Arrive too fast and its weight carries it over. The nose alone sets the direction: straight shots never bend, so one fired nose down hits the ground ahead. Shots keep the forward speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
 
 Pickups come in three tiers. Every item in a tier is equally likely.
 

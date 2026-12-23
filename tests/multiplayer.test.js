@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { ARENA, flagBases, groundAt, solidAt } from '../shared/map.js';
+import { ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, PROJ, TIERS, STRIKE, lobLaunch, lobPath, lobRange, volleyPower, shotLaunch, flyShot } from '../shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, lobPreview, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot } from '../shared/weapons.js';
+import { lobPath } from './lob-path.js';
 import { Prediction } from '../public/js/prediction.js';
 
 // Two human protocol endpoints on one match clock. Use an empty straight
@@ -132,12 +133,12 @@ test('Invincibility blocks damage and knockback for five seconds, then a direct 
   assert.deepEqual(snap(blue).kart, blue.kart);
 });
 
-test('Machine Gun tracks behind, respects range and cover, and deals 76.5 damage per hundred rounds in whole points', (t) => {
+test('Machine Gun tracks behind, respects range and cover, and deals 80.3 damage per hundred rounds in whole points', (t) => {
   const { red, blue, tick, use } = match(t);
   red.kart.yaw *= -1;
   use(red, 'minigun');
   tick(15);
-  assert.equal(100 - blue.hp, Math.floor((175 - red.ammo) * 0.765));
+  assert.equal(100 - blue.hp, Math.floor((175 - red.ammo) * 0.803));
   assert.ok(blue.hp < 100);
   const hp = blue.hp;
   blue.kart.x += 30;
@@ -236,7 +237,7 @@ test('a flag replaces the equipped weapon, blocks pickups and can be handed off 
   assert.equal(friend.carrying, 'blue');
 });
 
-for (const [kind, hits] of [['rocket',2], ['shell',1], ['bullet',9], ['heavy',1], ['sticky',1]]) {
+for (const [kind, hits] of [['rocket',2], ['shell',1], ['bullet',8], ['heavy',1], ['sticky',1]]) {
   test(kind + ' direct hits to defeat a full-health kart = ' + hits, (t) => {
     const { game, red, blue, now } = match(t);
     for (let i=0; i<hits; i++) {
@@ -527,17 +528,47 @@ test('claiming a ram needs the weapon and an enemy close by', (t) => {
   game.onMessage(red, { t: 'ram' });
 });
 
-test('a Nuke fired anywhere along a ramp stays at kart height', { skip: ARENA !== 'showdown' }, () => {
-  for (const yaw of [Math.PI / 2, -Math.PI / 2]) for (let x = 44; x < 72; x += 3) {
-    const k = newKart(x, groundAt(x, 24.5, 20), 24.5, yaw);
-    for (let i = 0; i < 60; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60);
-    const s = shotLaunch(k, 'heavy')[0];
-    for (let t = 0; t < 0.8; t += 1 / 150) {
-      flyShot(s, 'heavy', 1 / 150);
-      if (solidAt(s.x, s.y, s.z)) { assert.ok(t > 0.4, 'buried itself at once'); break; }
-      assert.ok(s.y - groundAt(s.x, s.z, s.y) < 3.3, `too high from ${x}: ${s.y}`);
-    }
+test('straight shots never leave the line of the nose, on ramps, over edges or while sliding', { skip: ARENA !== 'showdown' }, () => {
+  const settle = (x, y, z, yaw) => { const k = newKart(x, y, z, yaw); for (let i = 0; i < 60; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60); return k; };
+  const karts = [];
+  for (const yaw of [Math.PI / 2, -Math.PI / 2, 0, 0.7]) for (let x = 30; x < 82; x += 3) karts.push(settle(x, groundAt(x, 24.5, 20), 24.5, yaw));
+  let edge = 0;
+  while (groundAt(163, edge + 0.05, 8.5) > 8) edge += 0.05;
+  for (const past of [-0.6, 0, 0.5, 0.8]) karts.push(settle(163, groundAt(163, edge - 1, 20), edge + past, 0));
+  assert.ok(karts.some((k) => k.pitch > 0.1) && karts.some((k) => k.pitch < -0.1));
+  for (const k of karts) for (const slide of [0, 9]) for (const kind of ['heavy', 'rocket', 'frost', 'burst']) {
+    k.vx = Math.cos(k.yaw) * slide; k.vz = -Math.sin(k.yaw) * slide; // sideways
+    const shots = shotLaunch(k, kind === 'burst' ? 'bullet' : kind), s = shots[shots.length >> 1], from = { ...s };
+    const nose = [Math.sin(k.yaw) * Math.cos(k.pitch), -Math.sin(k.pitch), Math.cos(k.yaw) * Math.cos(k.pitch)];
+    for (let i = 0; i < 300; i++) flyShot(s, kind === 'burst' ? 'bullet' : kind, 1 / 150);
+    const d = Math.hypot(s.x - from.x, s.y - from.y, s.z - from.z);
+    [s.x - from.x, s.y - from.y, s.z - from.z].forEach((v, a) => assert.ok(Math.abs(v / d - nose[a]) < 1e-9, `${kind} bends`));
   }
+});
+
+test('the aim shows half of the throw and grows the same whatever stands in the way', () => {
+  const { x, y, z } = spawns.red[0];
+  for (const power of [0, 0.4, 1]) {
+    const low = lobPreview(newKart(x, y, z, 0.3), power), high = lobPreview(newKart(x, y + 40, z, 0.3), power);
+    low.forEach((p, i) => assert.ok(Math.abs(p[1] + 40 - high[i][1]) < 1e-9 && Math.abs(p[0] - high[i][0]) < 1e-9));
+    const reach = Math.hypot(low.at(-1)[0] - x, low.at(-1)[2] - z);
+    assert.ok(Math.abs(reach / lobRange(power) - 0.5) < 0.13, `${reach} of ${lobRange(power)}`);
+  }
+});
+
+test('only a super user with the password can take any weapon', (t) => {
+  const { game } = match(t);
+  const join = (name, password) => game.addHuman({ readyState: 1, send() {} }, name, 'auto', null, password);
+  const boss = join('Super User', 'super user'), fake = join('super user', 'guess'), other = join('Racer', 'super user');
+  for (const w of WEAPON_LIST) {
+    for (const p of [boss, fake, other]) game.onMessage(p, { t: 'give', w });
+    assert.equal(boss.weapon, w);
+    assert.equal(boss.ammo, WEAPONS[w].count);
+    assert.equal(fake.weapon, null);
+    assert.equal(other.weapon, null);
+  }
+  for (const w of ['nope', 'constructor', undefined]) game.onMessage(boss, { t: 'give', w });
+  assert.equal(boss.weapon, WEAPON_LIST.at(-1));
 });
 
 test('blasts deal 100, 65 and 20 in three rings, never a fraction', (t) => {
@@ -588,7 +619,7 @@ test('shots follow the kart when it is tilted', () => {
   const k = newKart(0, 0, 0, 0);
   const up = lobLaunch({ ...k, pitch: -0.27 }, 0.5), flat = lobLaunch(k, 0.5), side = lobLaunch({ ...k, roll: 0.27 }, 0.5);
   assert.ok(up.vy > flat.vy + 8 && up.vz < flat.vz);
-  assert.ok(side.vx < -5, 'thrown to the low side');
+  for (const a of ['vx', 'vy', 'vz']) assert.ok(Math.abs(side[a] - flat[a]) < 1e-9, 'a lean to the side does not turn the throw');
 });
 
 test('an Airstrike shows every landing spot in advance, covers its circle and needs three hits', (t) => {

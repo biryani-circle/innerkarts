@@ -4,19 +4,12 @@ import { groundAt, blocked, separateKart, reverseLedge, slideOff, padAt } from '
 export const MAX_SPEED = 24;
 export const ACCELERATION = 20;
 const COAST_DRAG = 16.5;
-// Steering always slides. The recorded circle takes 2.25s per lap, and the
-// sideways slip at that rate keeps the centerline radius near 4.42.
-const CORNER_SPEED = 17.4;
+// Steering always slides. The recorded circle takes 2.25s per lap. The kart holds a
+// little more speed through it than in the recording, so its circle is a little wider.
+const CORNER_SPEED = 19.2;
 const CORNER_RATE = 2.79;
 const GRIP = 6.5;
 const SLIDE_GRIP = 2.8;
-// Holding the drift key trades grip for a wide diagonal slide. The kart keeps
-// most of its speed instead of scrubbing it off as in an ordinary tight turn.
-const DRIFT_GRIP = 2.1;
-const DRIFT_RATE = 1.85;
-const DRIFT_KICK = 2.4;
-const DRIFT_WHEELSPIN = 1.17;
-const DRIFT_MIN_SPEED = 8;
 export const BOOST_SPEED = MAX_SPEED * 1.5;
 export const REVERSE_SPEED = MAX_SPEED;
 export const SPIKY_MULTIPLIER = 1.3;
@@ -46,7 +39,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
 export function newKart(x, y, z, yaw) {
-  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, drift: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, carry: 0, padCd: 0, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0 };
+  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, carry: 0, padCd: 0, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0 };
 }
 
 export function freezeKart(k, seconds) {
@@ -122,7 +115,7 @@ export function tiltKart(s, dt) {
   s.dip = Math.abs(to.dip - dip) < 1e-4 ? to.dip : dip + (to.dip - dip) * (1 - Math.exp(-14 * dt));
 }
 
-// inp: { throttle: -1..1, steer: -1..1 (positive = right), drift: truthy while held }
+// inp: { throttle: -1..1, steer: -1..1 (positive = right) }
 // Returns 'jump' / 'boostpad' / 'land' when something notable happens, else null.
 export function stepKart(s, inp, dt) {
   let ev = null;
@@ -155,12 +148,7 @@ export function stepKart(s, inp, dt) {
     s.corner = approach(s.corner, inp.steer, (unwinding ? 7 : 3.8) * dt);
     const tightness = s.corner * s.corner;
     const limit = MAX_SPEED * multiplier;
-    let cornerLimit = limit - (limit - CORNER_SPEED * multiplier) * tightness;
-    const sliding = inp.drift && inp.steer && inp.throttle > 0 && s.speed > DRIFT_MIN_SPEED;
-    s.drift = approach(s.drift, sliding ? 1 : 0, (sliding ? 7 : 5) * dt);
-    const drift = s.drift * Math.abs(s.corner);
-    cornerLimit += (limit * DRIFT_WHEELSPIN - cornerLimit) * drift;
-    if (drift > 0 && target > 0) target *= DRIFT_WHEELSPIN;
+    const cornerLimit = limit - (limit - CORNER_SPEED * multiplier) * tightness;
     if (!boosting) target = clamp(target, -cornerLimit, cornerLimit);
     let rate;
     if (boosting) rate = 60;
@@ -171,16 +159,12 @@ export function stepKart(s, inp, dt) {
     s.speed = approach(s.speed, target, rate * dt);
 
     const coasting = !boosting && !inp.throttle;
-    // The tail kicks out quickly, then the slide holds its angle
-    const side = Math.abs(s.vx * Math.cos(s.yaw) - s.vz * Math.sin(s.yaw));
-    const kick = DRIFT_KICK * Math.max(0, 1 - side / (0.5 * Math.abs(s.speed) + 0.1));
-    const turn = coasting ? 2.45 : CORNER_RATE + (DRIFT_RATE + kick - CORNER_RATE) * s.drift;
+    const turn = coasting ? 2.45 : CORNER_RATE;
     s.yaw -= s.corner * turn * (s.carry ? CARRY_TURN : 1) * clamp(s.speed / (coasting ? 9 : 7), -1, 1) * dt;
 
     // The tail breaks loose as the wheels reach full lock, and grip returns as
     // they straighten. Small corrections stay precise and exits do not fishtail.
-    const steady = GRIP - (GRIP - SLIDE_GRIP) * tightness;
-    const grip = steady + (DRIFT_GRIP - steady) * drift;
+    const grip = GRIP - (GRIP - SLIDE_GRIP) * tightness;
     const k = 1 - Math.exp(-grip * dt);
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
     s.vx += (fx * s.speed - s.vx) * k;

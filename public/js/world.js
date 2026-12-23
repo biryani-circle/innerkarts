@@ -390,14 +390,15 @@ function glowCard(width, length, z = 0, material = GLOW_MATERIAL) {
 const AIM_STEPS = 48;
 const AIM_MATERIAL = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
-  uniforms: { t: { value: 0 }, tint: { value: new THREE.Color(0xffffff) } },
+  uniforms: { t: { value: 0 }, len: { value: 1 }, tint: { value: new THREE.Color(0xffffff) } },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4( position, 1.0 ); }',
-  // Soft edges, and a glint that runs along the throw
-  fragmentShader: `uniform float t; uniform vec3 tint; varying vec2 vUv;
+  // Arrowheads that run along the throw and fade out before they give the landing away
+  fragmentShader: `uniform float t; uniform float len; uniform vec3 tint; varying vec2 vUv;
     void main() {
-      float edge = smoothstep( 0.0, 0.35, vUv.y ) * smoothstep( 1.0, 0.65, vUv.y );
-      float glint = smoothstep( 0.55, 1.0, sin( vUv.x * 1.1 - t * 11.0 ) );
-      gl_FragColor = vec4( mix( tint, vec3( 1.0 ), glint ), edge * ( 0.55 + 0.45 * glint ) * smoothstep( 0.0, 3.0, vUv.x ) );
+      float side = abs( vUv.y * 2.0 - 1.0 ), at = fract( ( vUv.x + side * 1.1 - t * 9.0 ) / 2.6 );
+      float arrow = smoothstep( 0.4, 0.46, at ) * smoothstep( 0.98, 0.92, at ) * smoothstep( 1.0, 0.88, side );
+      float ends = smoothstep( 0.0, 1.5, vUv.x ) * smoothstep( 1.0, 0.6, vUv.x / len );
+      gl_FragColor = vec4( mix( tint, vec3( 1.0 ), smoothstep( 0.8, 0.95, at ) * 0.5 ), arrow * ends * 0.95 );
       #include <colorspace_fragment>
     }`,
 });
@@ -544,16 +545,6 @@ export class World {
     this.aimArc.visible = false;
     this.scene.add(this.aimArc);
     this.strikes = [];
-    // Where the throw lands: a dot in the middle and a ring at the real reach of the blast
-    const spot = (r, R, opacity) => new THREE.Mesh(new THREE.RingGeometry(r, R, 64).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity, depthWrite: false, depthTest: false, side: THREE.DoubleSide, toneMapped: false }));
-    this.aimRings = Array.from({ length: SEQ.cannonBalls }, (_, i) => {
-      const ring = new THREE.Group().add(spot(0.55, 0.95, 0.95), spot(0.95, 1, i ? 0.35 : 0.8));
-      ring.children[1].name = 'reach';
-      ring.visible = false;
-      this.scene.add(ring);
-      return ring;
-    });
     this.armLen = 1;
     this.particles = new Particles(this.scene, 900);
     // Each skid quad starts at the previous tire edge, so both sides of a
@@ -1469,9 +1460,8 @@ export class World {
 
   // Throw preview: a ribbon facing the camera, spaced evenly along the shared lob path
   // paths: one for each ball, the furthest last
-  setAimArc(paths, dt = 0, reach = 1.6, strike = false) {
-    const points = paths?.at(-1);
-    if (!points || points.length < 2) { this.aimArc.visible = false; for (const ring of this.aimRings) ring.visible = false; return; }
+  setAimArc(points, strike = false) {
+    if (!points || points.length < 2) { this.aimArc.visible = false; return; }
     const long = [0];
     for (let i = 1; i < points.length; i++) {
       const [x, y, z] = points[i], [X, Y, Z] = points[i - 1];
@@ -1489,25 +1479,15 @@ export class World {
       const d = total * i / AIM_STEPS;
       at(d, p);
       at(Math.min(total, d + 0.4), next).sub(at(Math.max(0, d - 0.4), side));
-      side.copy(eye).sub(p).cross(next).normalize().multiplyScalar(0.17 + 0.004 * p.distanceTo(eye));
+      side.copy(eye).sub(p).cross(next).normalize().multiplyScalar(0.45 + 0.012 * p.distanceTo(eye));
       position.setXYZ(i * 2, p.x + side.x, p.y + side.y, p.z + side.z);
       position.setXYZ(i * 2 + 1, p.x - side.x, p.y - side.y, p.z - side.z);
       uv.setXY(i * 2, d, 0);
       uv.setXY(i * 2 + 1, d, 1);
     }
     position.needsUpdate = uv.needsUpdate = true;
-    const color = strike ? RED : 0xffe066;
-    AIM_MATERIAL.uniforms.tint.value.setHex(color);
-    // The markers glide, so a throw that moves up onto a platform does not make them jump
-    this.aimRings.forEach((ring, i) => {
-      const path = paths[paths.length - 1 - i];
-      if (!path) { ring.visible = false; return; }
-      for (const m of ring.children) m.material.color.setHex(color);
-      const [x, y, z] = path.at(-1);
-      ring.position.lerp(p.set(x, y + 0.15, z), ring.visible ? 1 - Math.exp(-dt * 28) : 1);
-      ring.getObjectByName('reach').scale.setScalar(reach);
-      ring.visible = true;
-    });
+    AIM_MATERIAL.uniforms.tint.value.setHex(strike ? RED : 0xffe066);
+    AIM_MATERIAL.uniforms.len.value = total;
     this.aimArc.visible = true;
   }
 
@@ -1853,7 +1833,7 @@ export class World {
     }
     this.explosion(0, 0, 0, 4, true);
     this.shootRound(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 5));
-    temp.push(this.bullets[0].m, this.muzzles[0].m, this.rings[0].m, this.flashes[0].m, ...this.aimRings, this.aimArc);
+    temp.push(this.bullets[0].m, this.muzzles[0].m, this.rings[0].m, this.flashes[0].m, this.aimArc);
     for (const { flag } of Object.values(this.flagObjs)) temp.push(flag);
     const undo = [];
     for (const root of temp) root.traverse((o) => {
@@ -1865,7 +1845,7 @@ export class World {
     this.particles.update(0, this.camera.position);
     this.renderer.render(this.scene, this.camera);
     for (const [o, visible, culled] of undo) { o.visible = visible; o.frustumCulled = culled; }
-    const keep = new Set([...this.aimRings, this.aimArc, ...Object.values(this.flagObjs).map((f) => f.flag)]);
+    const keep = new Set([this.aimArc, ...Object.values(this.flagObjs).map((f) => f.flag)]);
     for (const root of temp) if (!keep.has(root)) this.scene.remove(root);
     while (this.flashes.length) this.freeFlashes.push(this.flashes.pop().m);
     this.freeBullets.push(this.bullets.pop().m);

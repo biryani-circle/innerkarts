@@ -9,11 +9,12 @@ import { bindLobby } from './lobby.js';
 import { icons } from './icons.js';
 import { loadSettings, bindSettings } from './settings.js';
 import { Announcer, RANK, flagStatus, flagBanner, objective, mvp } from './ctf-hud.js';
+import { isSuperName } from '/shared/setup.js';
 import { FLAG, PHASES, isLive } from '/shared/ctf.js';
 import { newKart, freezeKart, knockKart, ramming, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { bodyDist2, bodiesTouch } from '/shared/surfaces.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, PROJ, SEQ, chargePower, volleyPower, chargeFraction, lobPath, lobLaunch, shotLaunch, orbitBall, STRIKE } from '/shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, PROJ, SEQ, chargePower, volleyPower, chargeFraction, lobPreview, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
 const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
@@ -48,7 +49,25 @@ let fireSeq = 0, firePid = -1, chargeT0 = 0, frozenUntil = 0;
 try { $('name').value = localStorage.getItem('innerkarts-name') || localStorage.getItem('sbk-name') || ''; } catch {}
 $('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('play').click(); });
 // "Create game" first makes the room and shows its link, then PLAY enters it
-$('play').addEventListener('click', async () => { if (!(await lobby.create())) start(); });
+$('play').addEventListener('click', async () => { if (await superOk() && !(await lobby.create())) start(); });
+$('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('play').click(); });
+$('name').addEventListener('input', askPassword);
+askPassword();
+
+// The debugging name needs a password
+function askPassword() {
+  $('password').parentElement.hidden = !isSuperName($('name').value);
+  $('room-status').textContent = '';
+}
+async function superOk() {
+  const name = $('name').value, field = $('password');
+  if (!isSuperName(name)) return true;
+  const res = await fetch('/api/super', { method: 'POST', body: JSON.stringify({ name, password: field.value }) }).catch(() => null);
+  if (res?.ok) return true;
+  $('room-status').textContent = !res ? 'Could not reach the server.' : field.value ? 'Wrong password.' : 'This name needs a password.';
+  field.focus();
+  return false;
+}
 $('watch').addEventListener('click', () => start(true));
 
 let joinAs = null;
@@ -67,7 +86,7 @@ function start(watch = false) {
   world.strikeSound = (x, z) => sfx.play('explode', volAt(x, z) * 0.8);
   for (const key of Object.keys(settings)) applySetting(key);
   buildMinimapBase();
-  joinAs = { t: 'join', name, team, look: garage.look };
+  joinAs = { t: 'join', name, team, look: garage.look, ...(isSuperName(name) ? { password: $('password').value } : {}) };
   connect(watch ? { t: 'spectate' } : joinAs);
   requestAnimationFrame(loop);
 }
@@ -166,11 +185,33 @@ function openEmotes(open) {
   $('emote-toggle').setAttribute('aria-expanded', String(open));
 }
 function react(index) {
+  if (superUser) { takeWeapon(WEAPON_LIST[index]); return; }
   if (dialog.open || spectating || !meAlive || !isLive(phase) || $('emote-toggle').disabled) return;
   openEmotes(false);
   send({ t: 'emote', index });
   $('emote-toggle').disabled = true;
   setTimeout(() => { $('emote-toggle').disabled = false; }, EMOTE_MS);
+}
+// A super user picks weapons here instead
+let superUser = false;
+function takeWeapon(w) {
+  if (dialog.open || !meAlive || !isLive(phase)) return;
+  openEmotes(false);
+  send({ t: 'give', w });
+}
+function showWeaponMenu() {
+  superUser = true;
+  $('emotes').classList.add('weapons');
+  $('emotes').setAttribute('aria-label', 'Weapons');
+  $('emotes').replaceChildren(...WEAPON_LIST.map((w, index) => {
+    const button = document.createElement('button'), key = document.createElement('kbd');
+    key.textContent = EMOTE_KEYS[index] ?? '';
+    key.hidden = !key.textContent; // more weapons than keys
+    button.append(icons[w].cloneNode(), key, ' ' + WEAPONS[w].label);
+    button.onclick = () => takeWeapon(w);
+    return button;
+  }));
+  $('emote-toggle').lastChild.textContent = ' Weapons';
 }
 EMOTES.forEach(([icon, label], index) => {
   const button = document.createElement('button');
@@ -354,7 +395,7 @@ function readInput() {
   const k = (c) => keys.has(c);
   const throttle = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0);
   const steer = (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0);
-  return { throttle, steer, drift: k('ShiftLeft') || k('ShiftRight') ? 1 : 0 };
+  return { throttle, steer };
 }
 
 // ---------- network messages ----------
@@ -367,6 +408,7 @@ function onMsg(m) {
       // Also arrives when switching between driving and spectating, so start clean
       myId = m.id; myTeam = m.team; capLimit = m.capLimit;
       spectating = !myId;
+      if (m.su && !superUser) showWeaponMenu();
       kart = prediction = deathPos = watchPos = null;
       meAlive = false;
       watchId = chargeT0 = 0;
@@ -921,10 +963,8 @@ function loop(t) {
   // Lob preview: the same launch and gravity as the server, from the kart as it is drawn
   if (chargeT0 && kart && meAlive) {
     const w = me.weapon, power = chargePower((performance.now() - chargeT0) / 1000, w);
-    const reach = w === 'airstrike' ? STRIKE.radius : PROJ[w === 'cannon' ? 'shell' : w]?.blast;
-    // One marker for each ball of a volley. The line runs to the furthest.
-    const from = poses.get(myId), powers = w === 'cannon' ? Array.from({ length: SEQ.cannonBalls }, (_, i) => volleyPower(power, i)) : [power];
-    world.setAimArc(powers.map((p) => lobPath(from, p, w === 'sticky')), dt, reach || 1.6, w === 'airstrike');
+    // A volley is aimed by its furthest ball
+    world.setAimArc(lobPreview(poses.get(myId), w === 'cannon' ? volleyPower(power, SEQ.cannonBalls - 1) : power), w === 'airstrike');
   } else world.setAimArc(null);
 
   const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));
@@ -947,7 +987,6 @@ function loop(t) {
     if (p) star = Math.max(star, id === myId ? 1 : volAt(p.x, p.z) ** 2 * 0.6);
   }
   sfx.star(star);
-  sfx.skid(kart && meAlive && kart.grounded ? kart.drift * Math.abs(kart.corner) : 0);
   sfx.engine(kart ? Math.hypot(kart.vx, kart.vz) : 0, kart && meAlive);
 
   banner.tick(t);

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { ARENA } from '../shared/map.js';
 import { newKart, stepKart } from '../shared/physics.js';
-import { WEAPONS, PROJ, VIEW_DELAY_MS, lobLaunch, shotLaunch, chargePower, lobPath } from '../shared/weapons.js';
+import { WEAPONS, PROJ, VIEW_DELAY_MS, lobLaunch, shotLaunch, chargePower } from '../shared/weapons.js';
+import { lobPath } from './lob-path.js';
 import { Prediction } from '../public/js/prediction.js';
 import { Shots } from '../public/js/shots.js';
 

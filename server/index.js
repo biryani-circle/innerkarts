@@ -6,6 +6,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Game } from './game.js';
+import { isSuperUser } from './super.js';
 import { Rooms } from './rooms.js';
 import { readBuild } from './build.js';
 
@@ -80,6 +81,16 @@ const server = http.createServer((req, res) => {
   let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (urlPath === '/') urlPath = '/index.html';
   if (urlPath === '/health') { res.writeHead(200); res.end('ok'); return; }
+  if (urlPath === '/api/super' && req.method === 'POST') {
+    let text = '';
+    req.on('data', (part) => { if (text.length < 500) text += part; });
+    req.on('end', () => {
+      let ok = false;
+      try { const { name, password } = JSON.parse(text); ok = isSuperUser(name, password); } catch {}
+      res.writeHead(ok ? 204 : 403); res.end();
+    });
+    return;
+  }
   const api = urlPath.match(/^\/api\/rooms(?:\/(\w+))?$/);
   if (api) { try { roomApi(req, res, api[1]); } catch { res.writeHead(400); res.end(); } return; }
   for (const [prefix, dir] of MOUNTS) {
@@ -120,7 +131,7 @@ wss.on('connection', (ws, req) => {
     if (msg.t === 'join') {
       if (player) return;
       match.watchers.delete(ws);
-      player = match.addHuman(ws, msg.name, msg.team, msg.look);
+      player = match.addHuman(ws, msg.name, msg.team, msg.look, msg.password);
     } else if (msg.t === 'spectate') {
       if (match.watchers.has(ws)) return;
       if (player) match.removePlayer(player.id);

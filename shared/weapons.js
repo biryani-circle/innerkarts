@@ -12,7 +12,7 @@ export const WEAPONS = {
   minigun: { family: 'seq', count: 175, label: 'Machine Gun', unit: 'Auto-targets nearby karts' },
   mine:    { family: 'seq', secret: true, count: 3, label: 'Mines', unit: 'Drop behind you' },
   orbit:   { family: 'seq', secret: true, count: 6, label: 'Spiky-Go-Round', unit: 'Ram opponents' },
-  sticky:  { family: 'lob', count: 1, label: 'Lob-Grenuke', unit: 'Hold to aim · auto at full power', autoAt: 1.3 },
+  sticky:  { family: 'lob', count: 1, label: 'Lob-Grenuke', unit: 'Hold to aim · auto at full power', autoAt: 1.1 },
   cannon:  { family: 'lob', count: 1, label: 'Cannonballs', unit: 'Hold for range · steer to spread' },
   shield:  { family: 'seq', secret: true, count: 5, label: 'Invincibility', unit: 'Ram opponents' },
   decoy:   { family: 'shot', secret: true, count: 1, label: 'Fake Loot Box', unit: 'Drop behind you' },
@@ -40,10 +40,10 @@ const blast = (...radii) => ({ blast: radii[2], rings: radii.map((r, i) => [r, R
 // Direct hits and area damage are separate. splash is [close, at the blast edge].
 // Speeds and distances use arena units.
 export const PROJ = {
-  bullet: { speed: 100, grav: 0, life: 1.25, r: 1.5, dmg: 12, blast: 0 },
-  rocket: { speed: 82, grav: 0, life: 5, r: 1.7, dmg: 50, splash: [25, 10], blast: 4.5 },
-  heavy:  { speed: 45, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, ...blast(2.5, 5.5, 12.4), wreck: true },
-  frost:  { speed: 52, grav: 0, life: 1.4, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
+  bullet: { speed: 90, grav: 0, life: 1.39, r: 1.5, dmg: 13, blast: 0 },
+  rocket: { speed: 61.5, grav: 0, life: 5, r: 1.7, dmg: 50, splash: [25, 10], blast: 4.5 },
+  heavy:  { speed: 40.5, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, ...blast(2.5, 5.5, 12.4), wreck: true },
+  frost:  { speed: 52, grav: 0, life: 1.19, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
   shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, ...blast(1, 3.2, 6.2) },
   sticky: { grav: LOB_GRAVITY, life: 4, r: 1.6, dmg: MAX_HP, ...blast(1.5, 4.6, 9.3), stick: true, wreck: true },
   sentry: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0 },
@@ -66,7 +66,7 @@ export const STICKY = { fuseMs: 2500, armMs: 150, near: 1.3 };
 export const TRAP_ARM_MS = 200;
 // The Machine Gun and the sentry are the same gun. power is damage per hundred rounds,
 // carried over between ticks so every hit takes whole health points.
-export const GUN = { rate: 50, range: 32, power: 76.5 };
+export const GUN = { rate: 50, range: 32, power: 80.3 };
 // Hovers where the ball lands and tracks the nearest visible enemy.
 export const SENTRY = { lifeMs: 10000, startMs: 500, height: 2.6 };
 // Rockets rain on a circle with twice the area of the marked ring around a flag (radius 9).
@@ -75,7 +75,7 @@ export const STRIKE = { radius: 9 * Math.SQRT2, delayMs: 700, ms: 2000, rockets:
 export const PROJ_KINDS = Object.keys(PROJ);
 
 // Aiming sweeps the whole range in this time. It starts gently, so short throws are easy to place.
-export const CHARGE_FULL = 1.3;
+export const CHARGE_FULL = 1.1;
 export const chargeFraction = (heldS, weapon) => Math.min(1, Math.max(0, heldS / (WEAPONS[weapon]?.autoAt ?? CHARGE_FULL)));
 export const chargePower = (heldS, weapon) => { const p = chargeFraction(heldS, weapon); return p * (0.6 + 0.4 * p); };
 
@@ -104,15 +104,17 @@ export function kartFrame(k) {
   return { f: turn(0, -sp, cp), s: turn(cr, sr * cp, sr * sp), u: turn(-sr, cr * cp, cr * sp) };
 }
 
-// The throw follows the kart's tilt and keeps its velocity, so a moving kart cannot
-// outrun its shot. Each ball of a volley uses the kart's pose at that moment.
+// The nose alone sets the direction. A lean to the side or a slide moves the muzzle but never
+// bends the throw. The kart's own forward speed carries over, so it cannot outrun its shot.
+// Each ball of a volley uses the kart's pose at that moment.
 // arm: seconds until the ball can hit a kart.
 export function lobLaunch(k, power) {
-  const { f, u } = kartFrame(k), t = lobTime(power);
+  const { f, u } = kartFrame(k), t = lobTime(power), up = kartFrame({ yaw: k.yaw, pitch: k.pitch }).u;
   const h = (lobRange(power) - LOB_AHEAD) / t, v = LOB_GRAVITY * t / 2 - LOB_UP / t;
+  const sy = Math.sin(k.yaw), cy = Math.cos(k.yaw), own = (k.vx || 0) * sy + (k.vz || 0) * cy;
   return {
     x: k.x + f.x * LOB_AHEAD + u.x * LOB_UP, y: k.y - (k.dip || 0) + f.y * LOB_AHEAD + u.y * LOB_UP, z: k.z + f.z * LOB_AHEAD + u.z * LOB_UP,
-    vx: f.x * h + u.x * v + (k.vx || 0), vy: f.y * h + u.y * v, vz: f.z * h + u.z * v + (k.vz || 0),
+    vx: f.x * h + up.x * v + sy * own, vy: f.y * h + up.y * v, vz: f.z * h + up.z * v + cy * own,
     arm: (LOB_CLEAR - LOB_AHEAD) / h,
   };
 }
@@ -145,23 +147,8 @@ export function advanceProjectile(s, gravity, dt) {
   s.vy -= gravity * dt;
 }
 
-// Straight shots ride over the floor instead of burying themselves in it when the kart
-// that fired them was nose down. A Nuke near the ground also settles at kart height, so
-// it does not sail over everyone past the top of a ramp.
-const HOVER = 0.95, SETTLE = 4.5;
-export function flyShot(s, kind, dt) {
-  const { grav } = PROJ[kind];
-  advanceProjectile(s, grav, dt);
-  if (grav) return;
-  const floor = groundAt(s.x, s.z, s.y - HOVER), gap = s.y - floor - HOVER;
-  if (kind === 'heavy' && gap > 0 && gap < SETTLE) {
-    const want = -gap * 5, step = 120 * dt;
-    s.vy += Math.max(-step, Math.min(step, want - s.vy));
-  }
-  if (gap >= 0) return;
-  s.vy = Math.max(0, s.vy);
-  s.y += Math.max(floor + 0.45 - s.y, Math.min(-gap, 14 * dt));
-}
+// Shots without gravity fly in a straight line along the nose of the kart that fired them.
+export const flyShot = (s, kind, dt) => advanceProjectile(s, PROJ[kind].grav, dt);
 // A ball that meets a wall drops to the floor below. True once it lies there.
 export function settleSticky(s, x, y, z) {
   Object.assign(s, { x, y, z, vx: 0, vz: 0, vy: Math.min(0, s.vy) });
@@ -171,31 +158,14 @@ export function hitsTerrain(s, previousY) {
   return solidAt(s.x, s.y, s.z) || s.y <= groundAt(s.x, s.z, previousY);
 }
 
-// Ends exactly where the ball meets the surface, so the aim line grows without steps.
-export function lobPath(k, power, drops = false) {
+// The first half of a throw, for aiming. It ignores the ground on purpose: a platform in the
+// way changes neither how fast the range grows nor what the driver sees of it.
+export function lobPreview(k, power, steps = 24) {
   const s = lobLaunch(k, power), pts = [[s.x, s.y, s.z]];
-  for (let i = 0; i < 360; i++) {
-    const old = { ...s };
-    advanceProjectile(s, LOB_GRAVITY, 1 / 90);
-    if (hitsTerrain(s, old.y)) {
-      let lo = 0, hi = 1 / 90;
-      for (let n = 0; n < 7; n++) {
-        const mid = (lo + hi) / 2;
-        Object.assign(s, old);
-        advanceProjectile(s, LOB_GRAVITY, mid);
-        if (hitsTerrain(s, old.y)) hi = mid; else lo = mid;
-      }
-      Object.assign(s, old);
-      advanceProjectile(s, LOB_GRAVITY, lo);
-      pts.push([s.x, s.y, s.z]);
-      break;
-    }
+  for (let i = 0; i < steps; i++) {
+    advanceProjectile(s, LOB_GRAVITY, lobTime(power) / 2 / steps);
     pts.push([s.x, s.y, s.z]);
-    if (s.y < -20) break;
   }
-  // The Lob-Grenuke falls to the foot of a wall
-  const [x, y, z] = pts.at(-1), floor = drops ? groundAt(x, z, y) : -Infinity;
-  if (y - floor > 0.6 && floor > -Infinity) pts.push([x, floor + 0.1, z]);
   return pts;
 }
 

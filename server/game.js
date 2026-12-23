@@ -7,6 +7,7 @@ import { newKart, stepKart, collidePair, freezeKart, knockKart, ramming } from '
 import { FLAG_STATES, PHASES } from '../shared/ctf.js';
 import { FlagManager } from './flags.js';
 import { Match } from './match.js';
+import { isSuperUser } from './super.js';
 import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
   WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, chargePower, volleyPower, flyShot, settleSticky, lobLaunch, orbitBall,
@@ -105,16 +106,17 @@ export class Game {
     this.resetMatch();
   }
 
-  addHuman(ws, name, pref, look) {
+  addHuman(ws, name, pref, look, password) {
     name = String(name || '').replace(/[<>&"]/g, '').trim().slice(0, 16) || 'Racer';
     this.wake();
     const team = this.pickTeam(pref);
     const p = this.makePlayer(name, team, false);
     p.ws = ws;
+    p.superUser = isSuperUser(name, password);
     p.look = cleanLook(look);
     this.players.set(p.id, p);
     this.balanceBots();
-    this.sendTo(p, { t: 'welcome', arena: ARENA, build: BUILD, id: p.id, team, capLimit: this.capLimit });
+    this.sendTo(p, { t: 'welcome', arena: ARENA, build: BUILD, id: p.id, team, capLimit: this.capLimit, su: p.superUser });
     this.sendLooks(ws, p);
     this.spawn(p);
     this.events.push({ k: 'join', n: name, tm: team });
@@ -231,7 +233,7 @@ export class Game {
             !Number.isFinite(m.throttle) || !Number.isFinite(m.steer)) return;
         p.lastInput = m.s;
         const axis = x => Math.max(-1, Math.min(1, x));
-        p.controls.push({ s: m.s, time: now, throttle: axis(m.throttle), steer: axis(m.steer), drift: m.drift ? 1 : 0 });
+        p.controls.push({ s: m.s, time: now, throttle: axis(m.throttle), steer: axis(m.steer) });
         // Commands describe intent only. Backlogs cannot buy extra simulation time.
         if (p.controls.length > 4) p.controls.shift();
         break;
@@ -253,6 +255,11 @@ export class Game {
         if (!Number.isInteger(m.index) || !EMOTES[m.index]) return;
         p.nextEmote = now + EMOTE_MS;
         this.events.push({ k: 'emote', p: p.id, index: m.index });
+        break;
+      case 'give': // debugging: a super user takes any weapon
+        if (!p.superUser || !p.alive || p.carrying || !this.match.live || p.frozenUntil > now || !WEAPON_LIST.includes(m.w)) return;
+        this.cancelActions(p);
+        this.giveWeapon(p, m.w, now);
         break;
       case 'reset': if (p.alive && this.match.live) this.kill(p, null, 'reset'); break;
     }

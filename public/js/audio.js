@@ -36,22 +36,6 @@ export class Sfx {
     this.starStep = 0;
     const d = this.noiseBuf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-
-    // Tire squeal while drifting
-    const tires = ctx.createBufferSource(), band = ctx.createBiquadFilter();
-    tires.buffer = this.noiseBuf;
-    tires.loop = true;
-    band.type = 'bandpass';
-    band.frequency.value = 1500;
-    band.Q.value = 5;
-    this.skidG = ctx.createGain();
-    this.skidG.gain.value = 0;
-    tires.connect(band).connect(this.skidG).connect(this.master);
-    tires.start();
-  }
-
-  skid(amount) {
-    if (this.ctx) this.skidG.gain.setTargetAtTime(amount * 0.3, this.ctx.currentTime, 0.05);
   }
 
   // A bright, racing arpeggio for as long as someone nearby is invincible
@@ -172,7 +156,7 @@ export class Sfx {
       case 'lob': this.tone(220, 0.18, 'sine', 0.2 * vol, 110); this.noise(0.12, 900, 0.15 * vol); break;
       case 'spin': this.tone(150, 0.13, 'triangle', 0.07 * vol, 165); this.noise(0.1, 1900, 0.05 * vol); break;
       case 'strike': for (const d of [0, 0.3]) this.tone(620, 0.28, 'sawtooth', 0.1 * vol, 930, d); this.tone(1500, 0.9, 'sine', 0.09 * vol, 420, 0.25); break;
-      case 'charge': this.tone(300, 1.3, 'triangle', 0.06 * vol, 900); break;
+      case 'charge': this.tone(300, 1.1, 'triangle', 0.06 * vol, 900); break;
     }
   }
 }

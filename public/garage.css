@@ -314,6 +314,15 @@
   display: block;
   font-size: 26px;
 }
+#emotes.weapons:not([hidden]) {
+  grid-template-columns: repeat(5, 1fr);
+}
+#emotes.weapons img {
+  display: block;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 2px;
+}
 #reactions button:disabled {
   opacity: 0.6;
 }

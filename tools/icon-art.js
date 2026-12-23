@@ -1,12 +1,14 @@
 // Poses each weapon model for its HUD badge. Runs in the page opened by render-icons.mjs.
 import * as THREE from 'three';
 import { RoomEnvironment } from '/addons/environments/RoomEnvironment.js';
-import { equipment, sentryModel } from '/js/equipment.js';
+import { equipment, sentryModel, MINE_SCALE } from '/js/equipment.js';
 
 const SIZE = 256, SCALE = 4; // drawn large, then averaged down for clean edges
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.setSize(SIZE * SCALE, SIZE * SCALE);
 renderer.toneMapping = THREE.NoToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const camera = new THREE.PerspectiveCamera(18, 1, 0.1, 50);
 camera.position.z = 20; // about 6.3 units tall at the origin
 const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(renderer), 0.04).texture;
@@ -73,7 +75,7 @@ const scenes = {
   ]),
   minigun: () => [put('minigun', [-0.45, -0.35], [1, 0.72, 0.5], 1.75, [-0.35, 1, 0.7]), ...flash(1.55, 1.12, 0.2, 0.62, 2.1, [0.7, 1, 1.15, 1, 0.7])],
   mine: () => {
-    const m = put('mine:friend', [0, -0.6], [0, -0.45, 1], 2.45, [0, 1, 0]);
+    const m = put('mine:friend', [0, -0.6], [0, -0.45, 1], 2.45 / MINE_SCALE, [0, 1, 0]);
     const glow = [1.5, 1.05, 0.65].map((r, i) => { const o = new THREE.Mesh(new THREE.CircleGeometry(r, 48), new THREE.MeshBasicMaterial({ color: 0xff5140, transparent: true, opacity: 0.16 + i * 0.1, depthWrite: false })); o.position.set(0, 1.15, -2.5); return o; });
     return [m, ...glow];
   },
@@ -111,12 +113,24 @@ const scenes = {
 function render(objects) {
   const scene = new THREE.Scene();
   scene.environment = env;
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x7f92cc, 0.5));
-  for (const [color, power, x, y, z] of [[0xfff4e0, 1.5, -4, 7, 9], [0x9fc8ff, 1.0, 7, -1, -4]]) {
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x6474b0, 0.5));
+  // The key light hangs at the top left, so everything darkens toward the bottom right
+  for (const [color, power, x, y, z] of [[0xfff4e0, 2.5, -7, 8, 6], [0x9fc8ff, 0.35, 7, -1, -4]]) {
     const light = new THREE.DirectionalLight(color, power);
     light.position.set(x, y, z);
     scene.add(light);
+    if (x > 0) continue;
+    light.castShadow = true;
+    light.shadow.mapSize.set(2048, 2048);
+    light.shadow.radius = 6;
+    light.shadow.normalBias = 0.04;
+    Object.assign(light.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 30 });
   }
+  for (const o of objects) o.traverse((m) => {
+    if (!m.isMesh || m.material.isMeshBasicMaterial || m.material.transparent) return;
+    m.castShadow = m.receiveShadow = true;
+    for (const mat of [m.material].flat()) if (mat.envMapIntensity !== undefined) mat.envMapIntensity *= 0.95;
+  });
   scene.add(...objects);
   renderer.setClearColor(0, 0);
   renderer.render(scene, camera);
@@ -130,6 +144,12 @@ function render(objects) {
     g.drawImage(source, 0, 0, size, size);
     source = c;
   }
+  // A last wash over the whole picture also shades the parts drawn without light
+  const g = source.getContext('2d'), wash = g.createLinearGradient(SIZE * 0.2, SIZE * 0.1, SIZE * 0.8, SIZE * 0.9);
+  for (const [at, color] of [[0, 'rgba(255,255,255,.14)'], [0.4, 'rgba(255,255,255,0)'], [0.5, 'rgba(12,20,60,0)'], [1, 'rgba(12,20,60,.16)']]) wash.addColorStop(at, color);
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = wash;
+  g.fillRect(0, 0, SIZE, SIZE);
   return source.toDataURL('image/png');
 }
 

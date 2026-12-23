@@ -60,7 +60,7 @@ Both arenas use a straight-line cap of 24 units/s in forward and reverse. The mo
 
 The pickup shadow at 0:07, 0:07.5 and 0:08 in the recording gives a rough estimate of 33 units/s using the fitted moving camera. The local game uses a slower pace to make short approaches and tight turns easier to control.
 
-Steering slides by default. **Shift** adds a wide drift at about 20.6 units/s with the nose 42° inside the direction of travel. Hold **W+D** or **W+A** on open ground without power-ups. The wheels reach full lock in about a quarter second and grip drops as they do, so the tail swings out while short taps stay precise. Straightening the wheels brings the grip back. A sustained turn settles at 12.3 units/s and 2.79 radians/s with the nose about 45° inside the direction of travel. The center of the kart traces an 8.8-unit circle, about twice the 4.42-unit Classic body length. Frame matching on the held right turn at 11.2–14.4 seconds of the kart-scope recording gives a 2.25-second lap, which sets the turning rate. The slide angle is judged by eye from the same frames.
+Steering slides by default. Hold **W+D** or **W+A** on open ground without power-ups. The wheels reach full lock in about a quarter second and grip drops as they do, so the tail swings out while short taps stay precise. Straightening the wheels brings the grip back. A sustained turn settles at 13.6 units/s and 2.79 radians/s with the nose about 45° inside the direction of travel. The center of the kart traces a 9.7-unit circle, 2.2 times the 4.42-unit Classic body length. Frame matching on the held right turn at 11.2–14.4 seconds of the kart-scope recording gives a 2.25-second lap, which sets the turning rate. The slide angle is judged by eye from the same frames.
 
 ![Overhead view of one W+D turn on the Showdown court](turn.png)
 
@@ -84,10 +84,10 @@ The [pickup table](../../README.md#pickups) lists the values used by this server
 | --- | --- | --- |
 | Cannonballs | About 8–100 units from the kart center depending on charge, plus the kart's own speed | 6.2 from the body |
 | Lob-Grenuke | Same as the cannon, then lies for up to 2.5 s | 9.3 from the body |
-| Rockets | 82 units/s for up to 5 s | 4.5 |
-| Nuke | 45 units/s plus the kart's forward speed, for up to 7 s | 12.4 from the body |
-| Bullets | 100 units/s for up to 1.25 s | None |
-| Snowball Blaster | 52 units/s for up to 1.4 s | None |
+| Rockets | 61.5 units/s for up to 5 s | 4.5 |
+| Nuke | 40.5 units/s plus the kart's forward speed, for up to 7 s | 12.4 from the body |
+| Bullets | 90 units/s for up to 1.39 s | None |
+| Snowball Blaster | 52 units/s for up to 1.19 s | None |
 | Machine Gun | 32 units with line of sight | None |
 | Lob Sentry | 32 units with line of sight, for 10 s | None |
 | Airstrike | Flare thrown like the other lobs. Rockets fall within 12.7 units of it | 4.5 from the body, per rocket |

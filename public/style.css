@@ -19,8 +19,8 @@ h1 { font: 400 54px/0.9 'Lilita One', sans-serif; margin: 0; color: var(--gold);
 h1 span { display: block; color: #fff; font-size: 40px; }
 .sub { margin: 12px 0 18px; font-weight: 800; color: #3a5a86; }
 .card label { display: block; text-align: left; font-weight: 800; font-size: 13px; color: #3a5a86; }
-#name { display: block; width: 100%; margin-top: 6px; padding: 12px 14px; font: 800 18px 'Nunito', sans-serif; border: 3px solid #cfe0f5; border-radius: 12px; outline: none; color: var(--ink); }
-#name:focus { border-color: var(--blue); }
+#name, #password { display: block; width: 100%; margin-top: 6px; padding: 12px 14px; font: 800 18px 'Nunito', sans-serif; border: 3px solid #cfe0f5; border-radius: 12px; outline: none; color: var(--ink); }
+#name:focus, #password:focus { border-color: var(--blue); }
 .teams { display: flex; gap: 8px; margin: 14px 0; }
 .teams label { flex: 1; text-align: center; cursor: pointer; }
 .teams input { display: none; }

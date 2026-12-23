@@ -124,6 +124,7 @@
     <canvas id="minimap" width="216" height="132"></canvas>
     <div id="feed"></div>
     <div id="stats" aria-label="Performance" hidden></div>
+    <div id="meter" aria-label="Frame rate and ping" hidden><span><b id="meter-fps">0</b> FPS</span><span><b id="meter-ping">–</b> ms</span></div>
     <div id="reactions">
       <div id="emotes" role="group" aria-label="Emotes" hidden></div>
       <button id="emote-toggle" aria-expanded="false" aria-controls="emotes"><kbd>Q</kbd> Emotes</button>
@@ -161,12 +162,17 @@
         <label><input type="radio" name="quality" value="high" /><span>High</span></label>
         <label><input type="radio" name="quality" value="low" /><span>Low</span></label>
       </div></fieldset>
+      <fieldset class="row"><legend>Frame rate</legend><div class="track">
+        <label><input type="radio" name="fps" value="60" /><span>60</span></label>
+        <label><input type="radio" name="fps" value="max" /><span>Max</span></label>
+      </div></fieldset>
       <fieldset class="row"><legend>Chase camera</legend><div class="track">
         <label><input type="radio" name="camera" value="far" /><span>Far</span></label>
         <label><input type="radio" name="camera" value="close" /><span>Close</span></label>
       </div></fieldset>
       <label class="row">Camera shake <input type="checkbox" role="switch" name="shake" /></label>
       <label class="row">Minimap <input type="checkbox" role="switch" name="minimap" /></label>
+      <label class="row">Ping and FPS <input type="checkbox" role="switch" name="stats" /></label>
       <button class="primary" autofocus>Resume</button>
       <button type="button" class="copy" id="copy-invite" data-copy hidden>Copy invite link</button>
       <div class="pair">

@@ -7,6 +7,7 @@ import { newKart, stepKart } from '../shared/physics.js';
 import { WEAPONS, PROJ, VIEW_DELAY_MS, lobLaunch, shotLaunch, chargePower, lobPath } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 import { Shots } from '../public/js/shots.js';
+import { STEP, TICK_MS } from '../shared/net.js';
 
 const FRAME = 1000 / 60, ONE_WAY = 133;
 
@@ -41,14 +42,17 @@ function connect(t) {
   let seq = 0, tag = 0, press = 0;
   c.send = (d) => { const m = { t: 'fire', d, s: ++seq, w: red.pickupId, i: c.prediction.sequence, v: c.clock() }; if (d) { press = seq; tag = 0; } later(() => game.onMessage(red, m)); };
   c.launch = (kind, s) => c.shots.launch(kind, s, press * 64 + ++tag, 0, c.clock());
-  let tickAt = now;
+  let tickAt = now, acc = 0;
+  // Frame by frame. The server ticks at its own times in between.
   c.run = (ms) => {
     for (const end = now + ms; now < end;) {
-      now += FRAME;
-      if (now >= tickAt) { tickAt += 1000 / 30; game.tick(); }
+      const frame = now + FRAME;
+      for (; tickAt <= frame; tickAt += TICK_MS) { now = tickAt; game.tick(); }
+      now = frame;
       wire.sort((a, b) => a.at - b.at);
       while (wire.length && wire[0].at <= now) wire.shift().run();
-      c.prediction.advance(c.kart, c.input, []);
+      for (acc += FRAME; acc >= TICK_MS; acc -= TICK_MS) c.prediction.advance(c.kart, c.input, []);
+      c.prediction.flush();
       const old = c.snaps.findLast((m) => m.st <= c.clock() - VIEW_DELAY_MS);
       const foes = old ? old.p.filter((p) => p[0] === blue.id && p[6] & 1).map(([id, x, y, z, yaw]) => ({ id, x, y, z, yaw })) : [];
       const me = { ...c.kart, id: red.id };
@@ -78,7 +82,7 @@ test('a lob thrown at full speed over a 266 ms connection leaves the kart at onc
   c.each = () => {
     const [v] = c.shots.visible();
     if (!v) return;
-    jump = Math.max(jump, Math.hypot(v.draw.x - last.x, v.draw.z - last.z) - Math.hypot(s.vx, s.vz) / 60);
+    jump = Math.max(jump, Math.hypot(v.draw.x - last.x, v.draw.z - last.z) - Math.hypot(s.vx, s.vz) * FRAME / 1000);
     last = v.draw;
   };
   c.run(1100);
@@ -94,7 +98,7 @@ test('a Nuke hits a crossing kart on screen and on the server, with a single exp
   game.giveWeapon(red, 'heavy');
   c.run(500);
   Object.assign(blue.kart, { x: red.kart.x + 22, z: red.kart.z - 6 });
-  const move = () => { if (blue.alive) blue.kart.z += 12 / 60; }; // about 0.5 s to cross 6 units
+  const move = () => { if (blue.alive) blue.kart.z += 12 * FRAME / 1000; }; // about 0.5 s to cross 6 units
   c.each = move;
   c.run(200);
   c.send(1);
@@ -134,7 +138,7 @@ test('enemy shots crossing a moving kart are drawn hitting only when the server 
     c.input = { throttle: 1, steer: 0 };
     c.run(600);
     const k = red.kart, time = 0.6, vz = -30, end = { ...k };
-    for (let n = 0; n < time * 60; n++) stepKart(end, c.input, 1 / 60);
+    for (let n = 0; n < Math.round(time / STEP); n++) stepKart(end, c.input, STEP);
     const aim = end.x + (i - 6.5) * 0.9;
     const g = PROJ[kind].grav;
     // Crosses the kart's path from the side, a little early or late each time

@@ -10,6 +10,7 @@ import { Game } from './game.js';
 import { isSuperUser } from './super.js';
 import { Rooms } from './rooms.js';
 import { readBuild } from './build.js';
+import { TICK_MS, CATCH_UP_TICKS } from '../shared/net.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 3000;
@@ -145,6 +146,7 @@ wss.on('connection', (ws, req) => {
       player = null;
       match.addWatcher(ws);
     } else if (player) match.onMessage(player, msg);
+    else if (msg.t === 'ping' && match.watchers.has(ws)) match.onPing(ws, msg);
   });
   ws.on('close', () => { match.watchers.delete(ws); if (player) match.removePlayer(player.id); });
   ws.on('error', () => {});
@@ -152,11 +154,10 @@ wss.on('connection', (ws, req) => {
 
 // A plain interval rounds to whole milliseconds and drifts, which slowly starves or
 // floods the input queues. Aim at fixed times, and catch up after a short stall.
-const TICK_MS = 1000 / 30;
 let nextTick = performance.now();
 (function run() {
   const now = performance.now();
-  for (let i = 0; i < 3 && nextTick <= now; i++) {
+  for (let i = 0; i < CATCH_UP_TICKS && nextTick <= now; i++) {
     nextTick += TICK_MS;
     game.tick();
     rooms.tick();

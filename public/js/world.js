@@ -6,6 +6,7 @@ import { buildShowdown, MESAS } from './showdown.js';
 import { bakeArenaLight } from './arena-lighting.js';
 import * as THREE from 'three';
 import { referenceCamera } from './reference-camera.js';
+import { ease, trail, turn } from './follow.js';
 import { MAX_SPEED, tiltKart, supportAt, groundTilt, groundLift } from '/shared/physics.js';
 import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, solidAt, KILL_Y } from '/shared/map.js';
 import { PROJ, PROJ_KINDS, MAX_HP, WEAPON_LIST, SEQ, WEAPONS, STRIKE, orbitBall } from '/shared/weapons.js';
@@ -32,6 +33,10 @@ const CLOUD_LEVEL = -47;
 // Retina screens gain little above this, while the pixel cost grows with its square
 const MAX_PIXEL_RATIO = 1.5;
 const MIN_PIXEL_RATIO = 0.7;
+// The close camera sits this far behind its spot, in seconds of the kart's speed: 1 / CAM_FOLLOW.
+// 9.23 is the gap it had at 60 frames a second when it moved a fixed share of the way per frame.
+const CAM_FOLLOW = 9.23;
+const ARM_STEPS = 16; // points along the camera's arm that are tested for cover
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -531,6 +536,7 @@ export class World {
     this.duck = 0;
     this.camY = null;
     this.camGoal = new THREE.Vector3();
+    this.camWas = { yaw: 0, y: 0, goal: new THREE.Vector3() }; // what the camera followed, a frame ago
     this.camLook = new THREE.Vector3();
     this.captureHint = null; // set while the local driver carries a flag
 
@@ -1255,13 +1261,14 @@ export class World {
       k.tilt = tilt;
     }
     // The weight shifts as a kart speeds up and brakes. Only for show, so the aim stays true.
-    const pace = (pose.x - k.lastX) * fx + (pose.z - k.lastZ) * fz, own = pose.pitch !== undefined;
+    const pace = (pose.x - k.lastX) * fx + (pose.z - k.lastZ) * fz;
     // My own kart knows its real speed. The way it moves on screen also holds small network corrections, which would rock it.
-    const v = own ? pose.vx * fx + pose.vz * fz : Math.abs(pace) < 3 ? pace / Math.max(dt, 0.001) : 0;
-    k.pace = (k.pace ?? v) + (v - (k.pace ?? v)) * Math.min(1, dt * 14);
+    // Other karts bring the speed of their path, measured over several positions. From one frame to the next it is too rough.
+    const v = pose.vx !== undefined ? pose.vx * fx + pose.vz * fz : Math.abs(pace) < 3 ? pace / Math.max(dt, 0.001) : 0;
+    k.pace = (k.pace ?? v) + (v - (k.pace ?? v)) * ease(14, dt);
     const push = Math.max(-45, Math.min(45, (k.pace - (k.wasPace ?? k.pace)) / Math.max(dt, 0.001)));
     k.wasPace = k.pace;
-    k.dive = (k.dive || 0) + (push * -0.0022 - (k.dive || 0)) * Math.min(1, dt * 8);
+    k.dive = (k.dive || 0) + (push * -0.0022 - (k.dive || 0)) * ease(8, dt);
     k.body.rotation.x = k.tilt.pitch + k.dive;
     k.body.rotation.z = k.tilt.roll;
     // Up at once where a part would be underground, then back down gently
@@ -1273,8 +1280,8 @@ export class World {
 
     // Keep the helmet stable over the driver while banking slightly into a turn.
     const lean = steer * Math.min(1,Math.hypot(pose.vx || 0,pose.vz || 0) / MAX_SPEED);
-    k.head.rotation.z += (lean * .21 - k.head.rotation.z) * Math.min(1,dt*10);
-    k.head.rotation.y += (-lean * .4 - k.head.rotation.y) * Math.min(1,dt*10);
+    k.head.rotation.z += (lean * .21 - k.head.rotation.z) * ease(10, dt);
+    k.head.rotation.y += (-lean * .4 - k.head.rotation.y) * ease(10, dt);
 
     // Use simulation velocity for slip, including frames between physics steps.
     const moved = Math.hypot(pose.x - k.lastX, pose.z - k.lastZ);
@@ -1299,7 +1306,7 @@ export class World {
     if (moved < 5) k.spin += (moved / 0.46) * dir;
     k.lastX = pose.x; k.lastZ = pose.z;
     for (const w of k.wheels) w.rotation.x = k.spin;
-    for (const f of k.fronts) f.rotation.y += (-steer * 0.45 - f.rotation.y) * Math.min(1, dt * 10);
+    for (const f of k.fronts) f.rotation.y += (-steer * 0.45 - f.rotation.y) * ease(10, dt);
 
     const star = k.star && !!(fl & 2);
     if (star) {
@@ -1700,8 +1707,7 @@ export class World {
       s.age += dt;
       s.aimT -= dt;
       if (s.aimT <= 0) s.yaw += dt * 0.9; // look around while idle
-      const turn = Math.atan2(Math.sin(s.yaw - s.g.rotation.y), Math.cos(s.yaw - s.g.rotation.y));
-      s.g.rotation.y += turn * Math.min(1, dt * 12);
+      s.g.rotation.y += turn(s.yaw - s.g.rotation.y) * ease(12, dt);
       // Unfold from the ball, then hover
       s.g.scale.setScalar(Math.min(1, 0.4 + s.age * 2.4));
       s.g.position.y = s.y + Math.sin(t * 2.4 + s.yaw * 0.1) * 0.12;
@@ -2161,11 +2167,14 @@ export class World {
         if (f === 1) this.slide = null;
       }
       if (cam.near !== .25) { cam.near = .25; cam.updateProjectionMatrix(); }
-      let dy = focus.yaw - this.camYaw;
-      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      // The camera trails what it follows: the kart's heading, its height and the spot behind it. `was` is
+      // where those stood a frame ago, which is what keeps the gaps steady when frames are unevenly spaced.
+      const was = this.camWas;
+      if (!this.camReady) { was.yaw = focus.yaw; was.y = focus.y; }
       // While aiming, the camera stays right behind the kart. Seen from an angle, a throw looks bent.
-      this.camTurn += ((this.aimArc.visible ? 14 : 3.9) - this.camTurn) * (1 - Math.exp(-dt * 8));
-      this.camYaw += dy * (1 - Math.exp(-dt * this.camTurn));
+      this.camTurn += ((this.aimArc.visible ? 14 : 3.9) - this.camTurn) * ease(8, dt);
+      this.camYaw = focus.yaw - trail(turn(was.yaw - this.camYaw), turn(focus.yaw - was.yaw), this.camTurn, dt);
+      was.yaw = focus.yaw;
       let reference;
       if (this.referenceView) {
         const speed = Math.min(1, Math.hypot(focus.vx || 0, focus.vz || 0) / MAX_SPEED);
@@ -2173,8 +2182,9 @@ export class World {
         reference = referenceCamera(this.cameraSpeed);
       }
       // Curbs and lips lift the kart in one frame. The camera takes a moment longer.
-      if (this.camY === null || Math.abs(focus.y - this.camY) > 5) this.camY = focus.y;
-      this.camY += (focus.y - this.camY) * (1 - Math.exp(-dt * 16));
+      if (this.camY === null || Math.abs(focus.y - this.camY) > 5) this.camY = was.y = focus.y;
+      this.camY = focus.y - trail(was.y - this.camY, focus.y - was.y, 16, dt);
+      was.y = focus.y;
       const fy = this.camY;
       const back = reference?.back ?? 9.5;
       let up = reference?.up ?? 4.3;
@@ -2186,18 +2196,26 @@ export class World {
           if (h > 4) room = Math.min(room, h - 1.1); // lower than that is a wall, not a roof
           break;
         }
-      this.duck += (up - room - this.duck) * Math.min(1, dt * 7);
+      this.duck += (up - room - this.duck) * ease(7, dt);
       up -= this.duck;
-      // Spring arm: pull in at once when cover blocks the view, ease back out after it clears
+      // Spring arm: pull in at once when cover blocks the view, ease back out after it clears.
+      // Looking through a wall for even a frame is worse than a camera that moves quickly.
+      const covered = (f) => solidAt(focus.x - Math.sin(this.camYaw) * back * f, fy + 1.5 + (up - 1.5) * f, focus.z - Math.cos(this.camYaw) * back * f);
       let arm = 1;
-      for (let i = 1; i <= 16; i++) {
-        const f = i / 16;
-        if (solidAt(focus.x - Math.sin(this.camYaw) * back * f, fy + 1.5 + (up - 1.5) * f, focus.z - Math.cos(this.camYaw) * back * f)) { arm = Math.max(0.045, (i - 1.5) / 16); break; }
+      for (let i = 1; i <= ARM_STEPS; i++) {
+        if (!covered(i / ARM_STEPS)) continue;
+        // Find where the cover begins between this point and the last free one. Stopping at the points
+        // themselves moved the camera in jerks of a sixteenth of the arm while driving along a wall.
+        let free = (i - 1) / ARM_STEPS, hit = i / ARM_STEPS;
+        for (let n = 0; n < 6; n++) { const mid = (free + hit) / 2; if (covered(mid)) hit = mid; else free = mid; }
+        arm = Math.max(0.045, hit - 1 / ARM_STEPS);
+        break;
       }
-      this.armLen = arm < this.armLen ? arm : this.armLen + (arm - this.armLen) * Math.min(1, dt * 1.5);
+      this.armLen = arm < this.armLen ? arm : this.armLen + (arm - this.armLen) * ease(1.5, dt);
       const desired = this.camGoal.set(focus.x - Math.sin(this.camYaw) * back * this.armLen, fy + 1.5 + (up - 1.5) * Math.max(.37, this.armLen), focus.z - Math.cos(this.camYaw) * back * this.armLen);
       if (reference || !this.camReady) { cam.position.copy(desired); this.camReady = true; }
-      else cam.position.lerp(desired, Math.min(1, dt * 8));
+      else for (const a of ['x', 'y', 'z']) cam.position[a] = desired[a] - trail(was.goal[a] - cam.position[a], desired[a] - was.goal[a], CAM_FOLLOW, dt);
+      was.goal.copy(desired);
       const look = this.camLook.set(focus.x + Math.sin(this.camYaw) * 5, fy + (reference?.aimHeight ?? 1.4), focus.z + Math.cos(this.camYaw) * 5);
       if (this.shake > 0) {
         // A quick sway that fades out, the same at any frame rate
@@ -2208,7 +2226,7 @@ export class World {
       }
       cam.lookAt(look);
       const fov = reference?.fov ?? (70 + Math.max(0, speedFrac) * 10);
-      if (Math.abs(cam.fov - fov) > 0.05) { cam.fov += (fov - cam.fov) * Math.min(1, dt * 4); cam.updateProjectionMatrix(); }
+      if (Math.abs(cam.fov - fov) > 0.05) { cam.fov += (fov - cam.fov) * ease(4, dt); cam.updateProjectionMatrix(); }
       // Center the shadow map ahead of the camera, where the player is looking
       this.aimSun(focus.x + Math.sin(this.camYaw) * 45, 0, focus.z + Math.cos(this.camYaw) * 45, 90);
     } else {

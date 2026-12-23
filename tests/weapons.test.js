@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { WEAPONS, chargeTime, lobRange, CHARGE_FULL, chargePower, lobPath } from '../shared/weapons.js';
+import { TICK_MS } from '../shared/net.js';
 
-// Drive the game on a fake clock at 30 Hz.
+// Drive the game on a fake clock, tick by tick.
 function setup() {
   let now = 1e12;
   const real = Date.now;
@@ -17,7 +18,7 @@ function setup() {
   Object.assign(p.kart, { x: 90, y: 0, z: ARENA === 'showdown' ? 30 : 0, yaw: -Math.PI / 2, vx: 0, vz: 0 });
   let seq = 0;
   const fire = (d, extra = {}) => game.onMessage(p, { t: 'fire', d, s: ++seq, w: p.pickupId, ...extra });
-  const run = (ms) => { for (let t = 0; t < ms; t += 1000 / 30) { now += 1000 / 30; game.tick(); } };
+  const run = (ms) => { for (let t = 0; t < ms; t += TICK_MS) { now += TICK_MS; game.tick(); } };
   const give = (w) => { game.giveWeapon(p, w); now += 300; };
   const spawned = [];
   const orig = game.spawnProj.bind(game);

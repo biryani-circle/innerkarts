@@ -29,14 +29,19 @@ const MAX_LEAN = 0.7;
 // The body swings on a spring, so it rocks past its resting angle and settles.
 const SWAY = 95, SWAY_DRAG = 12;
 
-// Most a kart is moved out of a wall per step after falling or turning into it
-const EASE = 0.2;
+// How fast a kart is moved out of a wall after falling or turning into it, in units per second
+const EASE = 12;
+// Running into another kart costs speed: this share is kept after a single bump, and again
+// for every BUMP_TIME the two stay pressed together.
+const BUMP_KEEP = 0.85, BUMP_TIME = 1 / 60;
+// A kart bounces off another with this share of the speed it came in with.
+const BOUNCE = 0.2;
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
 export function newKart(x, y, z, yaw) {
-  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, padCd: 0, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0, hops: 0 };
+  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, padCd: 0, clearT: BUMP_TIME, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0, hops: 0 };
 }
 
 export function freezeKart(k, seconds) {
@@ -135,6 +140,7 @@ export function stepKart(s, inp, dt) {
   if (star) s.starT = Math.max(0, s.starT - dt);
   const multiplier = star ? STAR_MULTIPLIER : spiky ? SPIKY_MULTIPLIER : 1;
 
+  const speedBefore = Math.abs(s.speed);
   const frozen = s.iceT > 0;
   if (frozen) {
     s.iceT = Math.max(0, s.iceT - dt);
@@ -203,7 +209,8 @@ export function stepKart(s, inp, dt) {
   s.x = nx;
   s.z = nz;
   if (blocked(nx, nz, s.y, s.yaw)) {
-    separateKart(s, true, overlapping ? EASE : Infinity);
+    const pushed = Math.abs(s.speed) - speedBefore; // what the motor added in this step
+    separateKart(s, true, overlapping ? EASE * dt : Infinity, pushed);
     if (!overlapping && blocked(s.x, s.z, s.y, s.yaw)) { s.x = oldX; s.z = oldZ; }
   }
 
@@ -234,7 +241,7 @@ export function stepKart(s, inp, dt) {
     }
   }
 
-  if (blocked(s.x, s.z, s.y, s.yaw)) separateKart(s, false, EASE);
+  if (blocked(s.x, s.z, s.y, s.yaw)) separateKart(s, false, EASE * dt);
 
   tiltKart(s, dt);
 
@@ -264,9 +271,11 @@ export function stepKart(s, inp, dt) {
 // A kart with spikes or a star runs enemies over instead of bumping into them.
 export const ramming = (k) => k.orbitT > 0 || k.starT > 0;
 
-// Push kart s out of the others (each others[i] has x, y, z).
-export function collideKarts(s, others) {
+// Push kart s out of the others (each others[i] has x, y, z). dt: the step s just made.
+// clearT: how long s has gone without bumping into anyone, counted up to BUMP_TIME.
+export function collideKarts(s, others, dt) {
   const min = 2.5;
+  s.clearT = Math.min(BUMP_TIME, s.clearT + dt);
   for (const o of others) {
     if (o === s) continue;
     if (Math.abs(s.y - o.y) > 1.6) continue;
@@ -280,9 +289,19 @@ export function collideKarts(s, others) {
     if (!blocked(tx, tz, s.y, s.yaw)) { s.x = tx; s.z = tz; }
     const vn = s.vx * nx + s.vz * nz;
     if (vn < 0) {
-      s.vx -= vn * nx * 1.2;
-      s.vz -= vn * nz * 1.2;
-      s.speed *= 0.85;
+      s.vx -= vn * nx * (1 + BOUNCE);
+      s.vz -= vn * nz * (1 + BOUNCE);
+      s.speed *= BUMP_KEEP ** (s.clearT / BUMP_TIME);
+      s.clearT = 0;
     }
   }
+}
+
+// All karts at once. Each is pushed out of the others as they stood before anyone was moved,
+// so the outcome does not depend on the order of the karts, and a browser that only moves its
+// own kart out of the others gets the same answer for it as the server.
+// bumps(a, b): do these two karts touch at all? Both ways give the same answer.
+export function collideAll(karts, bumps, dt) {
+  const stood = karts.map(({ x, y, z }) => ({ x, y, z }));
+  karts.forEach((s, i) => collideKarts(s, stood.filter((_, j) => j !== i && bumps(s, karts[j])), dt));
 }

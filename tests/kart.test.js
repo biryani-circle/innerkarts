@@ -5,6 +5,10 @@ import { createRacer } from '../public/js/kart.js';
 import { ARENA, platforms, spawns, groundAt, solidAt } from '../shared/map.js';
 import { referenceCamera } from '../public/js/reference-camera.js';
 import { newKart, stepKart, freezeKart, groundTilt, MAX_SPEED } from '../shared/physics.js';
+import { STEP } from '../shared/net.js';
+
+// How many steps a kart makes in this many seconds
+const stepsIn = (seconds) => Math.round(seconds / STEP);
 
 function openCourt() {
   return ARENA === 'showdown' ? newKart(95, 0, 35, 0) : newKart(91, 0, 8, 0);
@@ -17,15 +21,16 @@ test('holding W+D or W+A slides round about 2.2 kart lengths at the recorded lap
   for (const steer of [-1, 1]) {
     for (const entry of [0, MAX_SPEED]) {
       const k = openCourt();
-      if (ARENA !== 'showdown') Object.assign(k, { x: steer > 0 ? 90 : 84, z: 3 });
+      if (ARENA !== 'showdown') Object.assign(k, { x: steer > 0 ? 91 : 84, z: 3 });
       k.speed = k.vz = entry;
       const xs = [], zs = [];
       let yaw;
-      for (let i = 0; i < 240; i++) {
-        stepKart(k, { throttle: 1, steer }, 1 / 60);
+      const settled = stepsIn(1.25), end = stepsIn(4);
+      for (let i = 0; i < end; i++) {
+        stepKart(k, { throttle: 1, steer }, STEP);
         assert.ok(k.grounded);
-        if (i < 75) continue; // Let the slide settle after the launch or the entry at speed.
-        if (i === 75) yaw = k.yaw;
+        if (i < settled) continue; // Let the slide settle after the launch or the entry at speed.
+        if (i === settled) yaw = k.yaw;
         xs.push(k.x);
         zs.push(k.z);
       }
@@ -34,7 +39,7 @@ test('holding W+D or W+A slides round about 2.2 kart lengths at the recorded lap
         const diameter = (Math.max(...axis) - Math.min(...axis)) / length;
         assert.ok(Math.abs(diameter - 2.2) < 0.05, String(diameter));
       }
-      const lap = 2 * Math.PI / (Math.abs(k.yaw - yaw) / (164 / 60));
+      const lap = 2 * Math.PI / (Math.abs(k.yaw - yaw) / ((end - 1 - settled) * STEP));
       assert.ok(Math.abs(lap - 2.25) < 0.03, String(lap));
       // The nose points well inside the direction of travel, with no extra key.
       const slip = Math.abs(Math.atan2(k.vx * Math.cos(k.yaw) - k.vz * Math.sin(k.yaw), k.vx * Math.sin(k.yaw) + k.vz * Math.cos(k.yaw)));
@@ -56,11 +61,12 @@ test('W builds speed progressively from rest', () => {
   const k = openCourt();
   k.yaw = Math.PI;
   const start = k.z;
-  for (let i = 1; i <= 75; i++) {
-    stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
-    if (i === 30) assert.ok(-k.vz > 6 && -k.vz < 8);
+  for (let i = 1; i <= stepsIn(1.25); i++) {
+    stepKart(k, { throttle: 1, steer: 0 }, STEP);
+    if (i === stepsIn(0.5)) assert.ok(-k.vz > 6 && -k.vz < 8);
   }
-  assert.ok(Math.abs(start - k.z - 12.61) < 0.05);
+  // 0.19 less than with 60 steps a second: shorter steps run less far ahead of the smooth curve
+  assert.ok(Math.abs(start - k.z - 12.42) < 0.05);
   assert.equal(k.speed, 24);
   assert.ok(-k.vz > 21 && -k.vz < 23);
 });
@@ -71,18 +77,18 @@ test('coast through the logged W release and D hold, then stop even with D held'
     const k = openCourt();
     k.z = ARENA === 'showdown' ? 35 : -5;
     k.speed = k.vz = MAX_SPEED;
-    const drive = throttle => stepKart(k, { throttle, steer: sign }, 1 / 60);
-    for (let i = 0; i < 3; i++) drive(1);
+    const drive = throttle => stepKart(k, { throttle, steer: sign }, STEP);
+    for (let i = 0; i < stepsIn(0.05); i++) drive(1);
     const start = k.z;
-    for (let i = 1; i <= 90; i++) {
+    for (let i = 1; i <= stepsIn(1.5); i++) {
       drive(0);
-      if (i === 30) assert.ok(k.z - start > 9 && Math.hypot(k.vx, k.vz) > 15);
-      if (i === 60) assert.ok(Math.hypot(k.vx, k.vz) > 6 && -sign * k.yaw > 1.9);
+      if (i === stepsIn(0.5)) assert.ok(k.z - start > 9 && Math.hypot(k.vx, k.vz) > 15);
+      if (i === stepsIn(1)) assert.ok(Math.hypot(k.vx, k.vz) > 6 && -sign * k.yaw > 1.9);
     }
     assert.ok(-sign * k.yaw > 2.45 && -sign * k.yaw < 3);
     assert.equal(Math.hypot(k.vx, k.vz), 0);
     const stopped = { ...k };
-    for (let i = 0; i < 28; i++) drive(0);
+    for (let i = 0; i < stepsIn(0.47); i++) drive(0);
     assert.deepEqual(k, stopped);
   }
 });
@@ -92,9 +98,9 @@ test('steering still works a quarter second after releasing W', () => {
   const k = openCourt();
   k.z = ARENA === 'showdown' ? 31 : -5;
   k.speed = k.vz = MAX_SPEED;
-  for (let i = 0; i < 90; i++) {
-    if (i === 15) assert.equal(k.yaw, 0);
-    stepKart(k, { throttle: 0, steer: i >= 15 ? 1 : 0 }, 1 / 60);
+  for (let i = 0; i < stepsIn(1.5); i++) {
+    if (i === stepsIn(0.25)) assert.equal(k.yaw, 0);
+    stepKart(k, { throttle: 0, steer: i >= stepsIn(0.25) ? 1 : 0 }, STEP);
   }
   assert.ok(-k.yaw > 1.8 && -k.yaw < 2.1);
   assert.equal(Math.hypot(k.vx, k.vz), 0);
@@ -104,14 +110,14 @@ test('brief corrections retain straight-line speed and releasing steering restor
   const k = openCourt();
   if (ARENA !== 'showdown') Object.assign(k, { x: 90, z: 3 });
   k.speed = k.vz = MAX_SPEED;
-  const drive = (frames, steer) => {
-    for (let i = 0; i < frames; i++) stepKart(k, { throttle: 1, steer }, 1 / 60);
+  const drive = (seconds, steer) => {
+    for (let i = 0; i < stepsIn(seconds); i++) stepKart(k, { throttle: 1, steer }, STEP);
   };
-  drive(6, 1);
+  drive(0.1, 1);
   assert.ok(Math.hypot(k.vx, k.vz) > MAX_SPEED * 0.94);
-  drive(54, 1);
+  drive(0.9, 1);
   assert.ok(Math.hypot(k.vx, k.vz) < MAX_SPEED * 0.65);
-  drive(60, 0);
+  drive(1, 0);
   assert.ok(Math.hypot(k.vx, k.vz) > MAX_SPEED * 0.99);
   assert.ok(Math.abs(k.vx * Math.cos(k.yaw) - k.vz * Math.sin(k.yaw)) < 0.3, 'the slide ends once the wheels straighten');
 });
@@ -167,7 +173,7 @@ test('every pickup has a badge picture, and thrown models are finite', async () 
 test('karts tilt with a ramp whichever way they face, and lean out over an edge', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {
   const [x, z] = [19 * 2.72, 9 * 2.72], y = groundAt(x, z, 20); // the ramp climbs toward the middle
   const slope = Math.atan(3 / 11);
-  const settle = (yaw) => { const k = newKart(x, y, z, yaw); for (let i = 0; i < 40; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60); return k; };
+  const settle = (yaw) => { const k = newKart(x, y, z, yaw); for (let i = 0; i < stepsIn(0.67); i++) stepKart(k, { throttle: 0, steer: 0 }, STEP); return k; };
   const near = (a, b) => assert.ok(Math.abs(a - b) < 0.02, `${a} vs ${b}`);
   near(settle(-Math.PI / 2).pitch, -slope);
   near(settle(Math.PI / 2).pitch, slope);
@@ -189,11 +195,11 @@ test('a frozen kart slides a little the way it was going, then stops, and cannot
   k.speed = k.vz = MAX_SPEED;
   freezeKart(k, 3);
   const z = k.z;
-  for (let i = 0; i < 170; i++) stepKart(k, { throttle: 1, steer: 1 }, 1 / 60);
+  for (let i = 0; i < stepsIn(2.83); i++) stepKart(k, { throttle: 1, steer: 1 }, STEP);
   assert.ok(k.z - z > 3 && k.z - z < 7, 'slid ' + (k.z - z));
   assert.equal(k.yaw, 0);
   assert.ok(Math.hypot(k.vx, k.vz) < 0.4);
-  for (let i = 0; i < 40; i++) stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+  for (let i = 0; i < stepsIn(0.67); i++) stepKart(k, { throttle: 1, steer: 0 }, STEP);
   assert.ok(k.speed > 5, 'drives again once thawed');
 });
 
@@ -201,8 +207,8 @@ test('a kart balances half over an edge, can drive back, and is carried over by 
   const x = 163, top = 3 * 2.72;
   let edge = 0;
   while (groundAt(x, edge + 0.05, 8.5) > 8) edge += 0.05;
-  const run = (k, n, throttle = 0) => { for (let i = 0; i < n; i++) stepKart(k, { throttle, steer: 0 }, 1 / 60); return k; };
-  const at = (off) => run(newKart(x, top, edge + off, 0), 120);
+  const run = (k, seconds, throttle = 0) => { for (let i = 0; i < stepsIn(seconds); i++) stepKart(k, { throttle, steer: 0 }, STEP); return k; };
+  const at = (off) => run(newKart(x, top, edge + off, 0), 2);
   const leans = [-1, -0.5, 0, 0.4, 0.8].map((off) => {
     const k = at(off);
     assert.equal(k.y, top, 'still up there at ' + off);
@@ -211,10 +217,10 @@ test('a kart balances half over an edge, can drive back, and is carried over by 
   });
   for (let i = 1; i < leans.length; i++) assert.ok(leans[i] > leans[i - 1] + 0.05, 'leans further out: ' + leans);
   assert.equal(at(1.6).y, 0, 'tips over past the balance point');
-  const back = run(at(0.8), 60, -1);
+  const back = run(at(0.8), 1, -1);
   assert.ok(back.z < edge - 4 && back.y === top && Math.abs(back.pitch) < 0.05);
   // Rolling up to it slowly stops there. At speed the same braking is too late.
-  const roll = (v) => { const k = newKart(x, top, edge - 1, 0); k.speed = k.vz = v; return run(k, 150); };
+  const roll = (v) => { const k = newKart(x, top, edge - 1, 0); k.speed = k.vz = v; return run(k, 2.5); };
   assert.equal(roll(6).y, top);
   assert.equal(roll(14).y, 0);
 });

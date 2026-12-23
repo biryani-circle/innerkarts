@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { hideouts, pickStyle, lineClear } from '../server/bots.js';
 import { flagBases, spawns, groundAt, blocked } from '../shared/map.js';
+import { TICK_MS, BOT_THINK_EVERY, BOT_THINK_HZ, BOT_STEP, ticksIn } from '../shared/net.js';
 
 function match(t, options) {
   let now = 1e9, seed = 7;
@@ -12,7 +13,7 @@ function match(t, options) {
   t.after(() => { Date.now = real; Math.random = random; });
   const game = new Game({ alwaysRun: true, capLimit: 99, matchSeconds: 9999, ...options });
   game.broadcastSnapshot = () => { game.events = []; };
-  return { game, now: () => now, tick: () => { now += 1000 / 30; game.tick(); } };
+  return { game, now: () => now, tick: () => { now += TICK_MS; game.tick(); } };
 }
 
 test('every team gets a runner, a guard and a hunter before styles repeat', () => {
@@ -46,16 +47,19 @@ test('bots do not drive in circles', (t) => {
   const { game, tick } = match(t, { botLevel: 'hard' });
   const past = new Map();
   let laps = 0, total = 0;
-  for (let i = 0; i < 180 * 30; i++) {
+  // Three minutes. Where each kart was is noted about 30 times a second and kept for four seconds.
+  const NOTE = ticksIn(1000 / 30), noted = (ms) => Math.round(ms / (NOTE * TICK_MS));
+  for (let i = 0; i < ticksIn(180000); i++) {
     tick();
+    if (i % NOTE) continue;
     for (const p of game.players.values()) {
       if (!p.alive) { past.delete(p.id); continue; }
       const h = past.get(p.id) || [], last = h[h.length - 1], { x, z, yaw } = p.kart;
       past.set(p.id, h);
       h.push({ x, z, yaw, turned: last ? last.turned + Math.atan2(Math.sin(yaw - last.yaw), Math.cos(yaw - last.yaw)) : 0 });
-      if (h.length > 120) h.shift();
+      if (h.length > noted(4000)) h.shift();
       total++;
-      if (h.length > 90 && Math.abs(h[h.length - 1].turned - h[0].turned) > 2 * Math.PI && Math.hypot(x - h[0].x, z - h[0].z) < 14) laps++;
+      if (h.length > noted(3000) && Math.abs(h[h.length - 1].turned - h[0].turned) > 2 * Math.PI && Math.hypot(x - h[0].x, z - h[0].z) < 14) laps++;
     }
   }
   assert.ok(laps / total < 0.04, `${(100 * laps / total).toFixed(1)}% of the time`);

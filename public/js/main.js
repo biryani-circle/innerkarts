@@ -11,8 +11,11 @@ import { loadSettings, bindSettings } from './settings.js';
 import { Announcer, RANK, flagStatus, flagBanner, objective, mvp } from './ctf-hud.js';
 import { isSuperName } from '/shared/setup.js';
 import { ServerClock } from './clock.js';
-import { Stats, verdict, rows } from './stats.js';
+import { Track, spinStart } from './remote.js';
+import { Stats, verdict, rows, meter } from './stats.js';
+import { Pacer } from './pacer.js';
 import { FLAG, PHASES, isLive } from '/shared/ctf.js';
+import { TICK_MS, LONGEST_FRAME_MS } from '/shared/net.js';
 import { newKart, freezeKart, knockKart, ramming, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { bodyDist2, bodiesTouch } from '/shared/surfaces.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
@@ -30,7 +33,7 @@ const looks = new Map();
 let world = null, ws = null;
 let myId = 0, myTeam = 'red', capLimit = 3;
 const roster = new Map();
-const remote = new Map();     // id -> { buf, fl, hp, w, am, rs, pose }
+const remote = new Map();     // id -> { track, fl, hp, w, am, rs, spin }
 let kart = null, meAlive = false, prediction = null;
 let me = { hp: MAX_HP, weapon: null, ammo: 0, respawnIn: 0, fl: 0, pid: 0 };
 const timing = new ServerClock();
@@ -41,7 +44,6 @@ let showBoard = false;
 // Fire is sent as press / release edges tagged with a sequence number and the pickup id
 const fireSources = new Set();
 const shots = new Shots();
-let snapT = 0; // server time of the newest snapshot
 let volley = null; // cannonballs or bullets still to come from one press
 let pressSeq = 0, shotN = 0, spentPid = -1, hurtT = 0;
 const serverClock = () => timing.at(performance.now());
@@ -133,6 +135,8 @@ function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 // ---------- settings ----------
 
 const settings = loadSettings();
+const pacer = new Pacer(settings.fps);
+$('meter').hidden = !settings.stats;
 const dialog = $('settings');
 bindSettings(dialog.querySelector('form'), settings, applySetting);
 
@@ -143,6 +147,8 @@ function applySetting(key) {
   if (key === 'camera') world.referenceView = v === 'far';
   if (key === 'shake') world.shakeOn = v;
   if (key === 'minimap') $('minimap').classList.toggle('hidden', !v);
+  if (key === 'fps') pacer.set(v);
+  if (key === 'stats') $('meter').hidden = !v;
 }
 
 function openSettings() {
@@ -228,12 +234,24 @@ function weaponArrived(gives) {
 const stats = new Stats();
 let statsT = 0;
 function showStats(t, ms) {
-  if (!superUser) return;
+  if (!superUser && !settings.stats) return;
   stats.frame(t, ms);
   if (t - statsT < 500) return;
   statsT = t;
   send({ t: 'ping', c: performance.now() });
-  const now = stats.read(performance.now()), [level, text] = verdict(now), box = $('stats');
+  const now = stats.read(performance.now());
+  if (superUser) showPanel(now);
+  else showMeter(now);
+}
+// FPS and ping, for any player who switched them on
+function showMeter(now) {
+  const { fps, ping, level } = meter(now);
+  $('meter-fps').textContent = fps;
+  $('meter-ping').textContent = ping;
+  $('meter-ping').className = level;
+}
+function showPanel(now) {
+  const [level, text] = verdict(now, TICK_MS), box = $('stats');
   const head = document.createElement('b');
   head.className = level;
   head.textContent = text;
@@ -385,7 +403,8 @@ const solid = (id) => {
   if (!r || !(r.fl & 1) || isRammed(id)) return false;
   return teamOf(id) === myTeam || !(ramming(kart) || r.fl & 32 || (r.fl & 128 && WEAPON_NAMES[r.w] === 'shield'));
 };
-function ram(mine, foes, t) {
+// clock: the server's time on this screen, which turns the saw blades
+function ram(mine, foes, clock) {
   if (!mine || !isLive(phase)) return;
   const mr = remote.get(myId), spiky = kart.orbitT > 0, star = kart.starT > 0;
   for (const foe of foes) {
@@ -394,7 +413,7 @@ function ram(mine, foes, t) {
     let hit = (star || fl & 16) && bodiesTouch(mine, foe, 0.25);
     if (spiky && !(fl & 32)) hit ||= bodiesTouch(mine, foe, 0.25);
     if (spiky && !(fl & 32)) for (let i = 0; i < SEQ.orbitBalls && !hit; i++) {
-      hit = bodyDist2(foe, orbitBall(mine.x, mine.y, mine.z, mr.ox + (t - mr.oxT), i)) < 2.15 ** 2;
+      hit = bodyDist2(foe, orbitBall(mine.x, mine.y, mine.z, clock - (mr.spin ?? clock), i)) < 2.15 ** 2;
     }
     if (!hit) continue;
     send({ t: 'ram', v: foe.id });
@@ -525,7 +544,6 @@ function onMsg(m) {
       frozenUntil = 0;
       volley = null;
       prediction = new Prediction(m.seq, send);
-      acc = 0;
       meAlive = true;
       world.snapCamera(kart);
       break;
@@ -559,7 +577,6 @@ function updateRoster(list) {
 
 function onSnap(m) {
   const now = performance.now();
-  snapT = m.st;
   timing.arrived(now, m.st);
   phase = PHASES[m.ph]; winner = m.w; timeLeft = m.tl; score = m.sc; flags = m.f;
 
@@ -568,25 +585,22 @@ function onSnap(m) {
     const [id, x, y, z, yaw, hp, fl, w, am, rs, pid, ox] = a;
     seen.add(id);
     let r = remote.get(id);
-    if (!r) { r = { buf: [] }; remote.set(id, r); }
-    Object.assign(r, { fl, hp, w, am, rs, ox, oxT: now });
+    if (!r) { r = { track: new Track() }; remote.set(id, r); }
+    Object.assign(r, { fl, hp, w, am, rs, spin: fl & 32 ? spinStart(r.spin, m.st, ox) : undefined });
     world.setEquipment(id, WEAPON_NAMES[w], hp, fl);
     if (id === myId) {
       me = { hp, weapon: WEAPON_NAMES[w], ammo: am, respawnIn: rs, fl, pid };
       if (chargeT0 && (pid !== firePid || !w || (fl & 16))) chargeT0 = 0;
       if (fl & 16 || pid !== spentPid) volley = null;
       if (!(fl & 1) && meAlive) meAlive = false;
-    } else {
-      r.buf.push({ t: m.st, x, y, z, yaw, hop: slashed.has(id) });
-      if (r.buf.length > 30) r.buf.shift();
-    }
+    } else r.track.push(m.st, x, y, z, yaw, slashed.has(id));
   }
   for (const id of [...remote.keys()]) if (!seen.has(id)) remote.delete(id);
 
+  // The kart itself is set right once per frame, however many updates arrive in between
   if (meAlive && m.self && prediction) {
-    const others = m.p.filter((a) => a[0] !== myId && solid(a[0])).map(([, x, y, z]) => ({ x, y, z }));
     frozenUntil = now + m.self.frozen;
-    stats.corrected(now, prediction.reconcile(kart, m.self, others, isLive(phase)));
+    prediction.heard(m.self, m.st);
   }
   if (m.self) weaponArrived(m.self.gives);
   // Which flag each carrier holds
@@ -972,33 +986,6 @@ function drawMinimap(poses) {
   }
 }
 
-// ---------- interpolation ----------
-
-// Did a kart get from a to b by a respawn or a Sonic Slash instead of driving?
-const jumped = (a, b) => b.hop || Math.hypot(b.x - a.x, b.z - a.z) > 15;
-
-function sample(buf, rt) {
-  if (!buf.length) return null;
-  if (rt <= buf[0].t) return buf[0];
-  for (let i = buf.length - 2; i >= 0; i--) {
-    const a = buf[i], b = buf[i + 1];
-    if (rt >= a.t) {
-      if (rt >= b.t) return b;
-      if (jumped(a, b)) return b;
-      const f = (rt - a.t) / (b.t - a.t);
-      let dy = b.yaw - a.yaw;
-      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-      return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, yaw: a.yaw + dy * f,
-        vx: (b.x - a.x) / (b.t - a.t) * 1000, vz: (b.z - a.z) / (b.t - a.t) * 1000 };
-    }
-  }
-  // The next update is late: carry on for a moment instead of freezing in place
-  const b = buf[buf.length - 1], a = buf[buf.length - 2];
-  if (!a || b.t <= a.t || jumped(a, b)) return b;
-  const v = 1 / (b.t - a.t), ms = Math.min(100, rt - b.t);
-  return { ...b, x: b.x + (b.x - a.x) * v * ms, z: b.z + (b.z - a.z) * v * ms, vx: (b.x - a.x) * v * 1000, vz: (b.z - a.z) * v * 1000 };
-}
-
 // Silent at first, then faster and faster ticks until the dynamite goes off
 function tickFuses(list, clock) {
   for (const s of list) {
@@ -1013,9 +1000,28 @@ function tickFuses(list, clock) {
 
 // ---------- main loop ----------
 
-let last = performance.now(), acc = 0, deathPos = null, minimapT = 0;
+// The karts mine bumps into, where the server last had them. Its state of my own kart is from
+// that same moment, so steps made now and steps replayed from that state meet the same karts.
+function bumpers() {
+  const list = [];
+  for (const [id, r] of remote) if (id !== myId && r.track.newest && solid(id)) list.push(r.track.newest);
+  return list;
+}
+
+function stepSound(ev, was) {
+  if (ev === 'jump') sfx.play('jump');
+  else if (ev === 'boostpad') sfx.play('boost', 0.5);
+  else if (ev === 'land') sfx.play('land', 0.6);
+  else if (was.grounded) { // hit a wall or another kart
+    const jolt = Math.hypot(kart.vx - was.vx, kart.vz - was.vz);
+    if (jolt > 5) sfx.play('bump', Math.min(1, jolt / 18));
+  }
+}
+
+let last = performance.now(), deathPos = null, minimapT = 0;
 function loop(t) {
   requestAnimationFrame(loop);
+  if (!pacer.draw(t)) return;
   showStats(t, t - last);
   const frame = (t - last) / 1000, dt = Math.min(0.1, frame);
   world.adaptResolution(t - last);
@@ -1028,32 +1034,19 @@ function loop(t) {
   const poses = new Map();
   for (const [id, r] of remote) {
     if (id === myId) continue;
-    const p = sample(r.buf, rt);
+    const p = r.track.sample(rt, dt);
     poses.set(id, p);
-    world.setKartPose(id, p, isRammed(id) ? r.fl & ~1 : r.fl, lastCarryTeam[id], dt, 0, r.ox + (t - r.oxT));
+    world.setKartPose(id, p, isRammed(id) ? r.fl & ~1 : r.fl, lastCarryTeam[id], dt, 0, rt - r.spin); // its blades are as old as the kart
   }
 
   // Own kart: local prediction
   if (kart && meAlive) {
-    acc += Math.min(0.25, frame); // very slow frames still cover their full time
-    const others = [];
-    for (const [id, p] of poses) if (p && solid(id)) others.push(p);
-    while (acc >= 1 / 60) {
-      const { vx, vz, grounded } = kart;
-      const ev = prediction.advance(kart, inp, others);
-      if (ev === 'jump') sfx.play('jump');
-      else if (ev === 'boostpad') sfx.play('boost', 0.5);
-      else if (ev === 'land') sfx.play('land', 0.6);
-      else if (grounded) { // hit a wall or another kart
-        const jolt = Math.hypot(kart.vx - vx, kart.vz - vz);
-        if (jolt > 5) sfx.play('bump', Math.min(1, jolt / 18));
-      }
-      acc -= 1 / 60;
-    }
+    const seconds = Math.min(LONGEST_FRAME_MS / 1000, frame); // very slow frames still cover their full time
+    stats.corrected(t, prediction.frame(kart, inp, bumpers(), seconds, isLive(phase), stepSound));
     if (kart.y < KILL_Y - 15) kart.vy = 0;
     // Camera stops above the cloud sea while you plummet
     deathPos = { x: kart.x, y: Math.max(kart.y, -6), z: kart.z, yaw: kart.yaw };
-  } else acc = 0;
+  }
 
   updateVolley(t);
   // The dynamite leaves by itself at full power, on this screen first
@@ -1061,9 +1054,8 @@ function loop(t) {
 
   const myFl = (me.fl & ~1) | (meAlive ? 1 : 0) | (kart && kart.boostT > 0 ? 4 : 0);
   if (kart && meAlive) {
-    poses.set(myId, prediction.pose(kart, dt, acc * 60));
-    const mr = remote.get(myId);
-    world.setKartPose(myId, poses.get(myId), myFl, lastCarryTeam[myId], dt, kart.corner, mr ? mr.ox + (t - mr.oxT) : 0);
+    poses.set(myId, prediction.pose(kart, dt, prediction.part));
+    world.setKartPose(myId, poses.get(myId), myFl, lastCarryTeam[myId], dt, kart.corner, clock - remote.get(myId)?.spin);
   } else if (myId) {
     world.setKartPose(myId, null, 0, null, dt);
   }
@@ -1080,8 +1072,8 @@ function loop(t) {
   const mine = meAlive && !world.isAway(myId) && poses.get(myId);
   foes = [];
   for (const [id, p] of poses) if (p && id !== myId && teamOf(id) !== myTeam && remote.get(id)?.fl & 1 && !isRammed(id) && !world.isAway(id)) foes.push({ ...p, id });
-  const lead = prediction ? prediction.lead(clock - snapT) : 0;
-  ram(mine, foes, t);
+  const lead = prediction ? prediction.lead(clock - prediction.asOf) : 0;
+  ram(mine, foes, clock);
   world.updateStrikes(clock + lead); // in the time my own kart lives in, like shots
   for (const h of shots.frame(clock, dt, mine ? { ...mine, id: myId } : null, foes, lead)) showImpact(h);
   const flying = shots.visible();

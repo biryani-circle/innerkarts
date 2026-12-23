@@ -3,7 +3,7 @@ import { cleanLook, presetLook, PRESETS, EMOTES, EMOTE_MS } from '../shared/gara
 import {
   ARENA, TEAMS, spawns, boxSpots, groundAt, blocked, solidAt, KILL_Y,
 } from '../shared/map.js';
-import { newKart, stepKart, collideKarts, freezeKart, knockKart, ramming } from '../shared/physics.js';
+import { newKart, stepKart, collideAll, freezeKart, knockKart, ramming } from '../shared/physics.js';
 import { FLAG_STATES, PHASES } from '../shared/ctf.js';
 import { FlagManager } from './flags.js';
 import { Match } from './match.js';
@@ -13,6 +13,10 @@ import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
   WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, lobLaunch, orbitBall, SLASH, slashKart, slashHits,
 } from '../shared/weapons.js';
+import {
+  STEP, TICK_MS, SNAPSHOT_EVERY, SNAPSHOT_MS, INPUT_QUEUE, OWED_MAX, INPUT_HOLD_MS, BATCH_MAX, RAM_TRAIL,
+  BOT_THINK_EVERY, BOT_STEP, ticksIn,
+} from '../shared/net.js';
 import { BotBrain, TeamPlan, BOT_LEVELS, pickStyle } from './bots.js';
 
 export { WEAPONS, WEAPON_LIST };
@@ -24,9 +28,23 @@ const RESPAWN_MS = 3000;
 const SPAWN_GUARD_MS = 2500;
 const ASSIST_MS = 6000; // damage this recent earns credit for a wreck
 const BOX_RESPAWN_MS = 7000;
-const TICK_MS = 1000 / 30;
+const ROSTER_MS = 1000; // between two scoreboards, when nothing else sent one
+const FIRE_WAIT_MS = 250; // a shot waits this long for the drive commands sent before it
+const PING_GAP_MS = 200; // a connection gets an answer to a ping this often at most
 // Positions kept for judging shots: the longest catch-up plus the view delay
-const TRAIL = Math.ceil((MAX_CATCH_UP_MS + MAX_VIEW_DELAY_MS) / TICK_MS) + 2;
+const TRAIL = ticksIn(MAX_CATCH_UP_MS + MAX_VIEW_DELAY_MS) + 2;
+// A shot catches up with the shooter's screen in slices this long, each judged against where
+// the other karts were at that moment. No finer than the updates the shooter drew them from.
+const CATCH_UP_SLICE_MS = SNAPSHOT_MS;
+// The real clock and the even one may be this far apart before the even one starts over.
+const CLOCK_JUMP_MS = 100;
+const LONGEST_TICK_MS = 100; // shots and flags never move by more time than this at once
+// The share of a gap that is closed in one tick, by something that closes 63% of it in ms
+const follow = (ms) => 1 - Math.exp(-TICK_MS / ms);
+const CLOCK_FOLLOW = follow(1650); // the even clock, toward the real one
+const LOAD_FOLLOW = follow(650); // the average time a tick takes, toward the last one
+const STILL = { throttle: 0, steer: 0 };
+const axis = (v) => Math.max(-1, Math.min(1, v));
 const other = (t) => (t === 'red' ? 'blue' : 'red');
 const r2 = (v) => Math.round(v * 100) / 100;
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
@@ -81,6 +99,8 @@ export class Game {
     this.nextId = 1;
     this.events = [];
     this.clock = 0; // set by the first tick
+    this.ticks = 0;
+    this.pinged = new WeakMap(); // connection -> when its last ping was answered
     this.missed = new WeakMap(); // connection -> events it still has to get
     this.stepMs = 0; // how long a tick takes to work out, on average
     this.lastRoster = 0;
@@ -255,11 +275,7 @@ export class Game {
         if (!p.alive || m.q !== p.spawnSeq) return;
         if (!Number.isSafeInteger(m.s) || m.s <= p.lastInput ||
             !Number.isFinite(m.throttle) || !Number.isFinite(m.steer)) return;
-        p.lastInput = m.s;
-        const axis = x => Math.max(-1, Math.min(1, x));
-        p.controls.push({ s: m.s, time: now, throttle: axis(m.throttle), steer: axis(m.steer) });
-        // Commands describe intent only. Backlogs cannot buy extra simulation time.
-        if (p.controls.length > 6) { p.controls.shift(); p.owed = Math.max(0, p.owed - 1); }
+        this.queueCommands(p, m, now);
         break;
       }
       // Fire edges: d = 1 press, 0 release; s = fire sequence; w = pickup id; c = cancel.
@@ -268,14 +284,12 @@ export class Game {
         if (!Number.isInteger(m.s) || m.s <= p.lastSeq) return;
         p.lastSeq = m.s;
         // Shoot from the pose the driver saw: wait until the commands sent before it have run
-        if (p.fires.length < 32) p.fires.push({ ...m, until: now + 250 });
+        if (p.fires.length < 32) p.fires.push({ ...m, until: now + FIRE_WAIT_MS });
         else if (m.d === 1) this.refuse(p, m.s);
         this.flushFires(p, now);
         break;
       }
-      case 'ping': // the super user's stats
-        if (p.superUser && Number.isFinite(m.c)) this.sendTo(p, { t: 'pong', c: m.c, ms: r2(this.stepMs) });
-        break;
+      case 'ping': this.onPing(p.ws, m); break;
       case 'ram': this.claimRam(p, m.v, now); break;
       case 'emote':
         if (!this.match.live || !p.alive || now < (p.nextEmote ?? 0)) return;
@@ -286,11 +300,32 @@ export class Game {
       case 'give': // debugging: a super user takes any weapon
         // In line with the shots before it, or it would take the weapon of a shot that is still waiting
         if (!p.superUser || p.fires.length >= 64) return;
-        p.fires.push({ t: 'give', w: m.w, i: m.i, until: now + 250 });
+        p.fires.push({ t: 'give', w: m.w, i: m.i, until: now + FIRE_WAIT_MS });
         this.flushFires(p, now);
         break;
       case 'reset': if (p.alive && this.match.live) this.kill(p, null, 'reset'); break;
     }
+  }
+
+  // One message carries the commands of one frame: n of them, the last numbered s, all with
+  // the same controls. Each moves the kart by one step.
+  queueCommands(p, m, now) {
+    const sent = Number.isSafeInteger(m.n) ? Math.max(1, Math.min(BATCH_MAX, m.n)) : 1;
+    const fresh = Math.min(sent, m.s - p.lastInput); // the rest arrived before
+    const throttle = axis(m.throttle), steer = axis(m.steer);
+    for (let s = m.s - fresh + 1; s <= m.s; s++) p.controls.push({ s, time: now, throttle, steer });
+    p.lastInput = m.s;
+    // Commands describe intent only. Backlogs cannot buy extra simulation time.
+    while (p.controls.length > INPUT_QUEUE) { p.controls.shift(); p.owed = Math.max(0, p.owed - 1); }
+  }
+
+  // Anyone connected may time the trip to the server and back, a spectator too.
+  // ms in the answer: how long the server works on one tick.
+  onPing(ws, m) {
+    const now = Date.now();
+    if (!ws || !Number.isFinite(m.c) || now - (this.pinged.get(ws) ?? -Infinity) < PING_GAP_MS) return;
+    this.pinged.set(ws, now);
+    this.sendTo({ ws }, { t: 'pong', c: m.c, ms: r2(this.stepMs) });
   }
 
   give(p, w, now) {
@@ -516,8 +551,9 @@ export class Game {
     // Replay the time the shot already flew on the shooter's screen, against
     // where the other karts were on that screen at each moment.
     const now = Date.now();
-    for (let left = p.lag || 0; left > 0; left -= TICK_MS) {
-      if (this.stepShot(pr, Math.min(left, TICK_MS) / 1000, now, now - Math.max(0, left - TICK_MS))) return;
+    for (let left = p.lag || 0; left > 0; left -= CATCH_UP_SLICE_MS) {
+      const slice = Math.min(left, CATCH_UP_SLICE_MS);
+      if (this.stepShot(pr, slice / 1000, now, now - (left - slice))) return;
     }
     this.projectiles.push(pr);
   }
@@ -710,7 +746,7 @@ export class Game {
     const how = p.ram && now - p.ram.at < 350 ? p.ram.how : e.frozenUntil > now ? 'ram' : null;
     if (!how || (how === 'orbit' && e.action?.w === 'orbit')) return;
     const recent = (o) => [o.kart, ...o.trail.filter((s) => now - s.t < MAX_CATCH_UP_MS + (p.view || VIEW_DELAY_MS) + 100)];
-    const mine = recent(p).slice(0, 1).concat(p.trail.slice(-4));
+    const mine = recent(p).slice(0, 1).concat(p.trail.slice(-RAM_TRAIL));
     const reach = how === 'orbit' ? 2.6 : 1.2;
     const near = recent(e).some((o) => mine.some((k) => Math.abs(k.y - o.y) < 2.2 && bodiesTouch(k, o, reach)));
     if (near && los(p.kart.x, p.kart.y + 0.8, p.kart.z, e.kart.x, e.kart.y + 0.8, e.kart.z)) this.runOver(e, p, how);
@@ -978,16 +1014,12 @@ export class Game {
   tick() {
     const began = performance.now();
     this.step();
-    this.stepMs += (performance.now() - began - this.stepMs) * 0.05;
+    this.stepMs += (performance.now() - began - this.stepMs) * LOAD_FOLLOW;
   }
 
   step() {
-    const now = Date.now();
-    // Timers fire unevenly (15 ms apart on Windows) but every tick moves the karts equally far.
-    // This even clock follows the real one slowly, so positions and their times always agree.
-    const last = this.clock || now - TICK_MS, next = last + TICK_MS;
-    this.clock = Math.abs(now - next) > 100 ? now : next + (now - next) * 0.02;
-    const dt = Math.max(0, Math.min(0.1, (this.clock - last) / 1000));
+    const now = Date.now(), dt = this.advanceClock(now);
+    this.ticks++;
     // Nobody connected: hold the match at a fresh state instead of simulating bots for nobody
     if (!this.alwaysRun && !this.occupied()) {
       if (this.score.red || this.score.blue || now - this.startT > 5000) this.resetMatch();
@@ -996,49 +1028,16 @@ export class Game {
     }
     this.match.advance(now);
     const playing = this.match.live;
-
     if (playing) for (const t of TEAMS) this.plans[t].update(now);
 
     const all = [...this.players.values()];
-    const still = { throttle: 0, steer: 0 };
-    const drivers = [];
-    for (const p of all) {
-      if (!p.alive) continue;
-      let inp = still;
-      if (p.bot) {
-        if (playing && p.frozenUntil <= now) inp = p.brain.update(dt, now);
-      } else {
-        // A late command was already covered by repeating the one before it. Skip it,
-        // or every network hiccup would leave the kart that much further behind.
-        while (p.owed > 0 && p.controls.length > 1) { p.ack = p.controls.shift().s; p.owed--; }
-        if (p.controls.length) {
-          p.held = p.controls.shift();
-          p.ack = p.held.s;
-        } else if (p.held && now - p.held.time < 250) p.owed = Math.min(8, p.owed + 1);
-        else p.owed = 0;
-        if (p.held && now - p.held.time < 250 && playing && p.frozenUntil <= now) inp = p.held;
-      }
-      drivers.push([p, inp]);
-    }
-    for (let i = 0; i < 2; i++) {
-      for (const [p, inp] of drivers) if (p.alive) stepKart(p.kart, inp, 1 / 60);
-      // Measure the incoming ram before collision response removes the impact speed.
-      if (playing) this.updateContacts(now);
-      const alive = all.filter((p) => p.alive);
-      for (const p of alive) collideKarts(p.kart, alive.filter((o) => o.team === p.team || !(ramming(p.kart) || ramming(o.kart))).map((o) => o.kart));
-    }
-
+    this.moveKarts(all, now, playing);
     for (const p of all) {
       if (!p.alive && playing && now >= p.respawnAt) this.spawn(p);
       if (p.alive && p.kart.y < KILL_Y) this.kill(p, null, 'fell');
       if (p.alive && blocked(p.kart.x, p.kart.z, p.kart.y) && p.kart.y < -3) this.kill(p, null, 'fell');
     }
-
-    for (const p of all) {
-      const { x, y, z, yaw } = p.kart;
-      p.trail.push({ t: this.clock, x, y, z, yaw });
-      if (p.trail.length > TRAIL) p.trail.shift();
-    }
+    for (const p of all) this.remember(p);
 
     if (playing) {
       for (const p of all) if (p.fires.length) this.flushFires(p, now);
@@ -1051,8 +1050,68 @@ export class Game {
       if (this.match.live) this.updateBoxes(now);
     } else this.flags.settle(now);
 
+    // Browsers hear about the ticks in between with the next update
+    if (this.ticks % SNAPSHOT_EVERY) return;
     this.broadcastSnapshot(now);
-    if (now - this.lastRoster > 1000) this.sendRoster();
+    if (now - this.lastRoster > ROSTER_MS) this.sendRoster();
+  }
+
+  // Timers fire unevenly (15 ms apart on Windows) but every tick moves the karts equally far.
+  // This even clock follows the real one slowly, so positions and their times always agree.
+  // Returns the seconds it moved on by.
+  advanceClock(now) {
+    const last = this.clock || now - TICK_MS, next = last + TICK_MS;
+    this.clock = Math.abs(now - next) > CLOCK_JUMP_MS ? now : next + (now - next) * CLOCK_FOLLOW;
+    return Math.max(0, Math.min(LONGEST_TICK_MS, this.clock - last)) / 1000;
+  }
+
+  // One step for every kart, then what touching each other does to them.
+  moveKarts(all, now, playing) {
+    const drivers = all.filter((p) => p.alive).map((p) => [p, this.inputFor(p, now, playing)]);
+    for (const [p, input] of drivers) if (p.alive) stepKart(p.kart, input, STEP);
+    // Measure the incoming ram before collision response removes the impact speed.
+    if (playing) this.updateContacts(now);
+    const alive = all.filter((p) => p.alive), driver = new Map(alive.map((p) => [p.kart, p]));
+    const bumps = (a, b) => driver.get(a).team === driver.get(b).team || !(ramming(a) || ramming(b));
+    collideAll(alive.map((p) => p.kart), bumps, STEP);
+  }
+
+  // What steers a kart in this tick. Nobody drives outside a match or on ice.
+  inputFor(p, now, playing) {
+    const driving = playing && p.frozenUntil <= now;
+    const input = p.bot ? this.botInput(p, now, driving) : this.nextCommand(p, now);
+    return (driving && input) || STILL;
+  }
+
+  // A bot decides on every few ticks and holds the wheel where it left it in between.
+  // Their turns are spread out, so they do not all think in the same tick.
+  botInput(p, now, driving) {
+    if (!driving) p.held = null;
+    else if ((this.ticks + p.id) % BOT_THINK_EVERY === 0) p.held = p.brain.update(BOT_STEP, now);
+    return p.held;
+  }
+
+  // Takes a driver's next command off the queue. Returns the one to drive by, if there is one.
+  nextCommand(p, now) {
+    // A late command was already covered by repeating the one before it. Skip it,
+    // or every network hiccup would leave the kart that much further behind.
+    while (p.owed > 0 && p.controls.length > 1) { p.ack = p.controls.shift().s; p.owed--; }
+    if (p.controls.length) {
+      p.held = p.controls.shift();
+      p.ack = p.held.s;
+      return p.held;
+    }
+    // Repeat the last one for a while. The driver is told, and does not run it again.
+    const recent = p.held && now - p.held.time < INPUT_HOLD_MS;
+    p.owed = recent ? Math.min(OWED_MAX, p.owed + 1) : 0;
+    return recent ? p.held : null;
+  }
+
+  // Where the kart is now, kept for a while to judge shots by what their shooter saw.
+  remember(p) {
+    const { x, y, z, yaw } = p.kart;
+    p.trail.push({ t: this.clock, x, y, z, yaw });
+    if (p.trail.length > TRAIL) p.trail.shift();
   }
 
   // ---------- networking ----------

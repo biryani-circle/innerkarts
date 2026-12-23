@@ -2,6 +2,7 @@
 // Usage: node server/simtest.js [seconds]. RED and BLUE set each team's bot level.
 import { Game } from './game.js';
 import { ARENA } from '../shared/map.js';
+import { TICK_HZ, TICK_MS } from '../shared/net.js';
 
 const seconds = Number(process.argv[2]) || 240;
 const realNow = Date.now;
@@ -28,8 +29,8 @@ game.broadcastSnapshot = () => {
   game.events = [];
 };
 
-const steps = seconds * 30;
-for (let i = 0; i < steps; i++) { fake += 1000 / 30; game.tick(); }
+const ticks = seconds * TICK_HZ;
+for (let i = 0; i < ticks; i++) { fake += TICK_MS; game.tick(); }
 Date.now = realNow;
 
 console.log(`Simulated ${seconds}s of 4v4 bots on ${ARENA}`);

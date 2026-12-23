@@ -5,8 +5,11 @@ export const KART_HEIGHT = 1.5;
 export const STEP = 0.7;
 // The nose is ahead of the wheels, so near the top of a ramp it sees a taller step.
 const NOSE_STEP = 1;
-// A kart held against a wall keeps enough wheel speed to steer at the full rate.
-const WALL_SPEED = 7;
+// A kart held against a wall keeps enough wheel speed to steer at the full rate. One that
+// scrapes along it keeps WALL_SLACK more than the speed it makes along the wall.
+// Both count from before the motor's push in a step, so sliding along a wall is the same
+// however long a step is. The 1/3 in each is that push at 60 steps a second, as they were tuned.
+const WALL_SPEED = 7 + 1 / 3, WALL_SLACK = 1.5 + 1 / 3;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -140,7 +143,8 @@ export function surfaceQueries(platforms, walls) {
   }
   // Move a kart out through the closest face. Overlap left by falling or turning
   // is released at most limit units at a time, so it never jumps sideways.
-  function separateKart(k, slide = false, limit = Infinity) {
+  // pushed: the speed the motor added in this step.
+  function separateKart(k, slide = false, limit = Infinity, pushed = 0) {
     for (let pass = 0; pass < 4; pass++) {
       let moved = false;
       for (const p of near(k.x, k.z)) {
@@ -158,7 +162,7 @@ export function surfaceQueries(platforms, walls) {
             k.vx -= into * face.nx;
             k.vz -= into * face.nz;
             const along = Math.hypot(k.vx, k.vz);
-            k.speed = Math.sign(k.speed) * Math.min(Math.abs(k.speed), Math.max(along + 1.5, WALL_SPEED));
+            k.speed = Math.sign(k.speed) * Math.min(Math.abs(k.speed), Math.max(along + WALL_SLACK, WALL_SPEED) - pushed);
           }
         }
         moved = true;

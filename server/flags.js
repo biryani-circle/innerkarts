@@ -2,6 +2,7 @@
 import { TEAMS, flagBases, groundAt } from '../shared/map.js';
 import { FLAG_MOVES, TAKE_RADIUS, CAPTURE_RADIUS, TOUCH_RADIUS, TOUCH_HEIGHT, RETURN_MS } from '../shared/ctf.js';
 import { GRAVITY } from '../shared/physics.js';
+import { STEP } from '../shared/net.js';
 
 const DROP_LOCK_MS = 1000; // before the driver who let go can pick it up again
 const DROP_POP = 6; // upward speed of a dropped flag
@@ -75,7 +76,7 @@ export class FlagManager {
     return f.state === 'dropped' ? Math.max(0, Math.ceil((f.dropT + this.returnMs - now) / 1000)) : 0;
   }
 
-  update(now, dt = 1 / 30) {
+  update(now, dt = STEP) {
     for (const team of TEAMS) this.advance(team, now, dt);
     for (const team of TEAMS) this.touch(team, now);
     for (const p of this.game.players.values()) if (this.capture(p, now)) break;

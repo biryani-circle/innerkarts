@@ -5,7 +5,11 @@ import { Game } from '../server/game.js';
 import { blocked, solidAt, ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, groundLift, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
 import { WEAPONS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, chargeTime, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashKart, slashHits } from '../shared/weapons.js';
+import { STEP, TICK_MS, SNAPSHOT_EVERY, SNAPSHOT_MS, INPUT_QUEUE, ticksIn } from '../shared/net.js';
 import { Prediction } from '../public/js/prediction.js';
+
+// How many steps a kart makes in this many seconds
+const stepsIn = (seconds) => Math.round(seconds / STEP);
 
 // Two human protocol endpoints on one match clock. Use an empty straight
 // on each map so pickups and walls don't affect the baseline measurements.
@@ -33,10 +37,14 @@ function match(t, items) {
   game.boxes = [];
   const tick = (n = 1) => {
     for (let i = 0; i < n; i++) {
-      now += 1000 / 30;
+      now += TICK_MS;
       game.tick();
     }
   };
+  // Whole updates: afterwards the newest snapshot shows the game as it is
+  const update = (n = 1) => tick(n * SNAPSHOT_EVERY);
+  const wait = (ms) => update(Math.ceil(ms / SNAPSHOT_MS));
+  // One command, or n of them ending at s when extra says so
   const input = (p, s, extra = {}) =>
     game.onMessage(p, { t: 'input', q: p.spawnSeq, s, throttle: 1, steer: 0, ...extra });
   const use = (p, w) => {
@@ -44,54 +52,59 @@ function match(t, items) {
     game.onMessage(p, { t: 'fire', d: 1, s: p.lastSeq + 1, w: p.pickupId });
   };
   const snap = (p) => p.inbox.filter((m) => m.t === 's').at(-1).self;
-  return { game, red, blue, tick, input, use, snap, now: () => now };
+  return { game, red, blue, tick, update, wait, input, use, snap, now: () => now };
 }
 
 test('two clients only control their own inputs, with bounded queues and respawn isolation', (t) => {
-  const { game, red, blue, tick, input, snap } = match(t);
+  const { game, red, blue, tick, update, wait, input, snap } = match(t);
   const start = { ...red.kart };
   game.onMessage(red, { t: 'st', q: red.spawnSeq, x: 0, y: 100, z: 0, yaw: 2, vx: 99, vz: 99, bo: 1 });
   input(red, 1, { steer: NaN });
   input(red, 1, { q: 0 });
-  tick();
+  update();
   assert.deepEqual(red.kart, start);
   for (let i = 1; i <= 100; i++) input(red, i, { throttle: 500 });
   input(red, 100, { throttle: -1 });
   input(blue, 1, { throttle: -1 });
-  tick(6);
-  assert.ok(Math.abs(red.kart.speed - ACCELERATION * 6 / 30) < 1e-8);
+  tick(INPUT_QUEUE);
+  assert.ok(Math.abs(red.kart.speed - ACCELERATION * INPUT_QUEUE * STEP) < 1e-8);
   assert.equal(blue.kart.speed, -red.kart.speed);
   assert.equal(snap(red).ack, 100);
   assert.equal(snap(blue).ack, 1);
   assert.deepEqual(snap(red).kart, red.kart);
-  tick(40);
+  wait(1300);
   assert.equal(red.kart.speed, 0, 'release stale controls');
   const old = red.spawnSeq;
   game.spawn(red);
   input(red, 101, { q: old });
-  tick();
+  update();
   assert.equal(snap(red).ack, 0);
   assert.equal(red.kart.speed, 0);
 });
 
 test('local prediction replays only unacknowledged commands and converges after a delayed correction', (t) => {
-  const { red, game, tick, snap } = match(t);
+  const { red, game, update, snap } = match(t);
   const k = { ...red.kart };
   const mirror = { ...red.kart };
   const sent = [];
   const client = new Prediction(red.spawnSeq, (cmd) => sent.push(cmd));
-  for (let i = 0; i < 16; i++) {
-    const cmd = { throttle: 1, steer: i < 8 ? 0 : 0.3 };
-    stepKart(mirror, cmd, 1 / 60);
-    client.advance(k, cmd, []);
+  // Eight frames of two steps each. A frame's commands leave as one message.
+  for (let frame = 0; frame < 8; frame++) {
+    const cmd = { throttle: 1, steer: frame < 4 ? 0 : 0.3 };
+    for (let i = 0; i < 2; i++) {
+      stepKart(mirror, cmd, STEP);
+      client.advance(k, cmd, []);
+    }
+    client.flush();
   }
+  assert.ok(sent.every((m) => m.n === 2));
   for (let i = 0; i < 8; i++) {
     game.onMessage(red, sent[i]);
-    tick();
+    update();
     if (i === 3) k.x += 1;
     client.reconcile(k, snap(red), [], true);
     assert.deepEqual(k, mirror);
-    assert.equal(client.pending.length, 7 - i);
+    assert.equal(client.pending.length, 14 - 2 * i);
   }
   assert.deepEqual(k, red.kart);
   assert.ok(Math.abs(client.pose(k, 1).x - red.kart.x) < 1e-6);
@@ -99,57 +112,57 @@ test('local prediction replays only unacknowledged commands and converges after 
 });
 
 test('boost, ice, blocked inputs and the three-second thaw are enforced for human drivers', (t) => {
-  const { red, blue, use, tick, snap, input, now } = match(t);
+  const { red, blue, use, tick, wait, snap, input, now } = match(t);
   blue.kart.boostT = 1.2; // boost pad
   use(red, 'frost');
-  tick(9);
+  wait(300);
   assert.ok(blue.hp < 100 && blue.hp > 0);
   assert.equal(blue.kart.boostT, 0);
   assert.ok(snap(blue).frozen > 2800 && snap(blue).frozen <= 3000);
   let s = 0;
-  while (now() + 1000 / 30 < blue.frozenUntil) {
+  while (now() + TICK_MS < blue.frozenUntil) {
     input(blue, ++s);
     tick();
     assert.equal(blue.kart.speed, 0);
   }
   input(blue, ++s);
-  tick(2);
+  wait(70);
   assert.ok(blue.kart.speed > 0);
 });
 
 test('Invincibility blocks damage and knockback for five seconds, then a direct Nuke kills', (t) => {
-  const { red, blue, use, tick, snap } = match(t);
+  const { red, blue, use, wait, snap } = match(t);
   const x = blue.kart.x;
   use(blue, 'shield');
   use(red, 'heavy');
-  tick(18);
+  wait(600);
   assert.equal(blue.hp, 100);
   assert.equal(blue.kart.x, x);
-  tick(135);
+  wait(4500);
   use(red, 'heavy');
-  tick(15);
+  wait(500);
   assert.equal(blue.hp, 0);
   assert.equal(blue.alive, false);
   assert.deepEqual(snap(blue).kart, blue.kart);
 });
 
 test('Machine Gun tracks behind, respects range and cover, and deals 84.3 damage per hundred rounds in whole points', (t) => {
-  const { red, blue, tick, use } = match(t);
+  const { red, blue, wait, use } = match(t);
   red.kart.yaw *= -1;
   use(red, 'minigun');
-  tick(15);
+  wait(500);
   assert.equal(100 - blue.hp, Math.floor((175 - red.ammo) * 0.843));
   assert.ok(blue.hp < 100);
   const hp = blue.hp;
   blue.kart.x += 30;
   const left = red.ammo;
-  tick(10);
+  wait(330);
   assert.equal(blue.hp, hp);
   assert.ok(red.ammo < left, 'rounds are used up with nobody to hit');
   if (ARENA === 'showdown') {
     Object.assign(red.kart, { x: 92, y: 0, z: -7 });
     Object.assign(blue.kart, { x: 92, y: 0, z: 7 });
-    tick(15);
+    wait(500);
     assert.equal(blue.hp, hp, 'divider stops shots');
   }
 });
@@ -198,14 +211,15 @@ test('a full-speed ram shatters ice once across different contact timings', (t) 
   const { game, red, blue, tick, input } = match(t);
   const start = red.kart.x,
     z = red.kart.z;
+  const DRIVE = ticksIn(1830); // commands that take the kart up to full speed and through the ice
   for (let i = 0; i < 40; i++) {
     red.kart = newKart(start, 0, z, Math.PI / 2);
     blue.kart = newKart(start + 20 + i * 0.04, 0, z, 0);
     blue.hp = 100;
     blue.alive = true;
     game.freeze(blue, 3000);
-    for (let j = 1; j <= 55; j++) {
-      input(red, 55 * i + j);
+    for (let j = 1; j <= DRIVE; j++) {
+      input(red, DRIVE * i + j);
       tick();
     }
     assert.equal(blue.hp, 0, 'contact offset ' + i);
@@ -252,11 +266,11 @@ for (const [kind, hits] of [['rocket',1], ['shell',1], ['bullet',8], ['heavy',1]
 }
 
 test('a tapped cannon wrecks a stationary kart in front', (t) => {
-  const { game, red, blue, use, tick } = match(t);
+  const { game, red, blue, use, wait } = match(t);
   use(red, 'cannon');
-  tick(7);
+  wait(230);
   game.release(red);
-  tick(43);
+  wait(1430);
   assert.equal(blue.alive,false);
   assert.equal(red.kills,1);
 });
@@ -274,10 +288,10 @@ test('splash falls off and cannot pass through a divider', {skip: ARENA !== 'sho
 
 for (const w of ['shield','orbit','mine']) {
   test(w + ' contact kills and credits the attacker', (t) => {
-    const { red,blue,use,tick } = match(t);
+    const { red, blue, use, wait } = match(t);
     blue.kart.x = red.kart.x + (w === 'mine' ? -2.8 : 2.8);
     use(red,w);
-    tick(25);
+    wait(830);
     assert.equal(blue.alive,false);
     assert.equal(red.kills,1);
   });
@@ -288,32 +302,33 @@ test('forward and reverse have matching acceleration, top speed and coasting in 
     const forward = newKart(ARENA === 'showdown' ? 81 : 64, 0, ARENA === 'showdown' ? 28 : 0, Math.PI / 2);
     const reverse = { ...forward, yaw: -Math.PI / 2 };
     forward.orbitT = reverse.orbitT = orbitT;
-    for (let i = 0; i < 84; i++) {
-      const throttle = i < 76 ? 1 : 0;
-      stepKart(forward, { throttle, steer: 0 }, 1 / 60);
-      stepKart(reverse, { throttle: -throttle, steer: 0 }, 1 / 60);
+    // Full throttle is reached after 1.2 s. Let go a little later and coast.
+    for (let i = 0; i < stepsIn(1.4); i++) {
+      const throttle = i < stepsIn(1.27) ? 1 : 0;
+      stepKart(forward, { throttle, steer: 0 }, STEP);
+      stepKart(reverse, { throttle: -throttle, steer: 0 }, STEP);
       assert.equal(forward.speed, -reverse.speed);
       assert.equal(forward.x, reverse.x);
-      if (i === 74) assert.equal(forward.speed, MAX_SPEED * (orbitT ? SPIKY_MULTIPLIER : 1));
+      if (i === stepsIn(1.25)) assert.equal(forward.speed, MAX_SPEED * (orbitT ? SPIKY_MULTIPLIER : 1));
     }
   }
 });
 
 test('Spiky boosts human driving and prediction only during the six-second action', (t) => {
-  const { game, red, blue, use, tick, input, snap } = match(t);
+  const { game, red, blue, use, update, wait, input, snap } = match(t);
   blue.kart.z += 10;
   use(red, 'orbit');
   assert.equal(red.kart.orbitT, 6);
   const predicted = { ...red.kart };
-  for (let i = 1; i <= 38; i++) {
-    input(red, i);
-    tick();
-    for (let j = 0; j < 2; j++) stepKart(predicted, { throttle: 1, steer: 0 }, 1 / 60);
+  for (let s = SNAPSHOT_EVERY; s <= stepsIn(1.27); s += SNAPSHOT_EVERY) {
+    input(red, s, { n: SNAPSHOT_EVERY });
+    update();
+    for (let j = 0; j < SNAPSHOT_EVERY; j++) stepKart(predicted, { throttle: 1, steer: 0 }, STEP);
     assert.deepEqual(snap(red).kart, predicted);
   }
   assert.equal(predicted.speed, MAX_SPEED * SPIKY_MULTIPLIER);
   assert.equal(predicted.boostT, 0);
-  tick(144);
+  wait(4800);
   assert.equal(red.kart.orbitT, 0);
   assert.equal(red.action, null);
   use(red, 'orbit');
@@ -331,45 +346,46 @@ test('spectators receive the match without taking a team slot', () => {
   game.addWatcher(ws);
   assert.equal(inbox[0].id, 0);
   assert.equal(game.players.size, drivers);
-  game.tick();
+  const update = () => { for (let i = 0; i < SNAPSHOT_EVERY; i++) game.tick(); };
+  update();
   const snap = inbox.findLast((m) => m.t === 's');
   assert.equal(snap.p.length, drivers);
   assert.equal(snap.self, undefined);
   game.watchers.delete(ws);
   inbox.length = 0;
-  game.tick();
+  update();
   assert.equal(inbox.length, 0);
 });
 
 test('a Lob Sentry deploys where it lands, guards against enemies only, respects cover and expires', (t) => {
-  const { game, red, blue, use, tick } = match(t);
+  const { game, red, blue, use, wait } = match(t);
   use(red, 'sentry');
-  tick(2);
+  wait(70);
   game.release(red);
-  tick(60);
+  wait(2000);
   assert.equal(red.weapon, null);
   assert.equal(game.sentries.length, 1);
   const [s] = game.sentries;
   assert.equal(red.hp, 100);
   assert.ok(blue.hp < 100, 'the enemy is in range');
-  tick(90);
+  wait(3000);
   assert.equal(blue.alive, false);
   assert.equal(red.kills, 1);
   game.kill(red, null, 'reset');
-  tick(20);
+  wait(670);
   assert.ok(game.sentries.includes(s), 'outlives its owner');
-  tick(180);
+  wait(6000);
   assert.equal(game.sentries.length, 0);
 });
 
 test('a Fake Loot Box ignores its own team and wrecks an enemy who tries to collect it', (t) => {
-  const { game, red, blue, use, tick } = match(t);
+  const { game, red, blue, use, tick, wait } = match(t);
   use(red, 'decoy');
   assert.equal(red.weapon, null);
   assert.equal(game.mines[0].decoy, true);
   const { x, y, z } = game.mines[0];
   Object.assign(red.kart, { x, y, z });
-  tick(25);
+  wait(830);
   assert.equal(red.alive, true);
   assert.equal(game.mines.length, 1);
   red.kart.x += 12;
@@ -388,13 +404,13 @@ test('the balls of a cannon volley land apart, the last at the aimed range, even
     assert.ok(at[0] >= 8 - 1e-9 && at[3] <= 100 + 1e-9);
     if (power >= 0.2) assert.ok(Math.abs(at[3] - lobRange(power)) < 1e-9);
   }
-  const { game, red, blue, use, tick } = match(t);
+  const { game, red, blue, use, wait } = match(t);
   const booms = [], explode = game.explode;
   game.explode = function (...a) { if (a[6] === 'cannon' && a[8]) booms.push(a[0]); return explode.apply(this, a); };
   blue.kart.x = red.kart.x + 9;
   use(red, 'cannon');
   game.release(red);
-  tick(60);
+  wait(2000);
   assert.equal(blue.alive, false);
   assert.equal(booms.length, 4);
   assert.ok(Math.max(...booms) - Math.min(...booms) > 5, String(booms));
@@ -411,21 +427,21 @@ test('snowballs reach a kart well beyond their old range', (t) => {
 });
 
 test('Invincibility is a touch faster than Spiky in prediction and on the server, and ends on time', (t) => {
-  const { game, red, blue, use, tick, input, snap } = match(t);
+  const { game, red, blue, use, update, wait, input, snap } = match(t);
   blue.kart.z += 10;
   use(red, 'shield');
   const predicted = { ...red.kart };
   assert.equal(predicted.starT, 5);
-  for (let i = 1; i <= 38; i++) {
-    input(red, i);
-    tick();
-    for (let j = 0; j < 2; j++) stepKart(predicted, { throttle: 1, steer: 0 }, 1 / 60);
+  for (let s = SNAPSHOT_EVERY; s <= stepsIn(1.27); s += SNAPSHOT_EVERY) {
+    input(red, s, { n: SNAPSHOT_EVERY });
+    update();
+    for (let j = 0; j < SNAPSHOT_EVERY; j++) stepKart(predicted, { throttle: 1, steer: 0 }, STEP);
     assert.deepEqual(snap(red).kart, predicted);
   }
   assert.ok(Math.abs(predicted.speed - MAX_SPEED * STAR_MULTIPLIER) < 1e-9);
   assert.equal(SPIKY_MULTIPLIER, 1.1);
   assert.equal(STAR_MULTIPLIER, 1.12);
-  tick(120);
+  wait(4000);
   assert.equal(red.kart.starT, 0);
   use(red, 'shield');
   game.kill(red, null, 'reset');
@@ -433,9 +449,9 @@ test('Invincibility is a touch faster than Spiky in prediction and on the server
 });
 
 test('stars pass through a Fake Loot Box and snowballs knock Spiky off', (t) => {
-  const { game, red, blue, use, tick } = match(t);
+  const { game, red, blue, use, tick, wait } = match(t);
   use(red, 'decoy');
-  tick(8);
+  wait(270);
   use(blue, 'shield');
   const { x, y, z } = game.mines[0];
   Object.assign(blue.kart, { x, y, z });
@@ -454,7 +470,7 @@ test('stars pass through a Fake Loot Box and snowballs knock Spiky off', (t) => 
 });
 
 test('a Lob-Grenuke lies silent for 3 seconds and ticks for 2.5, or goes off once an enemy comes up to it', (t) => {
-  const { game, red, blue, tick, now } = match(t);
+  const { game, red, blue, tick, wait, now } = match(t);
   const k = blue.kart;
   game.spawnProj(red, 'sticky', k.x + 5, k.y + 1, k.z, 0, 0, 0);
   while (!game.projectiles[0].stuck) tick();
@@ -466,30 +482,30 @@ test('a Lob-Grenuke lies silent for 3 seconds and ticks for 2.5, or goes off onc
   blue.hp = 100;
   game.spawnProj(red, 'sticky', k.x + 9, k.y + 1, k.z, 0, 0, 0);
   while (!game.projectiles[0].stuck) tick();
-  tick(8);
+  wait(270);
   assert.equal(blue.hp, 100, 'nobody near yet');
   red.kart.x = game.projectiles[0].x + 1; // its own team does not set it off
-  tick(3);
+  wait(100);
   assert.equal(game.projectiles.length, 1);
   blue.kart.x = game.projectiles[0].x - 1.5;
-  tick(2);
+  wait(70);
   assert.equal(blue.alive, false, 'lethal on top of it');
 });
 
 test('a Lob-Grenuke sticks to the wall it hits and still works as a mine there', { skip: ARENA !== 'showdown' }, (t) => {
-  const { game, red, blue, tick, now } = match(t);
+  const { game, red, blue, tick, wait, now } = match(t);
   blue.kart.x = 0;
   const x = 85 * 2.72 - 4, floor = groundAt(x, 0, 12);
   Object.assign(red.kart, newKart(x - 6, floor, 0, Math.PI / 2));
   game.spawnProj(red, 'sticky', x, floor + 2.5, 0, 40, 0, 0);
-  for (let i = 0; i < 40 && !game.projectiles[0].stuck; i++) tick();
+  for (let i = 0; i < ticksIn(1300) && !game.projectiles[0].stuck; i++) tick();
   const bomb = game.projectiles[0], { y } = bomb, at = now();
   assert.ok(bomb.stuck && y - floor > 1.2 && y - floor < 2.6 && solidAt(bomb.x + 0.6, y, bomb.z), JSON.stringify(bomb));
-  tick(30);
+  wait(1000);
   assert.equal(bomb.y, y, 'it does not slide down');
   Object.assign(blue.kart, newKart(bomb.x - 2.2, floor, bomb.z, 0));
   bomb.y = floor + 1.9;
-  tick(2);
+  wait(70);
   assert.equal(blue.alive, false, 'it kills whoever comes up to the wall');
   // High up, out of reach of a passing kart, it goes off by its timer
   let side = 100;
@@ -506,18 +522,18 @@ test('a Lob-Grenuke sticks to the wall it hits and still works as a mine there',
 for (const w of ['shield', 'orbit']) {
   test(w + ': running an enemy over kills at once and costs no speed', (t) => {
     for (const lag of [false, true]) {
-      const { game, red, blue, use, tick, input } = match(t);
+      const { game, red, blue, use, tick, wait, input } = match(t);
       Object.assign(blue.kart, newKart(red.kart.x + 14, 0, red.kart.z, 0));
       use(red, w);
       red.kart.speed = red.kart.vx = MAX_SPEED;
       let s = 0;
       if (!lag) {
-        for (let i = 0; i < 25; i++) { input(red, ++s); tick(); }
+        for (let i = 0; i < ticksIn(830); i++) { input(red, ++s); tick(); }
         assert.equal(blue.alive, false);
         assert.equal(red.kills, 1);
       } else {
         // On the driver's screen they touched. Here the enemy has already moved out of the way.
-        tick(2);
+        wait(70);
         Object.assign(blue.kart, newKart(red.kart.x + 3, 0, red.kart.z + 1, 0));
         blue.trail = [];
         for (let i = 0; i < 3; i++) blue.trail.push({ t: Date.now(), x: red.kart.x + 3, y: 0, z: red.kart.z + 1, yaw: 0 });
@@ -531,7 +547,7 @@ for (const w of ['shield', 'orbit']) {
 }
 
 test('claiming a ram needs the weapon and an enemy close by', (t) => {
-  const { game, red, blue, use, tick } = match(t);
+  const { game, red, blue, use, tick, wait } = match(t);
   const claim = () => { game.onMessage(red, { t: 'ram', v: blue.id }); return !blue.alive; };
   blue.kart.x = red.kart.x + 3;
   tick();
@@ -539,7 +555,7 @@ test('claiming a ram needs the weapon and an enemy close by', (t) => {
   blue.kart.x = red.kart.x + 30;
   blue.trail = [];
   use(red, 'shield');
-  tick(2);
+  wait(70);
   assert.equal(claim(), false, 'too far away');
   game.onMessage(red, { t: 'ram', v: 'x' });
   game.onMessage(red, { t: 'ram' });
@@ -572,7 +588,7 @@ test('a Nuke fades smoothly, reaches twice as high as wide and climbs the wall o
 });
 
 test('straight shots never leave the line of the nose, on ramps, over edges or while sliding', { skip: ARENA !== 'showdown' }, () => {
-  const settle = (x, y, z, yaw) => { const k = newKart(x, y, z, yaw); for (let i = 0; i < 60; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60); return k; };
+  const settle = (x, y, z, yaw) => { const k = newKart(x, y, z, yaw); for (let i = 0; i < stepsIn(1); i++) stepKart(k, { throttle: 0, steer: 0 }, STEP); return k; };
   const karts = [];
   for (const yaw of [Math.PI / 2, -Math.PI / 2, 0, 0.7]) for (let x = 30; x < 82; x += 3) karts.push(settle(x, groundAt(x, 24.5, 20), 24.5, yaw));
   let edge = 0;
@@ -673,7 +689,7 @@ for (const w of ['cannon', 'sticky']) {
       use(red, w);
       game.release(red);
       let low = 100;
-      for (let i = 0; i < 180; i++) { tick(); if (!blue.alive) return 0; low = Math.min(low, blue.hp); }
+      for (let i = 0; i < ticksIn(6000); i++) { tick(); if (!blue.alive) return 0; low = Math.min(low, blue.hp); }
       return low;
     };
     assert.equal(tap(1.5 * 4.42), 0);
@@ -703,7 +719,7 @@ function* places(count) {
     const x = (rnd() - 0.5) * 440, z = (rnd() - 0.5) * 180, yaw = rnd() * 6.28, y = groundAt(x, z, 30);
     if (!(y > -5 && y < 12) || blocked(x, z, y, yaw)) continue;
     const k = newKart(x, y, z, yaw);
-    for (let i = 0; i < 30; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60);
+    for (let i = 0; i < stepsIn(0.5); i++) stepKart(k, { throttle: 0, steer: 0 }, STEP);
     if (k.y < -5 || !k.grounded) continue;
     count--;
     yield k;
@@ -711,7 +727,7 @@ function* places(count) {
 }
 
 test('anywhere on the map, all four lobs land where they were aimed and the arrow lies on their path', (t) => {
-  const { game, red, blue, tick } = match(t);
+  const { game, red, blue } = match(t);
   let tilted = 0, climbs = 0, thrown = 0;
   for (const place of places(60)) for (const w of ['cannon', 'sticky', 'sentry', 'airstrike']) for (const held of [0.25, 0.6, 1]) {
     Object.assign(red, { alive: true, hp: 100 });
@@ -758,9 +774,9 @@ test('driving over ramps, lips and platforms never swings the aim', () => {
   let steps = 0;
   for (const k of places(80)) {
     let was = null;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < stepsIn(3.33); i++) {
       const { vx, vz } = k;
-      stepKart(k, { throttle: 1, steer: i % 80 < 40 ? 0.2 : -0.1 }, 1 / 60);
+      stepKart(k, { throttle: 1, steer: i % stepsIn(1.33) < stepsIn(0.67) ? 0.2 : -0.1 }, STEP);
       if (k.y < -5) break;
       const sy = Math.sin(k.yaw), cy = Math.cos(k.yaw), tip = lobPreview(k, 0.6).at(-1), spot = strikeSpot(k, 0.6);
       for (const p of [tip, spot]) assert.ok(Math.abs((p[0] - k.x) * cy - (p[2] - k.z) * sy) < 1e-9, 'dead ahead');
@@ -768,10 +784,10 @@ test('driving over ramps, lips and platforms never swings the aim', () => {
       const push = Math.hypot(k.vx - vx, k.vz - vz);
       // Only the kart's own change of speed may move them
       if (was) { now.forEach((v, a) => assert.ok(Math.abs(v - was[a]) < push * 1.5 + Math.abs(was[3]) * 0.1 + 0.05, `${v} after ${was[a]}`)); steps++; }
-      was = [...now, Math.hypot(k.vx, k.vz) * 0.2];
+      was = [...now, Math.hypot(k.vx, k.vz) * 12 * STEP]; // a little more than it moves in a step
     }
   }
-  assert.ok(steps > 5000);
+  assert.ok(steps > 10000);
 });
 
 test('a Lob-Grenuke kills whoever drives into it and only hurts whoever gets away', (t) => {
@@ -787,16 +803,16 @@ test('a Lob-Grenuke kills whoever drives into it and only hurts whoever gets awa
     while (!game.projectiles[0].stuck) tick();
     assert.equal(blue.hp, 100);
     let at = x + gap;
-    for (let i = 0; i < 60 && game.projectiles.length; i++) {
+    for (let i = 0; i < ticksIn(2000) && game.projectiles.length; i++) {
       Object.assign(blue.kart, newKart(at, 0, z, Math.PI / 2), { vx: speed, speed });
       tick();
-      if (blue.alive && blue.hp === 100) at += speed / 30;
+      if (blue.alive && blue.hp === 100) at += speed * STEP;
     }
     return blue.alive ? blue.hp : 0;
   };
   assert.equal(run(-12, 24), 0, 'driving into it');
   assert.equal(run(-8, 8), 0, 'creeping into it');
-  const away = run(4.5, 24);
+  const away = run(5.1, 24);
   assert.ok(away >= 10 && away < 60, `speeding away: ${away}`);
   assert.equal(run(5.5, 0), 100, 'standing beside it, before the fuse runs out');
   assert.ok(STICKY.near < PROJ.sticky.falloff[0][0]);
@@ -819,7 +835,7 @@ test('an Airstrike shows every landing spot in advance, covers its circle and ne
     Object.assign(blue, { alive: true, hp: 100, shieldUntil: 0 });
     const hp = red.hp;
     let last = 100;
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < ticksIn(3000); i++) {
       if (blue.alive) Object.assign(blue.kart, newKart(x + 10, 0, z, 0)); // parked in the middle
       tick();
       if (blue.hp < last) { assert.ok([63, 26, 0].includes(blue.hp), String(blue.hp)); hits++; last = blue.hp; }
@@ -833,7 +849,7 @@ test('an Airstrike shows every landing spot in advance, covers its circle and ne
 });
 
 test('a Sonic Slash jumps four karts ahead and kills everyone on its narrow line', (t) => {
-  const { game, red, blue, tick, use, now } = match(t);
+  const { game, red, blue, wait, use, now } = match(t);
   const extra = [0, 1, 2].map(() => game.addHuman({ readyState: 1, send() {} }, 'x', 'blue'));
   for (const p of game.players.values()) p.team = p === red ? 'red' : 'blue';
   const { x, z } = red.kart, foes = [blue, ...extra];
@@ -868,7 +884,7 @@ test('a Sonic Slash jumps four karts ahead and kills everyone on its narrow line
   blue.team = 'red';
   use(red, 'slash');
   assert.equal(blue.hp, 100);
-  tick(3);
+  wait(100);
 });
 
 test('a Sonic Slash cuts up and down a slope, off its edges, and never through the floor', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {
@@ -889,7 +905,7 @@ test('a Sonic Slash cuts up and down a slope, off its edges, and never through t
 });
 
 test('nothing hits a kart in the middle of a Sonic Slash, and everything does once it is back', (t) => {
-  const { game, red, blue, tick, use, now } = match(t);
+  const { game, red, blue, tick, wait, use, now } = match(t);
   const { x, z } = red.kart, end = x + SLASH.range;
   const slash = () => {
     Object.assign(red, { alive: true, hp: 100, shieldUntil: 0, guarded: false, frozenUntil: 0 });
@@ -908,13 +924,13 @@ test('nothing hits a kart in the middle of a Sonic Slash, and everything does on
   for (const [name, threat] of Object.entries(threats)) {
     slash();
     threat();
-    tick(2);
+    wait(70);
     assert.ok(red.alive && red.hp === 100 && red.frozenUntil <= now(), name + ' while away');
     assert.equal(red.kart.grounded, true, name + ' does not throw it');
     while (now() < red.awayUntil) tick();
     Object.assign(red.kart, { x: end, z, vx: 0, vz: 0 });
     threat();
-    tick(2);
+    wait(70);
     assert.ok(!red.alive || red.hp < 100 || red.frozenUntil > now(), name + ' once it is back');
     game.cancelActions(blue);
   }
@@ -937,27 +953,29 @@ test('a Sonic Slash follows the ground, stops at walls and never ends inside one
 });
 
 test('the driver sees a slash at once, and it survives late, early and refused answers', (t) => {
-  const { red, game, tick, snap, now } = match(t);
+  const { red, game, update, snap, now } = match(t);
+  // One round of the loop is one update. Commands take 160 ms to arrive, the press a little longer.
+  const rounds = (ms) => Math.round(ms / SNAPSHOT_MS), TRIP = rounds(160);
   const go = (refuse) => {
     game.spawn(red);
     Object.assign(red.kart, newKart(ARENA === 'showdown' ? 80 : 66, 0, ARENA === 'showdown' ? 28 : 0, Math.PI / 2));
     red.shieldUntil = 0;
     game.giveWeapon(red, refuse ? 'mine' : 'slash', now() - 300);
     const k = { ...red.kart }, mail = [], client = new Prediction(red.spawnSeq, (cmd) => mail.push(cmd)), xs = [];
-    for (let i = 0; i < 40; i++) {
-      for (let j = 0; j < 2; j++) client.advance(k, { throttle: 1, steer: 0 }, []);
-      if (i === 8) {
+    for (let i = 0; i < rounds(1330); i++) {
+      for (let j = 0; j < SNAPSHOT_EVERY; j++) client.advance(k, { throttle: 1, steer: 0 }, []);
+      client.flush();
+      if (i === rounds(270)) {
         const from = k.x;
         client.slash(k);
         assert.ok(k.x - from > 17);
         assert.ok(client.pose(k, 0.01, 0).x - from > 17, 'drawn there at once');
         mail.push({ t: 'fire', d: 1, s: red.lastSeq + 1, i: client.sequence, w: red.pickupId });
       }
-      // Commands take five ticks to arrive. The press comes one tick later still.
-      for (const m of mail) m.at ??= i + (m.t === 'fire' ? 6 : 5);
+      for (const m of mail) m.at ??= i + (m.t === 'fire' ? TRIP + 2 : TRIP);
       for (const m of mail.filter((m) => m.at === i)) game.onMessage(red, m);
       mail.splice(0, mail.length, ...mail.filter((m) => m.at > i));
-      tick();
+      update();
       client.reconcile(k, snap(red), [], true);
       xs.push(k.x);
     }
@@ -1010,7 +1028,7 @@ test('every straight shot fired point blank at a wall dies there', (t) => {
     Object.assign(red.kart, newKart(x, y, z, yaw));
     Object.assign(blue.kart, { x: x + 6, y, z });
     use(red, w);
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < ticksIn(2330); i++) {
       tick();
       Object.assign(red.kart, newKart(x, y, z, yaw));
       for (const pr of game.projectiles) assert.ok(pr.x < x + 5, w + ' went through');
@@ -1023,9 +1041,9 @@ test('every straight shot fired point blank at a wall dies there', (t) => {
 test('a kart pinned against a wall can still steer itself free at the full rate', () => {
   const [x, z] = ARENA === 'showdown' ? [85 * 2.72 - 3.6, 0] : [102 - 2.3, 10];
   const k = newKart(x, groundAt(x, z, 20), z, Math.PI / 2);
-  for (let i = 0; i < 60; i++) stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+  for (let i = 0; i < stepsIn(1); i++) stepKart(k, { throttle: 1, steer: 0 }, STEP);
   const yaw = k.yaw;
-  for (let i = 0; i < 45; i++) stepKart(k, { throttle: 1, steer: 1 }, 1 / 60);
+  for (let i = 0; i < stepsIn(0.75); i++) stepKart(k, { throttle: 1, steer: 1 }, STEP);
   assert.ok(yaw - k.yaw > 1.3, String(yaw - k.yaw));
 });
 
@@ -1043,8 +1061,10 @@ test('shots hit the nose and tail, and are judged against the kart the shooter s
   blue.trail = [];
   assert.ok(shoot(2) && shoot(-2), 'the whole body counts');
   assert.ok(!shoot(3) && !shoot(-3), 'a clear miss stays a miss');
-  // Driving along +x at full speed: 66 ms ago it was 1.6 units back.
-  blue.trail = [4, 3, 2, 1, 0].map((n) => ({ t: now() - n * 1000 / 30, x: 40 - n * 0.8, y: 40, z: 0, yaw: Math.PI / 2 }));
+  // Driving along +x at full speed, seen by a shooter who draws it 66 ms late: 1.6 units back.
+  red.view = 66;
+  const ago = Array.from({ length: ticksIn(130) }, (_, n) => n * TICK_MS).reverse();
+  blue.trail = ago.map((ms) => ({ t: now() - ms, x: 40 - MAX_SPEED * ms / 1000, y: 40, z: 0, yaw: Math.PI / 2 }));
   assert.ok(shoot(-3.5), 'hits where the shooter saw it');
   red.bot = true;
   assert.ok(!shoot(-3.5), 'bots aim at the present');
@@ -1071,8 +1091,9 @@ for (const hz of [60, 72, 75, 144, 165]) test(`a kart is drawn moving evenly on 
   const client = new Prediction(1, () => {}), dt = 1 / hz, moves = [];
   let acc = 0, x = null;
   for (let i = 0; i < hz / 3; i++) {
-    for (acc += dt; acc >= 1 / 60; acc -= 1 / 60) client.advance(k, { throttle: 1, steer: 0 }, []);
-    const pose = client.pose(k, dt, acc * 60);
+    for (acc += dt; acc >= STEP; acc -= STEP) client.advance(k, { throttle: 1, steer: 0 }, []);
+    client.flush();
+    const pose = client.pose(k, dt, acc / STEP);
     if (x !== null && i > 4) moves.push(pose.x - x);
     x = pose.x;
   }
@@ -1085,7 +1106,9 @@ test('uneven timers do not make karts speed up and slow down', (t) => {
   t.mock.method(Date, 'now', () => now);
   const game = new Game({ bots: false }), times = [];
   game.addHuman({ readyState: 1, send: (text) => { const m = JSON.parse(text); if (m.t === 's') times.push(m.st); } }, 'red', 'red');
-  for (let i = 0; i < 300; i++) { now = 1e9 + Math.ceil((i + 1) * 1000 / 30 / 15.6) * 15.6; game.tick(); }
-  for (let i = 1; i < times.length; i++) assert.ok(Math.abs(times[i] - times[i - 1] - 1000 / 30) < 1, `gap ${times[i] - times[i - 1]}`);
+  // Ten seconds of ticks that only ever run when a 15.6 ms timer fires
+  for (let i = 0; i < ticksIn(10000); i++) { now = 1e9 + Math.ceil((i + 1) * TICK_MS / 15.6) * 15.6; game.tick(); }
+  assert.ok(times.length > 600);
+  for (let i = 1; i < times.length; i++) assert.ok(Math.abs(times[i] - times[i - 1] - SNAPSHOT_MS) < 1, `gap ${times[i] - times[i - 1]}`);
   assert.ok(Math.abs(times.at(-1) - now) < 20, 'and still follows the real clock');
 });

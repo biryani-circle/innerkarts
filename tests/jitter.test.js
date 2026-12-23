@@ -1,0 +1,416 @@
+// Nothing on screen may twitch: not the other karts when their updates are late, not your own
+// kart when frames or the connection are uneven, not two karts that lean on each other.
+// Real drivers with the real parts of the browser, against a real server on a fake clock.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Game } from '../server/game.js';
+import { Prediction } from '../public/js/prediction.js';
+import { ServerClock } from '../public/js/clock.js';
+import { Track, spinStart, BUFFER_MS } from '../public/js/remote.js';
+import { ease, trail } from '../public/js/follow.js';
+import { Pacer } from '../public/js/pacer.js';
+import { newKart, collideKarts, collideAll, MAX_SPEED } from '../shared/physics.js';
+import { ARENA } from '../shared/map.js';
+import { VIEW_DELAY_MS, MAX_VIEW_DELAY_MS } from '../shared/weapons.js';
+import { STEP, TICK_MS, SNAPSHOT_MS, LONGEST_FRAME_MS } from '../shared/net.js';
+
+// The same uneven numbers on every run
+const random = (seed) => () => (seed = seed * 16807 % 2147483647) / 2147483647;
+// The middle of open, level ground: 20 units of it every way on Showdown
+const [X, Z] = ARENA === 'showdown' ? [90, 34] : [62, 0];
+const skip = ARENA !== 'showdown' && 'measured on Showdown';
+// Lap after lap of a figure of eight, which stays where it started
+const eight = (ms) => (ms > 3000 ? { throttle: 1, steer: Math.floor((ms - 3000) / 2250) % 2 ? -1 : 1 } : STILL);
+const STILL = { throttle: 0, steer: 0 };
+
+// A match between drivers. Each has { team, at: [x, z, yaw], input(ms into the match) } and gets
+// a browser's worth of state back: its predicted kart, the others as it draws them, its corrections.
+// lag: ms there and back. uneven: up to this many ms more, each way. stall: this share of all
+// messages hangs for stallMs, and holds up everything behind it, the way one connection does.
+function match(t, { drivers, fps = 60, frames = null, lag = 60, uneven = 0, stall = 0, stallMs = 120, seconds = 8 }) {
+  let now = 1e9, order = 0;
+  t.mock.method(Date, 'now', () => now);
+  const rnd = random(7), start = now, queue = [];
+  const at = (when, run) => queue.push({ at: when, n: order++, run });
+  const game = new Game({ bots: false, countdownSeconds: 0 });
+  game.boxes = [];
+
+  const clients = drivers.map((d, i) => {
+    const c = { ...d, kart: null, prediction: null, timing: new ServerClock(), tracks: new Map(), alive: new Set(), fixes: [], drawn: [], seen: new Map() };
+    const arrival = { up: 0, down: 0 };
+    const post = (way, run) => {
+      arrival[way] = Math.max(arrival[way], now + lag / 2 + rnd() * uneven + (rnd() < stall ? stallMs : 0));
+      at(arrival[way], run);
+    };
+    c.player = game.addHuman({ readyState: 1, send: (text) => { const m = JSON.parse(text); post('down', () => hear(c, m, post)); } }, 'driver' + i, d.team);
+    c.player.kart = newKart(...[d.at[0], 0, d.at[1], d.at[2]]);
+    c.player.shieldUntil = 0;
+    return c;
+  });
+
+  // What main.js does with a message
+  function hear(c, m, post) {
+    if (m.t === 'respawn') {
+      c.kart = newKart(m.x, m.y, m.z, m.yaw);
+      c.prediction = new Prediction(m.seq, (cmd) => post('up', () => game.onMessage(c.player, cmd)));
+    }
+    if (m.t !== 's') return;
+    c.timing.arrived(now, m.st);
+    c.alive.clear();
+    for (const [id, x, y, z, yaw, , fl] of m.p) {
+      if (id === c.player.id) continue;
+      if (!c.tracks.has(id)) c.tracks.set(id, new Track());
+      c.tracks.get(id).push(m.st, x, y, z, yaw);
+      if (fl & 1) c.alive.add(id);
+    }
+    if (m.self && c.prediction) c.prediction.heard(m.self, m.st);
+  }
+
+  // What main.js does in a frame, as far as karts go
+  function draw(c, ms) {
+    const frame = ms / 1000, dt = Math.min(0.1, frame), into = now - start;
+    c.timing.tick(dt);
+    const clock = c.timing.at(now), rt = clock - c.timing.delay;
+    for (const [id, track] of c.tracks) {
+      const pose = track.sample(rt, dt);
+      if (!c.seen.has(id)) c.seen.set(id, []);
+      if (pose) c.seen.get(id).push({ ...pose, t: now, into });
+    }
+    if (!c.kart) return;
+    const others = [...c.tracks].filter(([id]) => c.alive.has(id)).map(([, track]) => track.newest);
+    const error = c.prediction.frame(c.kart, c.input(into) || STILL, others, Math.min(LONGEST_FRAME_MS / 1000, frame), true);
+    if (error > 0.05) c.fixes.push({ into, error });
+    c.drawn.push({ ...c.prediction.pose(c.kart, dt, c.prediction.part), t: now, into });
+  }
+
+  const tick = () => { game.tick(); at(now + TICK_MS, tick); };
+  at(now + TICK_MS, tick);
+  for (const c of clients) {
+    const gap = frames || (() => 1000 / fps * (0.9 + 0.2 * rnd())); // a screen is never perfectly even
+    let last = now;
+    const next = () => { draw(c, now - last); last = now; at(now + gap(), next); };
+    at(now + 5 + rnd() * 5, next);
+  }
+  while (now < start + seconds * 1000) {
+    let first = 0;
+    for (let i = 1; i < queue.length; i++) if (queue[i].at < queue[first].at || (queue[i].at === queue[first].at && queue[i].n < queue[first].n)) first = i;
+    const [job] = queue.splice(first, 1);
+    now = job.at;
+    job.run();
+  }
+  return clients;
+}
+
+// How a drawn path moves from frame to frame: speeds in units per second between two frames,
+// and the change of speed from one such pair to the next, per second
+function motion(path) {
+  const speeds = [], pushes = [];
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i], s = (b.t - a.t) / 1000;
+    speeds.push({ into: b.into, s, vx: (b.x - a.x) / s, vz: (b.z - a.z) / s, v: Math.hypot(b.x - a.x, b.z - a.z) / s });
+  }
+  for (let i = 1; i < speeds.length; i++) {
+    const a = speeds[i - 1], b = speeds[i];
+    pushes.push({ into: b.into, a: Math.hypot(b.vx - a.vx, b.vz - a.vz) / ((a.s + b.s) / 2) });
+  }
+  return { speeds, pushes };
+}
+const most = (list, of) => list.reduce((m, v) => Math.max(m, of(v)), 0);
+const after = (ms) => (v) => v.into >= ms;
+
+// ---------- other karts ----------
+
+// A kart on a circle at full speed, as the server would report it: 64 times a second, rounded
+function circling(track, from, to, { skip = () => false } = {}) {
+  const r = 9, w = MAX_SPEED / r;
+  for (let i = Math.ceil(from / SNAPSHOT_MS); i * SNAPSHOT_MS < to; i++) {
+    const t = i * SNAPSHOT_MS, a = w * t / 1000, r2 = (v) => Math.round(v * 100) / 100;
+    if (!skip(t)) track.push(t, r2(Math.sin(a) * r), 0, r2(Math.cos(a) * r), Math.round((a + Math.PI / 2) * 1000) / 1000);
+  }
+}
+
+test('a kart whose updates are late keeps driving, and eases back when they come', () => {
+  for (const late of [40, 90, 150, 250, 400]) for (const fps of [30, 60, 144]) {
+    const track = new Track(), dt = 1 / fps, steps = [];
+    let fed = 0, was = null;
+    for (let t = 300; t < 2500; t += 1000 / fps) {
+      // Nothing arrives between 1000 and 1000 + late, then all of it at once
+      const have = t >= 1000 && t < 1000 + late ? 1000 : t;
+      circling(track, fed, have);
+      fed = have;
+      const pose = track.sample(t - VIEW_DELAY_MS, dt);
+      if (was) steps.push({ t, d: Math.hypot(pose.x - was.x, pose.z - was.z), v: Math.hypot(pose.vx, pose.vz) });
+      was = pose;
+    }
+    const usual = MAX_SPEED * dt, label = `${late} ms late at ${fps} FPS`;
+    // Up to 150 ms it is hardly seen. After a longer silence the kart hurries, but it does not leap:
+    // freezing and then jumping would be 6 usual steps in one frame at 60 FPS after 150 ms, and 16 after 400.
+    const hurry = most(steps, (s) => s.d) / usual;
+    assert.ok(hurry < (late <= 150 ? 1.6 : 3.5), `${label}: no jump, at most ${hurry.toFixed(2)} of a usual step`);
+    // For the first 60 ms without news the kart still covers most of its usual way
+    const blind = steps.filter((s) => s.t > 1000 + VIEW_DELAY_MS + 1000 / fps && s.t < Math.min(1000 + late, 1000 + VIEW_DELAY_MS + 60));
+    for (const s of blind) assert.ok(s.d > usual * 0.6, `${label}: froze`);
+    for (const s of steps) assert.ok(Math.abs(s.v - MAX_SPEED) < 1.5, `${label}: its body is told a speed of ${s.v.toFixed(1)}`);
+  }
+});
+
+test('a kart that is not heard from stops within a couple of metres and stays there', () => {
+  const track = new Track();
+  circling(track, 0, 1000);
+  const end = track.newest, far = (t) => { const p = track.sample(t, 1 / 60); return Math.hypot(p.x - end.x, p.z - end.z); };
+  let t = end.t, was = 0;
+  for (; t < end.t + 600; t += 1000 / 60) { const d = far(t); assert.ok(d >= was - 1e-9 && d < MAX_SPEED * 0.11); was = d; }
+  assert.ok(Math.abs(far(t + 5000) - was) < 1e-9, 'it holds');
+  assert.ok(was > MAX_SPEED * 0.08, 'after carrying on for about a tenth of a second of driving');
+});
+
+test('a respawn or a Sonic Slash is drawn at once, never as a slide', () => {
+  const track = new Track();
+  for (let i = 0; i < 20; i++) track.push(i * SNAPSHOT_MS, i * 0.3, 0, 0, 0);
+  track.sample(20 * SNAPSHOT_MS + 50, 1 / 60); // coasting
+  track.push(25 * SNAPSHOT_MS, 60, 0, 40, 1);
+  for (let i = 26; i < 40; i++) track.push(i * SNAPSHOT_MS, 60, 0, 40, 1);
+  const pose = track.sample(30 * SNAPSHOT_MS, 1 / 60);
+  assert.deepEqual([pose.x, pose.z, pose.vx, pose.vz], [60, 40, 0, 0]);
+  // A slash is shorter than a respawn, and marked
+  track.push(40 * SNAPSHOT_MS, 68, 0, 40, 1, true);
+  assert.equal(track.sample(39.5 * SNAPSHOT_MS, 1 / 60).x, 68);
+});
+
+test('positions are kept for a second, however many arrive', () => {
+  const track = new Track();
+  for (let t = 0; t < 5000; t += SNAPSHOT_MS / 4) track.push(t, 0, 0, 0, 0);
+  assert.ok(track.newest.t - track.buf[0].t <= BUFFER_MS && track.newest.t - track.buf[0].t > BUFFER_MS - SNAPSHOT_MS);
+  track.push(10, 5, 0, 0, 0); // the server started over
+  assert.equal(track.buf.length, 1);
+  assert.equal(new Track().sample(0, 0.016), null);
+});
+
+test('rounded positions do not make a kart skid or rock', () => {
+  // Straight ahead at an odd angle. Any speed sideways is only an effect of the rounding.
+  const track = new Track(), yaw = 0.7391, fx = Math.sin(yaw), fz = Math.cos(yaw), r2 = (v) => Math.round(v * 100) / 100;
+  let slip = 0, uneven = 0, was = null, crude = 0;
+  for (let i = 0; i < 400; i++) {
+    const t = i * SNAPSHOT_MS, d = MAX_SPEED * t / 1000;
+    track.push(t, r2(fx * d), 0, r2(fz * d), yaw);
+    if (i < 10) continue;
+    const pose = track.sample(t - VIEW_DELAY_MS + 3.3, 1 / 64), ahead = pose.vx * fx + pose.vz * fz;
+    slip = Math.max(slip, Math.abs(pose.vx * fz - pose.vz * fx));
+    if (was !== null) uneven = Math.max(uneven, Math.abs(ahead - was));
+    was = ahead;
+    const [a, b] = track.buf.slice(-2);
+    crude = Math.max(crude, Math.abs((b.x - a.x) * fz - (b.z - a.z) * fx) / (b.t - a.t) * 1000);
+  }
+  assert.ok(crude > 0.5, 'two neighbouring positions alone would say it slides sideways at ' + crude.toFixed(2));
+  assert.ok(slip < 0.2, `sideways ${slip.toFixed(3)}: skid marks start at 1.6`);
+  assert.ok(uneven < 0.2, `its speed wobbles by ${uneven.toFixed(3)} between frames`);
+});
+
+test('saw blades turn by the server clock, not by when updates arrive', () => {
+  let start;
+  const rnd = random(3), seen = [];
+  // The blades have turned for `turned` ms. Updates say so, a little off each time.
+  for (let turned = 0; turned < 3000; turned += SNAPSHOT_MS) {
+    start = spinStart(start, 50000 + turned, Math.round(turned + rnd() * 6 - 3));
+    seen.push(start);
+  }
+  assert.ok(seen.every((s) => s === seen[0]) && Math.abs(seen[0] - 50000) <= 3, 'one answer for the whole spin');
+  assert.equal(spinStart(start, 60000, 20), 59980, 'the next spin starts over');
+  assert.equal(spinStart(undefined, 1000, 0), 1000);
+});
+
+test('another kart is drawn evenly over a connection that stalls now and then', { skip }, (t) => {
+  for (const fps of [30, 60, 144]) {
+    const [me] = match(t, { fps, lag: 80, uneven: 10, stall: 0.03, seconds: 12, drivers: [
+      { team: 'red', at: [X - 18, Z, Math.PI / 2], input: () => STILL },
+      { team: 'blue', at: [X, Z, Math.PI / 2], input: eight },
+    ] });
+    const path = [...me.seen.values()][0].filter(after(5000)), { speeds } = motion(path);
+    assert.ok(speeds.length > 6 * fps * 0.9);
+    const top = most(speeds, (s) => s.v), stopped = speeds.filter((s) => s.v < 2).length;
+    assert.ok(top < MAX_SPEED * 1.5, `${fps} FPS: fastest frame ${top.toFixed(1)} units a second`);
+    assert.ok(stopped / speeds.length < 0.01, `${fps} FPS: stood still in ${stopped} of ${speeds.length} frames`);
+  }
+});
+
+// ---------- my own kart ----------
+
+// A 144 Hz screen held to 60 frames a second draws after two or three refreshes in turn
+function paced144() {
+  const pacer = new Pacer(60);
+  let t = 0, last = 0;
+  return () => {
+    do t += 1000 / 144; while (!pacer.draw(t));
+    const gap = t - last;
+    last = t;
+    return gap;
+  };
+}
+
+test('my kart moves evenly at any frame rate, on an uneven connection', { skip }, (t) => {
+  for (const [name, options] of [['30', { fps: 30 }], ['45', { fps: 45 }], ['60', { fps: 60 }], ['144', { fps: 144 }], ['60 on a 144 Hz screen', { frames: paced144() }]]) {
+    const [me] = match(t, { ...options, lag: 80, uneven: 30, stall: 0.05, seconds: 12, drivers: [{ team: 'red', at: [X, Z, Math.PI / 2], input: eight }] });
+    assert.ok(me.drawn.filter(after(1000)).every((p) => p.y === 0 && Math.hypot(p.x - X, p.z - Z) < 20), 'stayed on the level ground');
+    const path = me.drawn.filter(after(4500)), { speeds, pushes } = motion(path);
+    // Full lock at full speed pulls about 70 units per second squared. A step of 0.1 units
+    // in one frame at 60 FPS would show as 360, and a correction that starts at full pace as 300.
+    const hardest = most(pushes, (p) => p.a);
+    assert.ok(hardest < 150, `${name} FPS: speed changed by ${hardest.toFixed(0)} units/s² between frames`);
+    assert.ok(most(speeds, (s) => s.v) < MAX_SPEED * 1.1 && speeds.every((s) => s.v > 10), `${name} FPS: never stalls or leaps`);
+    const lean = most(path.slice(1).map((p, i) => ({ d: Math.abs(p.pitch - path[i].pitch) + Math.abs(p.roll - path[i].roll) })), (p) => p.d);
+    assert.ok(lean < 0.03, `${name} FPS: the body tilts by ${lean.toFixed(3)} in a frame`);
+  }
+});
+
+test('a correction eases the whole pose, tilt included', () => {
+  const kart = newKart(X, 0, Z, 0), client = new Prediction(1, () => {});
+  const server = { ...kart, x: X + 0.5, yaw: 0.1, pitch: 0.2, roll: -0.15, dip: 0.1 };
+  const before = client.pose(kart, 0, 1);
+  client.heard({ q: 1, ack: 0, owed: 0, frozen: 0, kart: server }, 1000);
+  assert.ok(Math.abs(client.frame(kart, STILL, [], 0, true) - 0.5) < 1e-9);
+  assert.equal(kart.pitch, 0.2, 'the kart itself is where the server has it');
+  const at = client.pose(kart, 0, 1);
+  for (const key of ['x', 'y', 'z', 'yaw', 'pitch', 'roll', 'dip']) assert.ok(Math.abs(at[key] - before[key]) < 1e-9, key + ' is drawn where it was');
+  const later = client.pose(kart, 0.5, 1);
+  for (const key of ['x', 'yaw', 'pitch', 'roll', 'dip']) assert.ok(Math.abs(later[key] - server[key]) < 1e-3, key + ' gets there');
+});
+
+test('several updates between two frames are taken in once, the newest of them', { skip }, (t) => {
+  const [me] = match(t, { fps: 20, seconds: 5, drivers: [{ team: 'red', at: [X, Z, Math.PI / 2], input: (ms) => (ms > 3000 ? { throttle: 1, steer: 0 } : STILL) }] });
+  const client = me.prediction, kart = { ...me.kart }, state = (ack) => ({ q: client.q, ack, owed: 0, frozen: 0, kart: { ...kart, x: kart.x + ack } });
+  let replays = 0;
+  const reconcile = client.reconcile.bind(client);
+  client.reconcile = (...args) => { replays++; return reconcile(...args); };
+  const s = client.sequence;
+  client.pending = [];
+  client.heard(state(s - 2), 1);
+  client.heard(state(s - 1), 2);
+  client.heard({ ...state(s), q: client.q + 1 }, 3); // from a life before this one
+  client.frame(me.kart, STILL, [], 0, true);
+  assert.equal(replays, 1);
+  assert.equal(client.asOf, 2);
+  assert.ok(Math.abs(me.kart.x - (kart.x + s - 1)) < 1e-9);
+  client.frame(me.kart, STILL, [], 0, true);
+  assert.equal(replays, 1, 'and nothing without news');
+  assert.ok(me.fixes.filter(after(1000)).length === 0 && me.drawn.length > 80, 'a slow screen on a good connection is never corrected');
+});
+
+// ---------- two karts touching ----------
+
+test('who is pushed out of a touch does not depend on who joined first', () => {
+  const pair = () => [{ ...newKart(X, 0, Z, 0), vz: 10, speed: 10 }, { ...newKart(X + 0.3, 0, Z + 2.2, Math.PI), vz: -10, speed: -10 }];
+  const [a, b] = pair(), [c, d] = pair();
+  collideAll([a, b], () => true, STEP);
+  collideAll([d, c], () => true, STEP);
+  assert.deepEqual([a, b], [c, d]);
+  assert.ok(a.z < Z && b.z > Z + 2.2 && a.vz < 0 && b.vz > 0, 'both give way and both bounce');
+  // Each ends where a browser puts it that only moves its own kart
+  const [mine, other] = pair();
+  collideKarts(mine, [other], STEP);
+  assert.deepEqual(mine, a);
+  const [left, right] = pair();
+  collideAll([left, right], () => false, STEP);
+  assert.equal(left.z, Z, 'karts that pass through each other are left alone');
+});
+
+const press = (ms) => (ms > 3000 ? { throttle: 1, steer: 0 } : STILL);
+test('karts that lean on each other are not corrected', { skip }, (t) => {
+  // Head on, both pushing, and the same with the drivers the other way round
+  for (const [first, second] of [['red', 'blue'], ['blue', 'red']]) for (const fps of [60, 144]) {
+    const clients = match(t, { fps, lag: 80, uneven: 3, seconds: 9, drivers: [
+      { team: first, at: [X - 7, Z, Math.PI / 2], input: press },
+      { team: second, at: [X + 7, Z, -Math.PI / 2], input: press },
+    ] });
+    const gap = Math.hypot(clients[0].kart.x - clients[1].kart.x, clients[0].kart.z - clients[1].kart.z);
+    assert.ok(gap < 4, 'they met');
+    for (const [i, c] of clients.entries()) {
+      // Neither can know the other's next move, so the first bump is set right a few times. Leaning is not.
+      const bump = c.fixes.filter(after(1000)), leaning = c.fixes.filter(after(4500));
+      assert.ok(bump.length <= 8 && most(bump, (f) => f.error) < 0.6, `driver ${i + 1} at ${fps} FPS: ${bump.length} corrections on meeting, up to ${most(bump, (f) => f.error).toFixed(2)}`);
+      assert.equal(leaning.length, 0, `driver ${i + 1} at ${fps} FPS: corrected ${leaning.length} times while leaning`);
+    }
+  }
+});
+
+test('driving into a parked kart is not corrected', { skip }, (t) => {
+  // The parked one joined first in one match and second in the other
+  for (const parkedFirst of [true, false]) {
+    const drivers = [{ team: 'red', at: [X - 8, Z, Math.PI / 2], input: press }, { team: 'blue', at: [X, Z, 0], input: () => STILL }];
+    const clients = match(t, { lag: 80, uneven: 3, seconds: 9, drivers: parkedFirst ? drivers.reverse() : drivers });
+    for (const c of clients) {
+      const fixes = c.fixes.filter(after(1000));
+      assert.equal(fixes.length, 0, `parked kart joined ${parkedFirst ? 'first' : 'second'}: ${c.team} corrected ${fixes.length} times, up to ${most(fixes, (f) => f.error).toFixed(2)}`);
+    }
+    const [pusher, parked] = ['red', 'blue'].map((team) => clients.find((c) => c.team === team));
+    assert.ok(parked.kart.x - pusher.kart.x < 2.6 && pusher.kart.x > X - 3, 'they did touch');
+  }
+});
+
+// ---------- the clock ----------
+
+// The clock as it was: sort every update of the last three seconds, on every update
+function sortedEveryTime() {
+  const list = [];
+  return (now, st) => {
+    list.push([now, st - now]);
+    while (now - list[0][0] > 3000) list.shift();
+    const target = list.reduce((a, [, off]) => Math.max(a, off), -Infinity);
+    const waits = list.map(([, off]) => target - off).sort((a, b) => a - b);
+    const late = waits[Math.floor((waits.length - 1) * 0.95)];
+    return { target, want: Math.min(MAX_VIEW_DELAY_MS, Math.max(VIEW_DELAY_MS, SNAPSHOT_MS + late + 10)) };
+  };
+}
+
+test('the screen clock judges a connection exactly as before, without sorting it every time', () => {
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const rnd = random(seed), clock = new ServerClock(), old = sortedEveryTime();
+    let now = 5000, n = 0;
+    for (let i = 0; i < 4000; i++) {
+      const st = i * SNAPSHOT_MS;
+      // Mostly prompt, sometimes late, sometimes several at once, now and then silent for seconds
+      const wait = rnd() < 0.1 ? rnd() * 150 : rnd() * 8 * seed;
+      now = Math.max(now, 5000 + st + 40 + wait) + (rnd() < 0.002 ? 4000 : 0);
+      clock.arrived(now, rnd() < 0.05 ? Math.round(st) : st); // equal values too
+      const was = old(now, clock.arrivals.at(-1)[1] + now);
+      assert.equal(clock.target, was.target);
+      assert.equal(clock.want, was.want);
+      assert.equal(clock.sorted.length, clock.arrivals.length);
+      n = Math.max(n, clock.sorted.length);
+    }
+    assert.ok(n > 150, 'with a full window of updates');
+  }
+});
+
+// ---------- the camera ----------
+
+test('what follows the kart keeps its distance when frames are unevenly spaced', () => {
+  // A goal at a steady 24 units a second, on a 144 Hz screen held to 60 FPS: 13.9 and 20.8 ms in turn
+  const gap = paced144(), k = 9.23, v = MAX_SPEED;
+  let goal = 0, exact = 0, shared = 0;
+  const gaps = { exact: [], shared: [] };
+  for (let i = 0; i < 600; i++) {
+    const dt = gap() / 1000, step = v * dt;
+    exact = goal + step - trail(goal - exact, step, k, dt);
+    goal += step;
+    shared += (goal - shared) * ease(k, dt); // a share of the way per frame
+    if (i > 300) { gaps.exact.push(goal - exact); gaps.shared.push(goal - shared); }
+  }
+  const spread = (list) => Math.max(...list) - Math.min(...list);
+  assert.ok(spread(gaps.exact) < 1e-9 && Math.abs(gaps.exact[0] - v / k) < 1e-9, 'settles at speed / k');
+  assert.ok(spread(gaps.shared) > 0.005, 'a share of the way per frame shakes by ' + spread(gaps.shared).toFixed(3));
+  // A goal that stands still is approached like any easing, and no time means no move
+  assert.ok(Math.abs(trail(2, 0, 5, 0.1) - 2 * Math.exp(-0.5)) < 1e-12);
+  assert.equal(trail(2, 0.5, 5, 0), 2.5);
+  assert.ok(Math.abs(ease(8, 1 / 60) - (1 - Math.exp(-8 / 60))) < 1e-12);
+});
+
+test('holding a fast screen to 60 FPS never looks like a slow machine', () => {
+  // The resolution drops when 60 frames in a row average 19 ms or more
+  for (const hz of [75, 90, 100, 120, 144, 165, 240]) {
+    const pacer = new Pacer(60), rnd = random(hz), frames = [];
+    for (let i = 0; i < 30 * hz; i++) { const t = 1000 + i * 1000 / hz + rnd() * 2 - 1; if (pacer.draw(t)) frames.push(t); }
+    let worst = 0;
+    for (let i = 60; i < frames.length; i++) worst = Math.max(worst, (frames[i] - frames[i - 60]) / 60);
+    assert.ok(worst < 17.5, `${hz} Hz: 60 frames averaged ${worst.toFixed(2)} ms`);
+  }
+});

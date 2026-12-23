@@ -16,10 +16,13 @@ import {
 } from '../shared/map.js';
 import { W, FLAG_HEIGHT, DECK_HEIGHT } from '../shared/showdown.js';
 import { newKart, stepKart } from '../shared/physics.js';
+import { STEP } from '../shared/net.js';
 import { lineClear } from '../server/bots.js';
 import { buildShowdown, railChains } from '../public/js/showdown.js';
 
 const arena = ARENA === 'showdown' ? test : test.skip;
+// How many steps a kart makes in this many seconds
+const stepsIn = (seconds) => Math.round(seconds / STEP);
 
 arena('all spawn points, objectives, pickups and bot waypoints are on playable surfaces', () => {
   for (const p of [...spawns.red, ...spawns.blue, ...Object.values(flagBases), ...boxSpots, ...waypoints]) {
@@ -39,8 +42,8 @@ arena('all bot waypoints are reachable and one-way drops land on playable ground
       const p = waypoints[a], q = waypoints[b];
       const k = newKart(p.x, p.y, p.z, Math.atan2(q.x - p.x, q.z - p.z));
       assert.ok(p.y > q.y);
-      for (let i = 0; i < 210 && k.y !== q.y; i++) {
-        stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+      for (let i = 0; i < stepsIn(3.5) && k.y !== q.y; i++) {
+        stepKart(k, { throttle: 1, steer: 0 }, STEP);
         assert.ok(!blocked(k.x, k.z, k.y));
       }
       assert.equal(k.y, q.y);
@@ -91,8 +94,8 @@ arena('drive both ways across every ramp and through both cuts', () => {
           const k = newKart(x * s * W, 100, z * d * W, Math.atan2((X - x) * s, (Z - z) * d));
           k.y = groundAt(k.x, k.z, 100);
           let reached = false;
-          for (let i = 0; i < 360; i++) {
-            stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+          for (let i = 0; i < stepsIn(6); i++) {
+            stepKart(k, { throttle: 1, steer: 0 }, STEP);
             assert.ok(k.grounded, JSON.stringify({ pair, k }));
             if (Math.hypot(X * s * W - k.x, Z * d * W - k.z) < 0.45) {
               reached = true;
@@ -136,8 +139,8 @@ arena('the flat flag triangle meets a reverse-climbable lip at the pillars', () 
     assert.equal(groundAt(66*s*W, 0, 100), DECK_HEIGHT*W);
     for (const z of [0, -10, 10]) for (const throttle of [1,-1]) {
       const k = newKart(62*s*W, FLAG_HEIGHT*W, z*W, s*throttle*Math.PI/2);
-      for (let i=0; i<110; i++) {
-        stepKart(k, {throttle, steer:0}, 1/60);
+      for (let i=0; i<stepsIn(1.83); i++) {
+        stepKart(k, {throttle, steer:0}, STEP);
         assert.ok(!blocked(k.x, k.z, k.y));
       }
       if (throttle === 1) {
@@ -153,14 +156,14 @@ arena('the flat flag triangle meets a reverse-climbable lip at the pillars', () 
 
 arena('glancing hits slide along the diagonal flag wall and head-on hits stop at the wing', () => {
   const k = newKart(53*W, 0, 10*W, Math.PI * 0.35);
-  for (let i = 0; i < 95; i++) {
-    stepKart(k, {throttle:1, steer:0}, 1/60);
+  for (let i = 0; i < stepsIn(1.58); i++) {
+    stepKart(k, {throttle:1, steer:0}, STEP);
     assert.ok(!blocked(k.x, k.z, k.y));
     assert.equal(k.y, 0);
   }
   assert.ok(k.x > 58*W && k.vx > 6 && k.vz > 6);
   const nose = newKart(48*W,0,26*W,Math.PI);
-  for (let i=0; i<100; i++) stepKart(nose, {throttle:1,steer:0},1/60);
+  for (let i=0; i<stepsIn(1.67); i++) stepKart(nose, {throttle:1,steer:0}, STEP);
   assert.ok(nose.z > 21.5*W && Math.abs(nose.vz) < 0.1);
 });
 
@@ -219,8 +222,8 @@ arena('sliding off either side of a ramp and reversing never puts a kart inside 
     for (const [x,z,yaw] of [[19,13.95,0], [23,13.95,0], [65.05,22,-Math.PI/2], [79.95,24,Math.PI/2]]) {
       if (x > 65 && s === d) continue;
       const k = newKart(s*x*W,groundAt(s*x*W,d*z*W,100),d*z*W,Math.atan2(s*Math.sin(yaw),d*Math.cos(yaw)));
-      for (let i=0; i<150; i++) {
-        stepKart(k,{throttle:i<30?1:-1,steer:0},1/60);
+      for (let i=0; i<stepsIn(2.5); i++) {
+        stepKart(k,{throttle:i<stepsIn(0.5)?1:-1,steer:0}, STEP);
         assert.ok(!blocked(k.x,k.z,k.y),JSON.stringify(k));
         assert.ok(!solidAt(k.x,k.y+1,k.z));
       }
@@ -235,7 +238,7 @@ arena('lower side passages have clearance below the podium and solid ramp flanks
     assert.equal(groundAt(0,d*18*W,100),3*W);
     for (const s of [-1,1]) {
       const k = newKart(s*18*W,0,d*20*W,d>0 ? Math.PI : 0);
-      for (let i=0;i<120;i++) stepKart(k,{throttle:1,steer:0},1/60);
+      for (let i=0;i<stepsIn(2);i++) stepKart(k,{throttle:1,steer:0}, STEP);
       assert.ok(d*k.z > 14*W+1.29);
       assert.equal(k.y,0);
     }
@@ -254,8 +257,8 @@ arena('a tunnel under the crossing joins both courts and both sides', () => {
     const a = waypoints[from], b = waypoints[to];
     const k = newKart(a.x, a.y, a.z, Math.atan2(b.x - a.x, b.z - a.z));
     let near = Infinity;
-    for (let i = 0; i < 400 && near > 2; i++) {
-      stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+    for (let i = 0; i < stepsIn(6.67) && near > 2; i++) {
+      stepKart(k, { throttle: 1, steer: 0 }, STEP);
       near = Math.hypot(k.x - b.x, k.z - b.z);
       assert.equal(k.y, 0);
     }
@@ -264,7 +267,7 @@ arena('a tunnel under the crossing joins both courts and both sides', () => {
   // A blast below cannot throw a kart up through the roof.
   const k = newKart(0, 0, 0, 0);
   Object.assign(k, { vy: 12, grounded: false });
-  for (let i = 0; i < 120; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60);
+  for (let i = 0; i < stepsIn(2); i++) stepKart(k, { throttle: 0, steer: 0 }, STEP);
   assert.equal(k.y, 0);
 });
 
@@ -282,8 +285,8 @@ arena('from the lower court, only the small side triangles can be climbed in rev
         for (const throttle of [-1, 1]) {
           const yaw = Math.atan2((X - x) * s * throttle, (Z - z) * d * throttle);
           const k = newKart(x * s * W, 0, z * d * W, yaw);
-          for (let i = 0; i < 125; i++) {
-            stepKart(k, { throttle, steer: 0 }, 1 / 60);
+          for (let i = 0; i < stepsIn(2.08); i++) {
+            stepKart(k, { throttle, steer: 0 }, STEP);
             assert.ok(!blocked(k.x, k.z, k.y), JSON.stringify(k));
             if (Math.hypot(k.x - X * s * W, k.z - Z * d * W) < 0.35) break;
           }
@@ -302,16 +305,18 @@ arena('the nose stops at the flag platform and rolling off its edge never jerks 
   const nose = (k) => [k.x + Math.sin(k.yaw) * 2.1, k.z + Math.cos(k.yaw) * 2.1];
   for (const [x, z, yaw] of [[41, 0, Math.PI / 2], [53, 14, Math.PI * 0.75], [62, 3, Math.PI / 2]]) {
     const k = newKart(x * W, x === 62 ? FLAG_HEIGHT * W : 0, z * W, yaw);
-    for (let i = 0; i < 120; i++) stepKart(k, { throttle: 1, steer: 0 }, 1 / 60);
+    for (let i = 0; i < stepsIn(2); i++) stepKart(k, { throttle: 1, steer: 0 }, STEP);
     const [nx, nz] = nose(k);
     assert.equal(solidAt(nx, k.y + 1.1, nz), false, `${x},${z}`);
   }
+  // Let go of the throttle after anything up to a second, in every direction
   for (let coast = 8; coast < 60; coast += 2) for (let a = 0; a < 6.28; a += 0.3) {
     const k = newKart(55 * W, FLAG_HEIGHT * W, 0, a);
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < stepsIn(2.5); i++) {
       const { x, z, vx, vz } = k;
-      stepKart(k, { throttle: i < coast ? 1 : 0, steer: 0 }, 1 / 60);
-      assert.ok(Math.hypot(k.x - x, k.z - z) < Math.max(Math.hypot(vx, vz), Math.hypot(k.vx, k.vz)) / 60 + 0.45);
+      stepKart(k, { throttle: i < stepsIn(coast / 60) ? 1 : 0, steer: 0 }, STEP);
+      // Its own speed, plus being eased off the edge at 27 units a second
+      assert.ok(Math.hypot(k.x - x, k.z - z) < (Math.max(Math.hypot(vx, vz), Math.hypot(k.vx, k.vz)) + 27) * STEP);
     }
   }
 });

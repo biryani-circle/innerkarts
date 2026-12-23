@@ -1,4 +1,5 @@
-// Live numbers for the super user: is it the screen, the connection or the server?
+// Live numbers: is it the screen, the connection or the server?
+// Every player may see FPS and ping; the super user gets the full panel.
 const WINDOW = 3000; // ms that the numbers cover
 const LATE = 50; // an update this much later than the quickest one counts as late
 
@@ -41,10 +42,11 @@ export class Stats {
   }
 }
 
-// The likeliest reason for a kart that does not move evenly
-export function verdict(s) {
+// The likeliest reason for a kart that does not move evenly.
+// tick: ms between two server steps. A step that takes most of it leaves no room to spare.
+export function verdict(s, tick = 1000 / 128) {
   if (s.silence > 400) return ['bad', 'Connection stalled'];
-  if (s.server > 25) return ['bad', 'Server too slow'];
+  if (s.server > 0.75 * tick) return ['bad', 'Server too slow'];
   if (s.late > 5 || s.jitter > 25) return ['bad', 'Unsteady connection'];
   if (s.fps && s.fps < 30) return ['bad', 'Low FPS'];
   if (s.ping > 200) return ['fair', 'Far from the server'];
@@ -68,4 +70,14 @@ export function rows(s, more = {}) {
     ['Draw calls', String(more.calls ?? 0)],
     ['Resolution', Math.round((more.pixels ?? 1) * 100) + '%'],
   ];
+}
+
+// The two numbers for the small display, and how good the ping is
+export function meter(s) {
+  const whole = (v) => String(Math.min(999, Math.round(v))); // three digits at most: the display has room for no more
+  return {
+    fps: whole(s.fps),
+    ping: s.ping === null ? '–' : whole(s.ping),
+    level: s.ping === null ? '' : s.ping > 200 ? 'bad' : s.ping > 100 ? 'fair' : 'good',
+  };
 }

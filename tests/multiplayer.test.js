@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, WEAPON_LIST, lobPreview, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath } from '../shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, lobArch, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 
 // Two human protocol endpoints on one match clock. Use an empty straight
@@ -571,17 +571,21 @@ test('straight shots never leave the line of the nose, on ramps, over edges or w
   }
 });
 
-test('the aim follows the real throw over any ground, bends down and stops short of the landing', { skip: ARENA !== 'showdown' }, () => {
-  const karts = [newKart(95, 0, 35, Math.PI / 2), newKart(95, 0, 0, Math.PI / 2), newKart(150, 8.16, 0, -Math.PI / 2), newKart(55, groundAt(55, 24.5, 20), 24.5, Math.PI / 2), newKart(55, groundAt(55, 24.5, 20), 24.5, -Math.PI / 2)];
-  for (const k of karts) {
-    for (let i = 0; i < 60; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60);
-    for (let power = 0; power <= 1; power += 0.1) {
-      const real = lobPath(k, power), seen = lobPreview(k, power), off = (p) => (p[0] - k.x) * Math.cos(k.yaw) - (p[2] - k.z) * Math.sin(k.yaw);
-      seen.forEach((p, i) => assert.deepEqual(p, real[i]));
-      assert.ok(seen.every((p) => Math.abs(off(p)) < 1e-6), 'no bend to the side');
-      assert.ok(seen.length >= real.length * 0.5 && seen.length <= Math.ceil(real.length * 0.92), `${seen.length} of ${real.length}`);
+test('the aim is a small straight arch by the kart that grows evenly whatever is ahead', () => {
+  for (const pose of [{}, { pitch: -0.35 }, { pitch: 0.35 }, { roll: 0.3 }, { y: 40 }, { x: 150, z: 0 }]) for (const yaw of [0, 1, Math.PI / 2, -2.4]) {
+    const k = { x: 95, y: 0, z: 35, yaw, pitch: 0, roll: 0, vx: 9, vz: -4, ...pose }, sizes = [];
+    for (let i = 0; i <= 10; i++) {
+      const pts = lobArch(k, i / 10), top = Math.max(...pts.map((p) => p[1])), end = pts.at(-1);
+      for (const [x, , z] of pts) assert.ok(Math.abs((x - k.x) * Math.cos(yaw) - (z - k.z) * Math.sin(yaw)) < 1e-9, 'no bend to the side');
+      if (!k.pitch) {
+        assert.ok(top > pts[0][1] + 3 && top > end[1] + 2.5, 'up, over and down');
+        assert.ok(end[1] - k.y > 2 && end[1] - k.y < 3, 'ends just above the kart');
+      }
+      sizes.push(Math.hypot(end[0] - k.x, end[1] - k.y, end[2] - k.z));
+      assert.ok(sizes[i] < 13, 'stays near the kart');
     }
-    if (k.y < 1) { const p = lobPreview(k, 0.3); assert.ok(p.at(-1)[1] < Math.max(...p.map((q) => q[1])) - 1, 'already on its way down'); }
+    const steps = sizes.slice(1).map((v, i) => v - sizes[i]);
+    assert.ok(Math.min(...steps) > 0.4 && Math.max(...steps) - Math.min(...steps) < 0.1, 'an even pace');
   }
 });
 
@@ -663,7 +667,7 @@ test('an Airstrike shows every landing spot in advance, covers its circle and ne
     const e = game.events.findLast((e) => e.k === 'strike'), spots = structuredClone(e.d);
     assert.equal(spots.length, STRIKE.rockets);
     assert.ok(spots.every((d) => Math.hypot(d[0] - x - 10, d[2] - z) <= STRIKE.radius && d[3] >= now() + STRIKE.delayMs - 1));
-    assert.ok(Math.abs(spots.at(-1)[3] - spots[0][3] - 2000) < 2);
+    assert.ok(Math.abs(spots.at(-1)[3] - spots[0][3] - 1500) < 2);
     Object.assign(blue, { alive: true, hp: 100, shieldUntil: 0 });
     const hp = red.hp;
     let last = 100;

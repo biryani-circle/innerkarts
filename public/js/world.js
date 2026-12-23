@@ -387,19 +387,24 @@ function glowCard(width, length, z = 0, material = GLOW_MATERIAL) {
   m.position.z = z;
   return m;
 }
-const AIM_STEPS = 64;
-const AIM_LEAN = 4; // how far the camera moves to the right during a lob
+const AIM_STEPS = 48; // as many as lobArch has
+const AIM_HALF = 1.7; // half the width of the arrowhead
 const AIM_MATERIAL = new THREE.ShaderMaterial({
-  transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+  side: THREE.DoubleSide, toneMapped: false,
   uniforms: { t: { value: 0 }, len: { value: 1 }, tint: { value: new THREE.Color(0xffffff) } },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4( position, 1.0 ); }',
-  // Arrowheads that run along the throw and fade out at the end
+  // One hooked arrow: a thin stem up and over, then a wide head pointing down. From behind, the way
+  // up covers the way down, so the head is wider than the stem and shows on both sides of it.
   fragmentShader: `uniform float t; uniform float len; uniform vec3 tint; varying vec2 vUv;
     void main() {
-      float side = abs( vUv.y * 2.0 - 1.0 ), at = fract( ( vUv.x + side * 1.1 - t * 6.0 ) / 2.2 );
-      float arrow = smoothstep( 0.4, 0.46, at ) * smoothstep( 0.98, 0.92, at ) * smoothstep( 1.0, 0.88, side );
-      float ends = smoothstep( 0.0, 1.5, vUv.x ) * smoothstep( 1.0, 0.9, vUv.x / len );
-      gl_FragColor = vec4( mix( tint, vec3( 1.0 ), smoothstep( 0.8, 0.95, at ) * 0.5 ), arrow * ends * 0.95 );
+      float side = abs( vUv.y * 2.0 - 1.0 ), along = vUv.x / len;
+      float left = len - vUv.x, half_ = left > 3.2 ? 0.3 : left / 3.2;
+      if ( side > half_ ) discard;
+      float at = fract( ( vUv.x + side * 1.6 - t * 6.0 ) / 1.7 );
+      float arrow = left > 3.2 ? smoothstep( 0.45, 0.5, at ) * smoothstep( 1.0, 0.95, at ) * smoothstep( 0.25, 0.22, side ) : 0.0;
+      arrow = max( arrow, left > 3.2 ? 0.0 : smoothstep( half_ - 0.14, half_ - 0.1, side ) );
+      vec3 band = tint * mix( 0.8, 1.0, smoothstep( 0.0, 0.45, along ) ) * mix( 1.0, 0.8, smoothstep( 0.5, 0.75, along ) );
+      gl_FragColor = vec4( mix( band, vec3( 1.0 ), arrow * 0.85 ), 1.0 );
       #include <colorspace_fragment>
     }`,
 });
@@ -511,7 +516,6 @@ export class World {
     this.wrecks = [];
     this.duck = 0;
     this.camY = null;
-    this.lean = 0;
     this.camGoal = new THREE.Vector3();
     this.camLook = new THREE.Vector3();
     this.captureHint = null; // set while the local driver carries a flag
@@ -1469,64 +1473,23 @@ export class World {
   // Throw preview: a ribbon facing the camera, spaced evenly along the shared lob path
   // paths: one for each ball, the furthest last
   // land: show the area an Airstrike will cover
-  setAimArc(points, land = false, dt = 0) {
-    this.aimLand(land && points, dt);
-    if (!points || points.length < 2) { this.aimArc.visible = false; return; }
-    const long = [0];
-    for (let i = 1; i < points.length; i++) {
-      const [x, y, z] = points[i], [X, Y, Z] = points[i - 1];
-      long.push(long[i - 1] + Math.hypot(x - X, y - Y, z - Z));
-    }
-    const total = long.at(-1), p = new THREE.Vector3(), q = new THREE.Vector3(), side = new THREE.Vector3(), eye = this.camera.position;
-    const at = (d, out) => {
-      let i = 1;
-      while (i < points.length - 1 && long[i] < d) i++;
-      const f = Math.min(1, Math.max(0, (d - long[i - 1]) / (long[i] - long[i - 1] || 1)));
-      return out.fromArray(points[i - 1]).lerp(q.fromArray(points[i]), f);
-    };
-    const { position, uv } = this.aimArc.geometry.attributes, next = new THREE.Vector3();
-    // Arrows are spaced by how long the path looks from here, so far ones do not bunch up
-    let seen = 0;
-    for (let i = 0; i <= AIM_STEPS; i++) {
-      const d = total * i / AIM_STEPS;
-      at(d, p);
-      at(Math.min(total, d + 0.4), next).sub(at(Math.max(0, d - 0.4), side));
-      const away = p.distanceTo(eye);
-      side.copy(eye).sub(p).cross(next.normalize());
-      if (i) seen += side.length() / away * (total / AIM_STEPS) * 32 / away;
-      side.normalize().multiplyScalar(0.3 + 0.022 * away);
-      position.setXYZ(i * 2, p.x + side.x, p.y + side.y, p.z + side.z);
-      position.setXYZ(i * 2 + 1, p.x - side.x, p.y - side.y, p.z - side.z);
-      uv.setXY(i * 2, seen, 0);
-      uv.setXY(i * 2 + 1, seen, 1);
-    }
+  // The arrow lies on the arch, level from side to side so it never looks bent
+  setAimArc(points, yaw = 0, landing = null, dt = 0) {
+    this.aimLand(landing, dt);
+    if (!points) { this.aimArc.visible = false; return; }
+    const { position, uv } = this.aimArc.geometry.attributes, sx = Math.cos(yaw) * AIM_HALF, sz = -Math.sin(yaw) * AIM_HALF;
+    let run = 0;
+    points.forEach(([x, y, z], i) => {
+      if (i) run += Math.hypot(x - points[i - 1][0], y - points[i - 1][1], z - points[i - 1][2]);
+      position.setXYZ(i * 2, x + sx, y, z + sz);
+      position.setXYZ(i * 2 + 1, x - sx, y, z - sz);
+      uv.setXY(i * 2, run, 0);
+      uv.setXY(i * 2 + 1, run, 1);
+    });
     position.needsUpdate = uv.needsUpdate = true;
-    AIM_MATERIAL.uniforms.tint.value.setHex(land ? RED : 0xffe066);
-    AIM_MATERIAL.uniforms.len.value = seen;
+    AIM_MATERIAL.uniforms.tint.value.setHex(landing ? RED : 0xffb300);
+    AIM_MATERIAL.uniforms.len.value = run;
     this.aimArc.visible = true;
-  }
-
-  // Red shape that lies on whatever ground is below it, seen from the sky.
-  groundPatch(x, y, z, r, R, opacity, rows = 1, around = 72) {
-    const pos = [], idx = [];
-    for (let j = 0; j <= rows; j++) for (let i = 0; i <= around; i++) {
-      const a = (i / around) * Math.PI * 2, d = r + (R - r) * j / rows, X = x + Math.cos(a) * d, Z = z + Math.sin(a) * d;
-      const g = groundAt(X, Z, 200);
-      pos.push(X, (g > -Infinity ? g : y) + 0.17, Z);
-    }
-    // Nothing is painted down a cliff, only on ground a kart can stand on
-    const level = (...v) => { const h = v.map((i) => pos[i * 3 + 1]); if (Math.max(...h) - Math.min(...h) < 1.2) idx.push(...v); };
-    for (let j = 0; j < rows; j++) for (let i = 0; i < around; i++) {
-      const k = j * (around + 1) + i;
-      level(k, k + around + 1, k + 1);
-      level(k + 1, k + around + 1, k + around + 2);
-    }
-    const geo = new THREE.BufferGeometry().setIndex(idx);
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: RED, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
-      polygonOffset: true, polygonOffsetFactor: -3 }));
-    this.scene.add(m);
-    return m;
   }
 
   aimLand(points, dt) {
@@ -2013,8 +1976,6 @@ export class World {
       if (this.camY === null || Math.abs(focus.y - this.camY) > 5) this.camY = focus.y;
       this.camY += (focus.y - this.camY) * (1 - Math.exp(-dt * 16));
       const fy = this.camY;
-      // From straight behind, a throw's way up hides its way down. Lean out to the side while aiming.
-      this.lean += ((this.aimArc.visible ? AIM_LEAN : 0) - this.lean) * (1 - Math.exp(-dt * 9));
       const back = reference?.back ?? 9.5;
       let up = reference?.up ?? 4.3;
       // Duck below a roof, starting just before the kart drives under it
@@ -2038,14 +1999,6 @@ export class World {
       if (reference || !this.camReady) { cam.position.copy(desired); this.camReady = true; }
       else cam.position.lerp(desired, Math.min(1, dt * 8));
       const look = this.camLook.set(focus.x + Math.sin(this.camYaw) * 5, fy + (reference?.aimHeight ?? 1.4), focus.z + Math.cos(this.camYaw) * 5);
-      if (Math.abs(this.lean) > 0.01) {
-        const rx = -Math.cos(this.camYaw), rz = Math.sin(this.camYaw);
-        let out = this.lean;
-        while (out > 0.2 && solidAt(cam.position.x + rx * (out + 0.5), cam.position.y, cam.position.z + rz * (out + 0.5))) out -= 0.4;
-        this.lean = Math.max(0, out);
-        cam.position.x += rx * this.lean; cam.position.z += rz * this.lean;
-        look.x += rx * this.lean; look.z += rz * this.lean;
-      }
       if (this.shake > 0) {
         // A quick sway that fades out, the same at any frame rate
         const kick = this.shakeOn ? this.shake * this.shake * 0.6 : 0;

@@ -74,7 +74,7 @@ export const GUN = { rate: 50, range: 32, power: 84.3 };
 export const SENTRY = { lifeMs: 10000, startMs: 500, height: 2.6 };
 // Rockets rain on a circle with twice the area of the marked ring around a flag (radius 9).
 // Three hits wreck a kart.
-export const STRIKE = { radius: 9 * Math.SQRT2, delayMs: 600, ms: 2000, rockets: 30, fallMs: 550, dmg: 37, blast: 4.5, rings: [[4.5, 37]], fromBody: true, kick: 4, silent: true };
+export const STRIKE = { radius: 9 * Math.SQRT2, delayMs: 350, ms: 1500, rockets: 30, fallMs: 350, dmg: 37, blast: 4.5, rings: [[4.5, 37]], fromBody: true, kick: 4, silent: true };
 export const PROJ_KINDS = Object.keys(PROJ);
 
 // Aiming sweeps the whole range in this time. It starts gently, so short throws are easy to place.
@@ -185,13 +185,18 @@ export function lobPath(k, power) {
   return pts;
 }
 
-// The part of a throw shown while aiming: the real path, over the top and well into the way down,
-// but short of the landing. A wall or platform in the way cuts it off where the ball would hit.
-// It never shows less because the ground ahead is higher, so the range grows at an even pace.
-export function lobPreview(k, power) {
-  const pts = lobPath(k, power), nominal = lobTime(power) * 240;
-  const end = Math.min(pts.length * 0.92, Math.max(nominal, Math.min(pts.length, nominal * 1.6)) * 0.8);
-  return pts.slice(0, Math.max(2, Math.ceil(end)));
+// The guide shown while aiming: a small arch right in front of the kart, in the plane of its nose.
+// It goes up, over and down to just above the kart. Only the pose and the charge shape it. The
+// ground ahead never does, so it grows at an even pace whatever the throw is aimed at.
+const ARCH = { reach: [4, 10], rise: [4, 6.2], end: 2.4 };
+export function lobArch(k, power, steps = 48) {
+  const { f, u } = kartFrame({ yaw: k.yaw, pitch: k.pitch }), pts = [];
+  const mix = ([a, b]) => a + (b - a) * power, reach = mix(ARCH.reach), rise = mix(ARCH.rise);
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps, ahead = LOB_AHEAD + reach * t, up = LOB_UP + (ARCH.end - LOB_UP) * t + 4 * rise * t * (1 - t);
+    pts.push([k.x + f.x * ahead + u.x * up, k.y - (k.dip || 0) + f.y * ahead + u.y * up, k.z + f.z * ahead + u.z * up]);
+  }
+  return pts;
 }
 
 export const SEQ = {

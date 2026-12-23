@@ -15,13 +15,8 @@ Their files are `sim/tests/golden/<suite>-<arena>.json`. The list of them is
 
 ## Recorded from
 
-**Commit `5d753f9`**, the last one that has the Node server.
-
-This is the one place that names it. If the commit that deletes `server/*.js` does not
-follow `5d753f9` directly, put the commit before the deletion here instead: that one has
-both the Node server and this directory, so the commands below work in it as they stand.
-(`5d753f9` itself is older than this directory. There the same recorders are in
-`tools/export/golden/` and `node tools/export-golden.mjs --check` checks them.)
+**Commit `c9b4bcb`**, the last one that has the Node server. It has both `server/*.js` and
+this directory, so the commands below work in it as they stand.
 
 ## What is frozen
 

@@ -160,7 +160,7 @@ The Lob-Grenuke and Cannonballs deal damage in three rings, measured from the ka
 
 The Nuke has no steps. It kills up to 3 units from the body, then fades to 45 damage at 7.7 units and 10 at 13. Height counts half, and the blast climbs walls: hit the side of the flag platform from below to hurt karts near its edge, even behind a rail.
 
-All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. While you aim, a small arched arrow in front of the kart shows the direction and grows with the charge, at the same pace whatever is ahead. Only the Airstrike marks its landing.
+All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. While you aim, a curved arrow follows the first half of the throw and stops at the top of its arc. Expect the landing about as far again. It grows at the same pace whatever is ahead. Only the Airstrike marks its landing.
 
 Karts tilt with ramps, and every shot leaves along the tilted kart. Stop with up to half the kart over an edge and it balances there, nose down, for an angled shot. Arrive too fast and its weight carries it over. The nose alone sets the direction: straight shots never bend, so one fired nose down hits the ground ahead. Shots keep the forward speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
 

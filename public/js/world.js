@@ -387,24 +387,23 @@ function glowCard(width, length, z = 0, material = GLOW_MATERIAL) {
   m.position.z = z;
   return m;
 }
-const AIM_STEPS = 48; // as many as lobArch has
-const AIM_HALF = 1.7; // half the width of the arrowhead
+const AIM_STEPS = 48; // as many as lobPreview has
+const AIM_HALF = 1.6; // half the width of the arrowhead
 const AIM_MATERIAL = new THREE.ShaderMaterial({
   side: THREE.DoubleSide, toneMapped: false,
   uniforms: { t: { value: 0 }, len: { value: 1 }, tint: { value: new THREE.Color(0xffffff) } },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4( position, 1.0 ); }',
-  // One hooked arrow: a thin stem up and over, then a wide head pointing down. From behind, the way
-  // up covers the way down, so the head is wider than the stem and shows on both sides of it.
+  // A stem with arrows running along it, then a wide head. The arrows all have one real size and
+  // the path brightens as it goes, so they visibly tip over and flatten where the throw levels off.
   fragmentShader: `uniform float t; uniform float len; uniform vec3 tint; varying vec2 vUv;
     void main() {
-      float side = abs( vUv.y * 2.0 - 1.0 ), along = vUv.x / len;
-      float left = len - vUv.x, half_ = left > 3.2 ? 0.3 : left / 3.2;
-      if ( side > half_ ) discard;
-      float at = fract( ( vUv.x + side * 1.6 - t * 6.0 ) / 1.7 );
-      float arrow = left > 3.2 ? smoothstep( 0.45, 0.5, at ) * smoothstep( 1.0, 0.95, at ) * smoothstep( 0.25, 0.22, side ) : 0.0;
-      arrow = max( arrow, left > 3.2 ? 0.0 : smoothstep( half_ - 0.14, half_ - 0.1, side ) );
-      vec3 band = tint * mix( 0.8, 1.0, smoothstep( 0.0, 0.45, along ) ) * mix( 1.0, 0.8, smoothstep( 0.5, 0.75, along ) );
-      gl_FragColor = vec4( mix( band, vec3( 1.0 ), arrow * 0.85 ), 1.0 );
+      float side = abs( vUv.y * 2.0 - 1.0 ), left = len - vUv.x, tip = clamp( len * 0.25, 2.4, 9.0 ), gap = 2.4;
+      bool head = left < tip;
+      float edge = head ? left / tip : 0.45;
+      if ( side > edge ) discard;
+      float at = fract( ( vUv.x + side * gap * 0.9 ) / gap - t * 2.5 );
+      float arrow = head ? 0.0 : smoothstep( 0.45, 0.5, at ) * smoothstep( 1.0, 0.95, at ) * smoothstep( 0.36, 0.32, side );
+      gl_FragColor = vec4( mix( tint * mix( 0.6, 1.05, smoothstep( 0.0, 0.7, vUv.x / len ) ), vec3( 1.0 ), arrow * 0.85 ), 1.0 );
       #include <colorspace_fragment>
     }`,
 });
@@ -1470,26 +1469,52 @@ export class World {
     for (const [s, g] of this.shots) if (!seen.has(s)) { this.scene.remove(g); this.shots.delete(s); }
   }
 
-  // Throw preview: a ribbon facing the camera, spaced evenly along the shared lob path
-  // paths: one for each ball, the furthest last
-  // land: show the area an Airstrike will cover
-  // The arrow lies on the arch, level from side to side so it never looks bent
-  setAimArc(points, yaw = 0, landing = null, dt = 0) {
-    this.aimLand(landing, dt);
-    if (!points) { this.aimArc.visible = false; return; }
-    const { position, uv } = this.aimArc.geometry.attributes, sx = Math.cos(yaw) * AIM_HALF, sz = -Math.sin(yaw) * AIM_HALF;
+  // Throw guide: one curved arrow along the given path, facing the camera. It keeps its real width,
+  // so it narrows with distance, and ends in a head.
+  // land: also show the area an Airstrike will cover, around the end of that path
+  setAimArc(points, land = null, dt = 0) {
+    this.aimLand(land, dt);
+    if (!points || points.length < 2) { this.aimArc.visible = false; return; }
+    const { position, uv } = this.aimArc.geometry.attributes, eye = this.camera.position;
+    const p = new THREE.Vector3(), side = new THREE.Vector3(), along = new THREE.Vector3(), last = points.length - 1;
     let run = 0;
-    points.forEach(([x, y, z], i) => {
-      if (i) run += Math.hypot(x - points[i - 1][0], y - points[i - 1][1], z - points[i - 1][2]);
-      position.setXYZ(i * 2, x + sx, y, z + sz);
-      position.setXYZ(i * 2 + 1, x - sx, y, z - sz);
+    for (let i = 0; i <= last; i++) {
+      p.fromArray(points[i]);
+      along.fromArray(points[Math.min(last, i + 1)]).sub(side.fromArray(points[Math.max(0, i - 1)]));
+      if (i) run += Math.hypot(...points[i].map((v, a) => v - points[i - 1][a]));
+      side.copy(eye).sub(p).cross(along).normalize().multiplyScalar(AIM_HALF);
+      position.setXYZ(i * 2, p.x + side.x, p.y + side.y, p.z + side.z);
+      position.setXYZ(i * 2 + 1, p.x - side.x, p.y - side.y, p.z - side.z);
       uv.setXY(i * 2, run, 0);
       uv.setXY(i * 2 + 1, run, 1);
-    });
+    }
     position.needsUpdate = uv.needsUpdate = true;
-    AIM_MATERIAL.uniforms.tint.value.setHex(landing ? RED : 0xffb300);
+    AIM_MATERIAL.uniforms.tint.value.setHex(land ? RED : 0xffb300);
     AIM_MATERIAL.uniforms.len.value = run;
     this.aimArc.visible = true;
+  }
+
+  // Red shape that lies on whatever ground is below it, seen from the sky.
+  groundPatch(x, y, z, r, R, opacity, rows = 1, around = 72) {
+    const pos = [], idx = [];
+    for (let j = 0; j <= rows; j++) for (let i = 0; i <= around; i++) {
+      const a = (i / around) * Math.PI * 2, d = r + (R - r) * j / rows, X = x + Math.cos(a) * d, Z = z + Math.sin(a) * d;
+      const g = groundAt(X, Z, 200);
+      pos.push(X, (g > -Infinity ? g : y) + 0.17, Z);
+    }
+    // Nothing is painted down a cliff, only on ground a kart can stand on
+    const level = (...v) => { const h = v.map((i) => pos[i * 3 + 1]); if (Math.max(...h) - Math.min(...h) < 1.2) idx.push(...v); };
+    for (let j = 0; j < rows; j++) for (let i = 0; i < around; i++) {
+      const k = j * (around + 1) + i;
+      level(k, k + around + 1, k + 1);
+      level(k + 1, k + around + 1, k + around + 2);
+    }
+    const geo = new THREE.BufferGeometry().setIndex(idx);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: RED, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+      polygonOffset: true, polygonOffsetFactor: -3 }));
+    this.scene.add(m);
+    return m;
   }
 
   aimLand(points, dt) {

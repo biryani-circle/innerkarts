@@ -185,16 +185,14 @@ export function lobPath(k, power) {
   return pts;
 }
 
-// The guide shown while aiming: a small arch right in front of the kart, in the plane of its nose.
-// It goes up, over and down to just above the kart. Only the pose and the charge shape it. The
-// ground ahead never does, so it grows at an even pace whatever the throw is aimed at.
-const ARCH = { reach: [4, 10], rise: [4, 6.2], end: 2.4 };
-export function lobArch(k, power, steps = 48) {
-  const { f, u } = kartFrame({ yaw: k.yaw, pitch: k.pitch }), pts = [];
-  const mix = ([a, b]) => a + (b - a) * power, reach = mix(ARCH.reach), rise = mix(ARCH.rise);
+// The guide shown while aiming: the first half of the real throw, from the muzzle to the top of its
+// arc, where it flies level. The landing is about as far again. The ground ahead never cuts it, so
+// it grows at an even pace whatever the throw is aimed at.
+export function lobPreview(k, power, steps = 48) {
+  const s = lobLaunch(k, power), end = Math.max(s.vy / LOB_GRAVITY, lobTime(power) * 0.35), pts = [];
   for (let i = 0; i <= steps; i++) {
-    const t = i / steps, ahead = LOB_AHEAD + reach * t, up = LOB_UP + (ARCH.end - LOB_UP) * t + 4 * rise * t * (1 - t);
-    pts.push([k.x + f.x * ahead + u.x * up, k.y - (k.dip || 0) + f.y * ahead + u.y * up, k.z + f.z * ahead + u.z * up]);
+    const t = end * i / steps;
+    pts.push([s.x + s.vx * t, s.y + s.vy * t - LOB_GRAVITY * t * t / 2, s.z + s.vz * t]);
   }
   return pts;
 }

@@ -1,9 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, WEAPON_LIST, lobArch, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath } from '../shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, lobPreview, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 
 // Two human protocol endpoints on one match clock. Use an empty straight
@@ -571,22 +572,38 @@ test('straight shots never leave the line of the nose, on ramps, over edges or w
   }
 });
 
-test('the aim is a small straight arch by the kart that grows evenly whatever is ahead', () => {
-  for (const pose of [{}, { pitch: -0.35 }, { pitch: 0.35 }, { roll: 0.3 }, { y: 40 }, { x: 150, z: 0 }]) for (const yaw of [0, 1, Math.PI / 2, -2.4]) {
-    const k = { x: 95, y: 0, z: 35, yaw, pitch: 0, roll: 0, vx: 9, vz: -4, ...pose }, sizes = [];
+test('the aim follows the real throw to the top of its arc, straight, and grows evenly whatever is ahead', () => {
+  const free = { x: 95, y: 500, z: 35, yaw: Math.PI / 2, pitch: 0, roll: 0, vx: 0, vz: 0 }; // nothing up here to hit
+  for (const pose of [{}, { pitch: -0.35 }, { pitch: 0.3 }, { roll: 0.3 }, { vx: 9, vz: -4 }]) for (const yaw of [0, 1, Math.PI / 2, -2.4]) {
+    const k = { ...free, yaw, ...pose }, sizes = [];
     for (let i = 0; i <= 10; i++) {
-      const pts = lobArch(k, i / 10), top = Math.max(...pts.map((p) => p[1])), end = pts.at(-1);
-      for (const [x, , z] of pts) assert.ok(Math.abs((x - k.x) * Math.cos(yaw) - (z - k.z) * Math.sin(yaw)) < 1e-9, 'no bend to the side');
-      if (!k.pitch) {
-        assert.ok(top > pts[0][1] + 3 && top > end[1] + 2.5, 'up, over and down');
-        assert.ok(end[1] - k.y > 2 && end[1] - k.y < 3, 'ends just above the kart');
+      const pts = lobPreview(k, i / 10), real = lobPath(k, i / 10), end = pts.at(-1), slant = pts[0][0] * Math.cos(yaw) - pts[0][2] * Math.sin(yaw);
+      for (const p of pts) {
+        assert.ok(Math.abs(p[0] * Math.cos(yaw) - p[2] * Math.sin(yaw) - slant) < 1e-9, 'no bend to the side');
+        assert.ok(real.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < 0.35), 'on the real path');
       }
-      sizes.push(Math.hypot(end[0] - k.x, end[1] - k.y, end[2] - k.z));
-      assert.ok(sizes[i] < 13, 'stays near the kart');
+      if (!k.pitch) {
+        assert.ok(Math.abs(end[1] - pts.at(-2)[1]) < 0.05 && end[1] === Math.max(...pts.map((p) => p[1])), 'ends level at the top');
+        if (!k.vx) { const share = Math.hypot(end[0] - k.x, end[2] - k.z) / lobRange(i / 10); assert.ok(share > 0.4 && share < 0.65, `half way: ${share}`); }
+      }
+      sizes.push(Math.hypot(end[0] - k.x, end[2] - k.z));
     }
-    const steps = sizes.slice(1).map((v, i) => v - sizes[i]);
-    assert.ok(Math.min(...steps) > 0.4 && Math.max(...steps) - Math.min(...steps) < 0.1, 'an even pace');
+    assert.ok(sizes.every((v, i) => !i || v > sizes[i - 1] + 1), 'always growing');
+    for (const at of [{ x: 100, z: 12, y: 0 }, { x: 150, z: 0, y: 8 }]) { // under the platform's wall, and on top of it
+      const here = lobPreview({ ...k, ...at }, 0.6), there = lobPreview(k, 0.6);
+      here.forEach((p, i) => assert.ok(Math.abs(p[0] - at.x - there[i][0] + k.x) + Math.abs(p[1] - at.y - there[i][1] + k.y) < 1e-6));
+    }
   }
+});
+
+test('the game world only calls methods it has', () => {
+  const code = readFileSync(new URL('../public/js/world.js', import.meta.url), 'utf8'), body = code.slice(code.indexOf('export class World {'));
+  const has = new Set([...body.matchAll(/^  (?:async |get |set )?(\w+)\(.*\{/gm)].map((m) => m[1])), set = new Set([...body.matchAll(/this\.(\w+)\s*=[^=]/g)].map((m) => m[1]));
+  const missing = [...body.matchAll(/this\.(\w+)\(/g)].map((m) => m[1]).filter((n) => !has.has(n) && !set.has(n));
+  assert.deepEqual([...new Set(missing)], []);
+  const main = readFileSync(new URL('../public/js/main.js', import.meta.url), 'utf8');
+  const asked = [...main.matchAll(/\bworld\.(\w+)\(/g)].map((m) => m[1]).filter((n) => !has.has(n) && !set.has(n));
+  assert.deepEqual([...new Set(asked)], []);
 });
 
 test('only a super user with the password can take any weapon', (t) => {

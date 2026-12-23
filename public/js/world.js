@@ -387,17 +387,17 @@ function glowCard(width, length, z = 0, material = GLOW_MATERIAL) {
   m.position.z = z;
   return m;
 }
-const AIM_STEPS = 48;
+const AIM_STEPS = 64;
 const AIM_MATERIAL = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
   uniforms: { t: { value: 0 }, len: { value: 1 }, tint: { value: new THREE.Color(0xffffff) } },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4( position, 1.0 ); }',
-  // Arrowheads that run along the throw and fade out before they give the landing away
+  // Arrowheads that run along the throw and fade out at the end
   fragmentShader: `uniform float t; uniform float len; uniform vec3 tint; varying vec2 vUv;
     void main() {
-      float side = abs( vUv.y * 2.0 - 1.0 ), at = fract( ( vUv.x + side * 1.1 - t * 9.0 ) / 2.6 );
+      float side = abs( vUv.y * 2.0 - 1.0 ), at = fract( ( vUv.x + side * 1.1 - t * 6.0 ) / 2.2 );
       float arrow = smoothstep( 0.4, 0.46, at ) * smoothstep( 0.98, 0.92, at ) * smoothstep( 1.0, 0.88, side );
-      float ends = smoothstep( 0.0, 1.5, vUv.x ) * smoothstep( 1.0, 0.6, vUv.x / len );
+      float ends = smoothstep( 0.0, 1.5, vUv.x ) * smoothstep( 1.0, 0.8, vUv.x / len );
       gl_FragColor = vec4( mix( tint, vec3( 1.0 ), smoothstep( 0.8, 0.95, at ) * 0.5 ), arrow * ends * 0.95 );
       #include <colorspace_fragment>
     }`,
@@ -545,6 +545,12 @@ export class World {
     this.aimArc.visible = false;
     this.scene.add(this.aimArc);
     this.strikes = [];
+    const spot = (r, R, opacity) => new THREE.Mesh(new THREE.RingGeometry(r, R, 96).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: RED, transparent: true, opacity, depthWrite: false, depthTest: false, side: THREE.DoubleSide, toneMapped: false }));
+    this.aimSpot = new THREE.Group().add(spot(STRIKE.radius - 0.55, STRIKE.radius, 0.95), spot(0.01, STRIKE.radius - 0.55, 0.16), spot(0.01, 0.8, 0.95));
+    this.aimSpot.visible = false;
+    this.aimAt = new THREE.Vector3();
+    this.scene.add(this.aimSpot);
     this.armLen = 1;
     this.particles = new Particles(this.scene, 900);
     // Each skid quad starts at the previous tire edge, so both sides of a
@@ -1460,7 +1466,9 @@ export class World {
 
   // Throw preview: a ribbon facing the camera, spaced evenly along the shared lob path
   // paths: one for each ball, the furthest last
-  setAimArc(points, strike = false) {
+  // land: show the area an Airstrike will cover
+  setAimArc(points, land = false, dt = 0) {
+    this.aimLand(land && points, dt);
     if (!points || points.length < 2) { this.aimArc.visible = false; return; }
     const long = [0];
     for (let i = 1; i < points.length; i++) {
@@ -1475,19 +1483,24 @@ export class World {
       return out.fromArray(points[i - 1]).lerp(q.fromArray(points[i]), f);
     };
     const { position, uv } = this.aimArc.geometry.attributes, next = new THREE.Vector3();
+    // Arrows are spaced by how long the path looks from here, so far ones do not bunch up
+    let seen = 0;
     for (let i = 0; i <= AIM_STEPS; i++) {
       const d = total * i / AIM_STEPS;
       at(d, p);
       at(Math.min(total, d + 0.4), next).sub(at(Math.max(0, d - 0.4), side));
-      side.copy(eye).sub(p).cross(next).normalize().multiplyScalar(0.45 + 0.012 * p.distanceTo(eye));
+      const away = p.distanceTo(eye);
+      side.copy(eye).sub(p).cross(next.normalize());
+      if (i) seen += side.length() / away * (total / AIM_STEPS) * 32 / away;
+      side.normalize().multiplyScalar(0.3 + 0.022 * away);
       position.setXYZ(i * 2, p.x + side.x, p.y + side.y, p.z + side.z);
       position.setXYZ(i * 2 + 1, p.x - side.x, p.y - side.y, p.z - side.z);
-      uv.setXY(i * 2, d, 0);
-      uv.setXY(i * 2 + 1, d, 1);
+      uv.setXY(i * 2, seen, 0);
+      uv.setXY(i * 2 + 1, seen, 1);
     }
     position.needsUpdate = uv.needsUpdate = true;
-    AIM_MATERIAL.uniforms.tint.value.setHex(strike ? RED : 0xffe066);
-    AIM_MATERIAL.uniforms.len.value = total;
+    AIM_MATERIAL.uniforms.tint.value.setHex(land ? RED : 0xffe066);
+    AIM_MATERIAL.uniforms.len.value = seen;
     this.aimArc.visible = true;
   }
 
@@ -1512,6 +1525,14 @@ export class World {
       polygonOffset: true, polygonOffsetFactor: -3 }));
     this.scene.add(m);
     return m;
+  }
+
+  aimLand(points, dt) {
+    const m = this.aimSpot, [x, y, z] = points ? points.at(-1) : [], floor = points && y > -10 ? groundAt(x, z, 200) : -Infinity;
+    if (floor === -Infinity) { m.visible = false; return; }
+    // It glides, so a throw that moves up onto a platform does not make it jump
+    m.position.lerp(this.aimAt.set(x, floor + 0.2, z), m.visible ? 1 - Math.exp(-dt * 28) : 1);
+    m.visible = true;
   }
 
   addStrike({ x, y, z, until, d }) {
@@ -1833,7 +1854,7 @@ export class World {
     }
     this.explosion(0, 0, 0, 4, true);
     this.shootRound(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 5));
-    temp.push(this.bullets[0].m, this.muzzles[0].m, this.rings[0].m, this.flashes[0].m, this.aimArc);
+    temp.push(this.bullets[0].m, this.muzzles[0].m, this.rings[0].m, this.flashes[0].m, this.aimArc, this.aimSpot);
     for (const { flag } of Object.values(this.flagObjs)) temp.push(flag);
     const undo = [];
     for (const root of temp) root.traverse((o) => {
@@ -1845,7 +1866,7 @@ export class World {
     this.particles.update(0, this.camera.position);
     this.renderer.render(this.scene, this.camera);
     for (const [o, visible, culled] of undo) { o.visible = visible; o.frustumCulled = culled; }
-    const keep = new Set([this.aimArc, ...Object.values(this.flagObjs).map((f) => f.flag)]);
+    const keep = new Set([this.aimArc, this.aimSpot, ...Object.values(this.flagObjs).map((f) => f.flag)]);
     for (const root of temp) if (!keep.has(root)) this.scene.remove(root);
     while (this.flashes.length) this.freeFlashes.push(this.flashes.pop().m);
     this.freeBullets.push(this.bullets.pop().m);

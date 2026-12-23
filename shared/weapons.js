@@ -36,13 +36,16 @@ export const KART_LENGTH = 4.42;
 // damage: lethal in the middle, about two thirds around it, a fifth out to the edge.
 const RING_DAMAGE = [MAX_HP, 65, 20];
 const blast = (...radii) => ({ blast: radii[2], rings: radii.map((r, i) => [r, RING_DAMAGE[i]]), fromBody: true });
+// The Nuke has no steps. Its damage slides from one [distance, damage] point to the next, and
+// height counts half, so it reaches karts on top of the platform whose wall it hits.
+const NUKE_FALLOFF = [[3, MAX_HP], [7.7, 45], [13.02, 10]];
 
 // Direct hits and area damage are separate. splash is [close, at the blast edge].
 // Speeds and distances use arena units.
 export const PROJ = {
   bullet: { speed: 90, grav: 0, life: 1.39, r: 1.5, dmg: 13, blast: 0 },
-  rocket: { speed: 61.5, grav: 0, life: 5, r: 1.7, dmg: 50, splash: [25, 10], blast: 4.5 },
-  heavy:  { speed: 40.5, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, ...blast(2.5, 5.5, 12.4), wreck: true },
+  rocket: { speed: 58.4, grav: 0, life: 5, r: 1.7, dmg: MAX_HP, splash: [25, 10], blast: 4.5 },
+  heavy:  { speed: 40.5, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, blast: 13.02, falloff: NUKE_FALLOFF, tall: 2, fromBody: true, wreck: true },
   frost:  { speed: 52, grav: 0, life: 1.19, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
   shell:  { grav: LOB_GRAVITY, life: 4, r: 1.8, dmg: MAX_HP, ...blast(1, 3.2, 6.2) },
   sticky: { grav: LOB_GRAVITY, life: 4, r: 1.6, dmg: MAX_HP, ...blast(1.5, 4.6, 9.3), stick: true, wreck: true },
@@ -71,7 +74,7 @@ export const GUN = { rate: 50, range: 32, power: 80.3 };
 export const SENTRY = { lifeMs: 10000, startMs: 500, height: 2.6 };
 // Rockets rain on a circle with twice the area of the marked ring around a flag (radius 9).
 // Three hits wreck a kart.
-export const STRIKE = { radius: 9 * Math.SQRT2, delayMs: 700, ms: 2000, rockets: 20, fallMs: 550, dmg: 34, blast: 4.5, rings: [[4.5, 34]], fromBody: true, kick: 4, silent: true };
+export const STRIKE = { radius: 9 * Math.SQRT2, delayMs: 600, ms: 2000, rockets: 26, fallMs: 550, dmg: 34, blast: 4.5, rings: [[4.5, 34]], fromBody: true, kick: 4, silent: true };
 export const PROJ_KINDS = Object.keys(PROJ);
 
 // Aiming sweeps the whole range in this time. It starts gently, so short throws are easy to place.
@@ -158,15 +161,52 @@ export function hitsTerrain(s, previousY) {
   return solidAt(s.x, s.y, s.z) || s.y <= groundAt(s.x, s.z, previousY);
 }
 
-// The first half of a throw, for aiming. It ignores the ground on purpose: a platform in the
+// Damage of a blast to a kart at distance d, always a whole number.
+export function blastDamage(spec, d) {
+  if (spec.rings) return spec.rings.find(([r]) => d <= r)?.[1] ?? 0;
+  const [near, far] = spec.splash || [], points = spec.falloff || [[2.5, near], [spec.blast, far]];
+  if (d > spec.blast) return 0;
+  const i = points.findIndex(([r]) => d <= r);
+  if (i <= 0) return points[0][1];
+  const [a, A] = points[i - 1], [b, B] = points[i];
+  const damage = Math.round(A + (B - A) * (d - a) / (b - a));
+  return damage === MAX_HP && B < A ? MAX_HP - 1 : damage; // only the lethal core kills outright
+}
+
+// Where a throw flies until it meets the ground.
+export function lobPath(k, power) {
+  const s = lobLaunch(k, power), pts = [];
+  for (let i = 0; i < 1000 && s.y > -20; i++) {
+    pts.push([s.x, s.y, s.z]);
+    const y = s.y;
+    advanceProjectile(s, LOB_GRAVITY, 1 / 240);
+    if (hitsTerrain(s, y)) break;
+  }
+  return pts;
+}
+
+export const AIM_SHARE = 0.75;
+// The first three quarters of a throw, for aiming: over the top and bending down toward the
+// target, without showing the landing. It ignores the ground on purpose: a platform in the
 // way changes neither how fast the range grows nor what the driver sees of it.
 export function lobPreview(k, power, steps = 24) {
   const s = lobLaunch(k, power), pts = [[s.x, s.y, s.z]];
   for (let i = 0; i < steps; i++) {
-    advanceProjectile(s, LOB_GRAVITY, lobTime(power) / 2 / steps);
+    advanceProjectile(s, LOB_GRAVITY, lobTime(power) * AIM_SHARE / steps);
     pts.push([s.x, s.y, s.z]);
   }
   return pts;
+}
+
+// The camera looks along the throw, which would make its arc a straight line on screen. So the
+// drawn arrows bow to the side in proportion to the height, and curve back in toward the target.
+// share: how much of the throw the points cover.
+export function bowed(k, power, pts, share = 1) {
+  const wide = 0.4 * LOB_GRAVITY * lobTime(power) ** 2 / 8;
+  return pts.map(([x, y, z], i) => {
+    const s = i / (pts.length - 1) * share, out = wide * 4 * s * (1 - s);
+    return [x + Math.cos(k.yaw) * out, y, z - Math.sin(k.yaw) * out];
+  });
 }
 
 export const SEQ = {

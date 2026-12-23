@@ -14,7 +14,7 @@ import { FLAG, PHASES, isLive } from '/shared/ctf.js';
 import { newKart, freezeKart, knockKart, ramming, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { bodyDist2, bodiesTouch } from '/shared/surfaces.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, PROJ, SEQ, chargePower, volleyPower, chargeFraction, lobPreview, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, PROJ, SEQ, chargePower, volleyPower, chargeFraction, lobPreview, lobPath, bowed, AIM_SHARE, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
 const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
@@ -372,8 +372,8 @@ function showImpact(h) {
 function blast(x, y, z, r, kind) {
   const big = kind === 'heavy' || kind === 'sticky';
   world.explosion(x, y, z, r, big);
-  const mid = PROJ[kind === 'cannon' ? 'shell' : kind]?.rings?.[1][0];
-  if (mid) world.shockwave(x, y, z, mid, 0xff8a1f); // where the damage steps up
+  const d = PROJ[kind === 'cannon' ? 'shell' : kind], mid = (d?.rings || d?.falloff)?.[1][0];
+  if (mid) world.shockwave(x, y, z, mid, 0xff8a1f); // half damage or more inside
   sfx.play(big ? 'boom' : 'explode', volAt(x, z) * (r > 2 ? 1 : 0.4));
 }
 
@@ -963,8 +963,10 @@ function loop(t) {
   // Lob preview: the same launch and gravity as the server, from the kart as it is drawn
   if (chargeT0 && kart && meAlive) {
     const w = me.weapon, power = chargePower((performance.now() - chargeT0) / 1000, w);
-    // A volley is aimed by its furthest ball
-    world.setAimArc(lobPreview(poses.get(myId), w === 'cannon' ? volleyPower(power, SEQ.cannonBalls - 1) : power), w === 'airstrike');
+    const from = poses.get(myId), far = w === 'cannon' ? volleyPower(power, SEQ.cannonBalls - 1) : power;
+    // Only an Airstrike shows where it lands. A volley is aimed by its furthest ball.
+    if (w === 'airstrike') world.setAimArc(bowed(from, power, lobPath(from, power)), true, dt);
+    else world.setAimArc(bowed(from, far, lobPreview(from, far), AIM_SHARE));
   } else world.setAimArc(null);
 
   const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));

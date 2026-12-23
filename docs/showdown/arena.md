@@ -84,8 +84,8 @@ The [pickup table](../../README.md#pickups) lists the values used by this server
 | --- | --- | --- |
 | Cannonballs | About 8–100 units from the kart center depending on charge, plus the kart's own speed | 6.2 from the body |
 | Lob-Grenuke | Same as the cannon, then lies for up to 2.5 s | 9.3 from the body |
-| Rockets | 61.5 units/s for up to 5 s | 4.5 |
-| Nuke | 40.5 units/s plus the kart's forward speed, for up to 7 s | 12.4 from the body |
+| Rockets | 58.4 units/s for up to 5 s | 4.5 |
+| Nuke | 40.5 units/s plus the kart's forward speed, for up to 7 s | 13 from the body, twice that in height |
 | Bullets | 90 units/s for up to 1.39 s | None |
 | Snowball Blaster | 52 units/s for up to 1.19 s | None |
 | Machine Gun | 32 units with line of sight | None |

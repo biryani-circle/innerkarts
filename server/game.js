@@ -10,7 +10,7 @@ import { Match } from './match.js';
 import { isSuperUser } from './super.js';
 import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
-  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, chargePower, volleyPower, flyShot, settleSticky, lobLaunch, orbitBall,
+  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, settleSticky, lobLaunch, orbitBall,
 } from '../shared/weapons.js';
 import { BotBrain, TeamPlan, BOT_LEVELS, pickStyle } from './bots.js';
 
@@ -702,11 +702,18 @@ export class Game {
       if (!e.alive || e.team === team) continue;
       const dx = e.kart.x - x, dy = e.kart.y + 0.6 - y, dz = e.kart.z - z;
       const gap = spec.fromBody ? Math.max(0, Math.sqrt(bodyDist2(e.kart, { x, z })) - KART_RADIUS) : Math.hypot(dx, dz);
-      const d = Math.hypot(gap, dy);
+      const rise = Math.abs(dy) / (spec.tall || 1), ey = e.kart.y + 0.6;
+      let d = Math.hypot(gap, rise);
       const direct = e === target;
-      if (!direct && (d > radius || !los(x, y, z, e.kart.x, e.kart.y + 0.6, e.kart.z))) continue;
+      if (!direct && d <= radius && !los(x, y, z, e.kart.x, ey, e.kart.z)) {
+        // A tall blast climbs the wall it hit and spills over the edge, or down it. The bend costs reach.
+        const top = Math.max(y, ey), bend = dy > 0 ? [x, z] : [e.kart.x, e.kart.z];
+        if (!spec.tall || !los(x, y, z, bend[0], top, bend[1]) || !los(bend[0], top, bend[1], e.kart.x, ey, e.kart.z)) continue;
+        d = gap + rise;
+      }
+      if (!direct && d > radius) continue;
       const f = Math.min(1, Math.max(0, (d - 2.5) / (radius - 2.5)));
-      let damage = direct ? spec.dmg : spec.rings ? spec.rings.find(([r]) => d <= r)[1] : Math.round(spec.splash[0] + (spec.splash[1] - spec.splash[0]) * f);
+      let damage = direct ? spec.dmg : blastDamage(spec, d);
       // Splash from one volley does not add up: each kart takes the strongest of it
       const dealt = direct ? null : shot?.volley?.dealt;
       if (dealt) {

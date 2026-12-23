@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, WEAPON_LIST, lobPreview, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot } from '../shared/weapons.js';
-import { lobPath } from './lob-path.js';
+import { WEAPONS, WEAPON_LIST, lobPreview, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 
 // Two human protocol endpoints on one match clock. Use an empty straight
@@ -237,7 +236,7 @@ test('a flag replaces the equipped weapon, blocks pickups and can be handed off 
   assert.equal(friend.carrying, 'blue');
 });
 
-for (const [kind, hits] of [['rocket',2], ['shell',1], ['bullet',8], ['heavy',1], ['sticky',1]]) {
+for (const [kind, hits] of [['rocket',1], ['shell',1], ['bullet',8], ['heavy',1], ['sticky',1]]) {
   test(kind + ' direct hits to defeat a full-health kart = ' + hits, (t) => {
     const { game, red, blue, now } = match(t);
     for (let i=0; i<hits; i++) {
@@ -267,7 +266,7 @@ test('splash falls off and cannot pass through a divider', {skip: ARENA !== 'sho
   const wide = { ...PROJ.heavy, blast: 14 }; // reaches across the divider if nothing stops it
   game.explode(92,1,-4,red.id,red.team,wide,'heavy');
   assert.equal(blue.hp,100);
-  game.explode(92,1,10,red.id,red.team,PROJ.heavy,'heavy');
+  game.explode(92,1,14,red.id,red.team,PROJ.heavy,'heavy');
   assert.ok(blue.hp>20 && blue.hp<50, String(blue.hp));
   assert.ok(blue.kart.vz<0);
 });
@@ -528,6 +527,27 @@ test('claiming a ram needs the weapon and an enemy close by', (t) => {
   game.onMessage(red, { t: 'ram' });
 });
 
+test('a Nuke fades smoothly, reaches twice as high as wide and climbs the wall of the flag platform', { skip: ARENA !== 'showdown' }, (t) => {
+  const { game, red, blue } = match(t);
+  const hurt = (at, to) => {
+    Object.assign(blue, { alive: true, hp: 100, shieldUntil: 0, lastAttacker: 0 });
+    Object.assign(blue.kart, newKart(...to, Math.PI / 2));
+    game.explode(...at, red.id, 'red', PROJ.heavy, 'heavy');
+    return 100 - blue.hp;
+  };
+  const side = (d) => hurt([40, 40.6, 1.3 + d], [40, 40, 0]), all = [];
+  for (let d = 0; d < 13; d += 0.25) all.push(side(d));
+  assert.ok(side(2.95) === 100 && side(3.05) < 100 && side(12.95) >= 10 && side(13.1) === 0);
+  assert.ok(all.every((v, i) => Number.isInteger(v) && (!i || (v <= all[i - 1] && all[i - 1] - v <= 4))) && new Set(all).size > 30, String(all));
+  for (const d of [4, 6, 9]) assert.equal(hurt([40, 40.6 + d * 2, 0], [40, 40, 0]), side(d), 'height counts half');
+  // Hit the platform's wall at x = 126 from the ground, with a kart on top
+  const top = (x, z = 0) => hurt([125.7, 1, z], [x, 8.16, z]);
+  const near = top(129), far = top(133);
+  assert.ok(near >= 40 && near < 100 && far >= 10 && far < near, `${near} ${far}`);
+  assert.equal(top(145), 0);
+  assert.equal(hurt([0, 1, 0], [0, 8.16, 0]), 0, 'a floor overhead still protects');
+});
+
 test('straight shots never leave the line of the nose, on ramps, over edges or while sliding', { skip: ARENA !== 'showdown' }, () => {
   const settle = (x, y, z, yaw) => { const k = newKart(x, y, z, yaw); for (let i = 0; i < 60; i++) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60); return k; };
   const karts = [];
@@ -546,13 +566,13 @@ test('straight shots never leave the line of the nose, on ramps, over edges or w
   }
 });
 
-test('the aim shows half of the throw and grows the same whatever stands in the way', () => {
+test('the aim shows three quarters of the throw and grows the same whatever stands in the way', () => {
   const { x, y, z } = spawns.red[0];
   for (const power of [0, 0.4, 1]) {
     const low = lobPreview(newKart(x, y, z, 0.3), power), high = lobPreview(newKart(x, y + 40, z, 0.3), power);
     low.forEach((p, i) => assert.ok(Math.abs(p[1] + 40 - high[i][1]) < 1e-9 && Math.abs(p[0] - high[i][0]) < 1e-9));
     const reach = Math.hypot(low.at(-1)[0] - x, low.at(-1)[2] - z);
-    assert.ok(Math.abs(reach / lobRange(power) - 0.5) < 0.13, `${reach} of ${lobRange(power)}`);
+    assert.ok(Math.abs(reach / lobRange(power) - 0.75) < 0.08, `${reach} of ${lobRange(power)}`);
   }
 });
 
@@ -579,11 +599,10 @@ test('blasts deal 100, 65 and 20 in three rings, never a fraction', (t) => {
     game.explode(40, 40.6, 1.3 + gap, red.id, 'red', PROJ[kind], kind); // gap from the kart's side
     return 100 - blue.hp;
   };
-  for (const kind of ['heavy', 'sticky', 'shell']) {
+  for (const kind of ['sticky', 'shell']) {
     const [[core], [mid], [edge]] = PROJ[kind].rings;
     assert.deepEqual([core - 0.05, core + 0.05, mid - 0.05, mid + 0.05, edge - 0.05, edge + 0.05].map((d) => hurt(kind, d)), [100, 65, 65, 20, 20, 0], kind);
   }
-  assert.equal(PROJ.sticky.blast, PROJ.heavy.blast * 0.75);
   assert.ok(PROJ.sticky.blast > PROJ.shell.blast);
   for (let d = 0; d < 6; d += 0.13) assert.ok(Number.isInteger(hurt('rocket', d)));
 });

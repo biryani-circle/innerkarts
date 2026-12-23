@@ -2,8 +2,7 @@ import { ARENA } from '../shared/map.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { WEAPONS, lobRange, CHARGE_FULL, chargePower } from '../shared/weapons.js';
-import { lobPath } from './lob-path.js';
+import { WEAPONS, lobRange, CHARGE_FULL, chargePower, lobPath } from '../shared/weapons.js';
 
 // Drive the game on a fake clock at 30 Hz.
 function setup() {

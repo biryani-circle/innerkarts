@@ -59,6 +59,7 @@ export const PROJ = {
 // Browsers draw other karts this far in the past, so there is always a later
 // position to move them toward. Shots are judged against what the shooter saw.
 export const VIEW_DELAY_MS = 66;
+export const MAX_VIEW_DELAY_MS = 200; // on an uneven connection. The browser says how much it uses with each shot.
 // A shot starts in the shooter's browser at once. The server catches it up by the
 // time the message took, up to this limit, so both agree on where it is.
 export const MAX_CATCH_UP_MS = 300;

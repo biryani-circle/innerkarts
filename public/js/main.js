@@ -10,12 +10,13 @@ import { icons } from './icons.js';
 import { loadSettings, bindSettings } from './settings.js';
 import { Announcer, RANK, flagStatus, flagBanner, objective, mvp } from './ctf-hud.js';
 import { isSuperName } from '/shared/setup.js';
+import { ServerClock } from './clock.js';
 import { Stats, verdict, rows } from './stats.js';
 import { FLAG, PHASES, isLive } from '/shared/ctf.js';
 import { newKart, freezeKart, knockKart, ramming, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { bodyDist2, bodiesTouch } from '/shared/surfaces.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, MAX_HP, VIEW_DELAY_MS, PROJ, SEQ, SLASH, slashHits, chargePower, volleyPower, chargeFraction, lobPreview, strikeSpot, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, PROJ, SEQ, SLASH, slashHits, chargePower, volleyPower, chargeFraction, lobPreview, strikeSpot, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
 const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
@@ -32,7 +33,8 @@ const roster = new Map();
 const remote = new Map();     // id -> { buf, fl, hp, w, am, rs, pose }
 let kart = null, meAlive = false, prediction = null;
 let me = { hp: MAX_HP, weapon: null, ammo: 0, respawnIn: 0, fl: 0, pid: 0 };
-let offset = null, phase = 'waiting', winner = null, timeLeft = 0, score = [0, 0], flags = null;
+const timing = new ServerClock();
+let phase = 'waiting', winner = null, timeLeft = 0, score = [0, 0], flags = null;
 let lastCarryTeam = {};
 const keys = new Set();
 let showBoard = false;
@@ -42,7 +44,7 @@ const shots = new Shots();
 let snapT = 0; // server time of the newest snapshot
 let volley = null; // cannonballs or bullets still to come from one press
 let pressSeq = 0, shotN = 0, spentPid = -1, hurtT = 0;
-const serverClock = () => performance.now() + (offset || 0);
+const serverClock = () => timing.at(performance.now());
 let fireSeq = 0, firePid = -1, chargeT0 = 0, frozenUntil = 0;
 
 // ---------- join ----------
@@ -206,7 +208,22 @@ let superUser = false;
 function takeWeapon(w) {
   if (dialog.open || !meAlive || !isLive(phase)) return;
   openEmotes(false);
-  send({ t: 'give', w });
+  if (early) { nextWeapon = w; return; } // the last one still has to fire
+  if (firePid >= 0) endFire(true);
+  send({ t: 'give', w, i: prediction?.sequence ?? 0 });
+  gaveN++;
+}
+// A press right after picking a weapon waits until that weapon is really there
+let gaveN = 0, gotN = 0, early = null, nextWeapon = null; // early: null, 'held' or 'tap'
+function weaponArrived(gives) {
+  gotN = gives;
+  if (gotN < gaveN || !early) return;
+  const tap = early === 'tap';
+  early = null;
+  beginFire();
+  if (tap) endFire(false);
+  if (nextWeapon) takeWeapon(nextWeapon);
+  nextWeapon = null;
 }
 const stats = new Stats();
 let statsT = 0;
@@ -309,7 +326,12 @@ function releaseControls() {
 function firePress(src) {
   const first = fireSources.size === 0;
   fireSources.add(src);
-  if (!first || !meAlive || (!me.weapon && !(me.fl & 8)) || (me.fl & 16) || !isLive(phase)) return;
+  if (first && meAlive && gotN < gaveN) early = 'held';
+  else if (first) beginFire();
+}
+
+function beginFire() {
+  if (!meAlive || (!me.weapon && !(me.fl & 8)) || (me.fl & 16) || !isLive(phase)) return;
   firePid = me.pid;
   send({ t: 'fire', d: 1, s: ++fireSeq, w: firePid, ...stamp() });
   chargeT0 = 0;
@@ -381,7 +403,7 @@ function ram(mine, foes, t) {
 }
 
 // Lets the server fire from the pose on this screen and make up for the trip
-function stamp() { return { i: prediction?.sequence ?? 0, v: Math.round(serverClock()) }; }
+function stamp() { return { i: prediction?.sequence ?? 0, v: Math.round(serverClock()), b: Math.round(timing.delay) }; }
 
 function launch(kind, state) {
   shots.launch(kind, state, pressSeq * 64 + ++shotN, myTeam === 'red' ? 0 : 1, serverClock());
@@ -438,6 +460,7 @@ function fireRelease(src) {
 
 // Release goes to the pickup that was pressed; the server drops it if that item is already spent
 function endFire(cancel) {
+  if (early) { early = cancel ? null : 'tap'; return; }
   if (firePid >= 0) send({ t: 'fire', d: 0, s: ++fireSeq, w: firePid, ...stamp(), ...(cancel ? { c: 1 } : {}) });
   if (chargeT0 && !cancel && kart && meAlive && me.pid === firePid) throwLob();
   firePid = -1;
@@ -467,6 +490,9 @@ function onMsg(m) {
       meAlive = false;
       watchId = chargeT0 = 0;
       firePid = spentPid = -1;
+      gaveN = gotN = 0;
+      early = nextWeapon = null;
+      timing.reset();
       volley = null;
       shots.clear();
       me = { hp: MAX_HP, weapon: null, ammo: 0, respawnIn: 0, fl: 0, pid: 0 };
@@ -486,7 +512,15 @@ function onMsg(m) {
       break;
     case 'look': looks.set(m.id, cleanLook(m.look)); break;
     case 'roster': updateRoster(m.list); break;
+    case 'nofire': // someone else will never see this shot, so neither should I
+      shots.refuse(m.s);
+      if (m.s !== pressSeq) break;
+      volley = null;
+      chargeT0 = 0;
+      if (spentPid === me.pid) spentPid = -1; // still loaded
+      break;
     case 'respawn':
+      early = nextWeapon = null;
       kart = newKart(m.x, m.y, m.z, m.yaw);
       frozenUntil = 0;
       volley = null;
@@ -525,9 +559,8 @@ function updateRoster(list) {
 
 function onSnap(m) {
   const now = performance.now();
-  const off = m.st - now;
   snapT = m.st;
-  offset = offset === null ? off : offset + (off - offset) * 0.02; // slow, so uneven arrivals do not wobble the other karts
+  timing.arrived(now, m.st);
   phase = PHASES[m.ph]; winner = m.w; timeLeft = m.tl; score = m.sc; flags = m.f;
 
   const seen = new Set(), slashed = new Set(m.e.filter((e) => e.k === 'slash').map((e) => e.p));
@@ -555,6 +588,7 @@ function onSnap(m) {
     frozenUntil = now + m.self.frozen;
     stats.corrected(now, prediction.reconcile(kart, m.self, others, isLive(phase)));
   }
+  if (m.self) weaponArrived(m.self.gives);
   // Which flag each carrier holds
   lastCarryTeam = {};
   ['red', 'blue'].forEach((t, i) => { if (m.f[i][0] === FLAG.CARRIED) lastCarryTeam[m.f[i][4]] = t; });
@@ -619,7 +653,9 @@ function handleEvent(e) {
       break;
     }
     case 'explode':
-      if (!(e.i && shots.ended(e, myId))) blast(e.x, e.y, e.z, e.r, e.w);
+      if (e.i && shots.ended(e, myId)) break;
+      if (e.a && e.o !== myId) shots.trace(e, serverClock());
+      else blast(e.x, e.y, e.z, e.r, e.w);
       break;
     case 'strike':
       world.addStrike(e);
@@ -639,12 +675,16 @@ function handleEvent(e) {
     case 'slash': {
       if (e.p === myId) break; // already seen and heard here
       const [x, , z] = e.d[0], [X, , Z] = e.d.at(-1);
-      world.slash(e.p, e.d, VIEW_DELAY_MS + SLASH.awayMs); // other karts are drawn that much later
+      world.slash(e.p, e.d, timing.delay + SLASH.awayMs); // other karts are drawn that much later
       sfx.play('slash', Math.max(volAt(x, z), volAt(X, Z)));
       break;
     }
     case 'charge': if (e.p === myId) sfx.play('charge'); break;
-    case 'spark': if (!(e.i && shots.ended(e, myId))) world.spark(e.x, e.y, e.z, e.c); break;
+    case 'spark':
+      if (e.i && shots.ended(e, myId)) break;
+      if (e.a && e.o !== myId) shots.trace(e, serverClock());
+      else world.spark(e.x, e.y, e.z, e.c);
+      break;
     case 'freeze':
       sfx.play('frost', e.v === myId ? 1 : 0.5);
       if (e.v === myId) announce('Frozen! Watch out for rams', '#bfefff', 1500, { rank: RANK.personal });
@@ -981,7 +1021,8 @@ function loop(t) {
   world.adaptResolution(t - last);
   last = t;
   const inp = readInput();
-  const clock = t + (offset || 0), rt = clock - VIEW_DELAY_MS;
+  timing.tick(dt);
+  const clock = timing.at(t), rt = clock - timing.delay;
 
   // Remote karts
   const poses = new Map();

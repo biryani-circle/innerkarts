@@ -1,4 +1,5 @@
 import { ARENA } from '../shared/map.js';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -99,7 +100,13 @@ const server = http.createServer((req, res) => {
     if (!file.startsWith(dir)) break;
     fs.readFile(file, (err, data) => {
       if (err) { res.writeHead(404); res.end('Not found'); return; }
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      const head = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' };
+      if (urlPath !== '/index.html') {
+        // The browser asks each time but only downloads what changed
+        head.ETag = `W/"${crypto.createHash('sha1').update(data).digest('base64url')}"`;
+        if (req.headers['if-none-match']?.replace(/^W\//, '') === head.ETag.slice(2)) { res.writeHead(304, head); res.end(); return; }
+      }
+      res.writeHead(200, head);
       if (urlPath === '/index.html') {
         // The files on disk right now, which can be newer than this process
         let html = data.toString().replace('data-build=""', `data-build="${readBuild()}"`);

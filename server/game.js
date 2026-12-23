@@ -11,7 +11,7 @@ import { isSuperUser } from './super.js';
 import { isSuperName } from '../shared/setup.js';
 import { bodyDist2, bodiesTouch, KART_RADIUS } from '../shared/surfaces.js';
 import {
-  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, lobLaunch, orbitBall, SLASH, slashKart, slashHits,
+  WEAPONS, WEAPON_LIST, PROJ, PROJ_KINDS, SEQ, MINE, DECOY, WRECK, STICKY, TRAP_ARM_MS, SENTRY, GUN, STRIKE, MAX_HP, VIEW_DELAY_MS, MAX_VIEW_DELAY_MS, MAX_CATCH_UP_MS, shotLaunch, advanceProjectile, hitsTerrain, blastDamage, chargePower, volleyPower, flyShot, lobLaunch, orbitBall, SLASH, slashKart, slashHits,
 } from '../shared/weapons.js';
 import { BotBrain, TeamPlan, BOT_LEVELS, pickStyle } from './bots.js';
 
@@ -26,7 +26,7 @@ const ASSIST_MS = 6000; // damage this recent earns credit for a wreck
 const BOX_RESPAWN_MS = 7000;
 const TICK_MS = 1000 / 30;
 // Positions kept for judging shots: the longest catch-up plus the view delay
-const TRAIL = Math.ceil((MAX_CATCH_UP_MS + VIEW_DELAY_MS) / TICK_MS) + 2;
+const TRAIL = Math.ceil((MAX_CATCH_UP_MS + MAX_VIEW_DELAY_MS) / TICK_MS) + 2;
 const other = (t) => (t === 'red' ? 'blue' : 'red');
 const r2 = (v) => Math.round(v * 100) / 100;
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
@@ -55,6 +55,10 @@ function aroundEdge(x, y, z, tx, ty, tz) {
   return false;
 }
 
+// Which shot an impact belongs to. If it hit before anyone was told about it, also where it
+// came from, so other players still see it fly.
+const shotInfo = (s) => ({ i: s.id, o: s.owner, n: s.tag, ...(s.from ? { a: s.from, ki: PROJ_KINDS.indexOf(s.kind), tm: s.team === 'red' ? 0 : 1 } : {}) });
+
 export class Game {
   constructor({ teamSize = 4, capLimit = 3, matchSeconds = 480, bots = true, botCount = null, botLevel = 'normal', alwaysRun = false, items = null,
     countdownSeconds = 0, overtimeSeconds = 120, flagReturnSeconds = 20 } = {}) {
@@ -77,6 +81,7 @@ export class Game {
     this.nextId = 1;
     this.events = [];
     this.clock = 0; // set by the first tick
+    this.missed = new WeakMap(); // connection -> events it still has to get
     this.stepMs = 0; // how long a tick takes to work out, on average
     this.lastRoster = 0;
     this.flags = new FlagManager(this, flagReturnSeconds * 1000);
@@ -233,6 +238,7 @@ export class Game {
     p.lastAttacker = 0;
     p.spawnSeq++;
     p.controls = [];
+    p.gives = (p.gives || 0) + (p.fires?.filter((m) => m.t === 'give').length || 0);
     p.fires = [];
     p.owed = 0;
     p.lag = 0;
@@ -262,9 +268,9 @@ export class Game {
         if (!Number.isInteger(m.s) || m.s <= p.lastSeq) return;
         p.lastSeq = m.s;
         // Shoot from the pose the driver saw: wait until the commands sent before it have run
-        if (p.fires.length || (Number.isSafeInteger(m.i) && m.i > p.ack && m.i <= p.lastInput)) {
-          if (p.fires.length < 8) p.fires.push({ ...m, until: now + 250 });
-        } else this.fire(p, m, now);
+        if (p.fires.length < 32) p.fires.push({ ...m, until: now + 250 });
+        else if (m.d === 1) this.refuse(p, m.s);
+        this.flushFires(p, now);
         break;
       }
       case 'ping': // the super user's stats
@@ -278,27 +284,53 @@ export class Game {
         this.events.push({ k: 'emote', p: p.id, index: m.index });
         break;
       case 'give': // debugging: a super user takes any weapon
-        if (!p.superUser || !p.alive || p.carrying || !this.match.live || p.frozenUntil > now || !WEAPON_LIST.includes(m.w)) return;
-        this.cancelActions(p);
-        this.giveWeapon(p, m.w, now);
+        // In line with the shots before it, or it would take the weapon of a shot that is still waiting
+        if (!p.superUser || p.fires.length >= 64) return;
+        p.fires.push({ t: 'give', w: m.w, i: m.i, until: now + 250 });
+        this.flushFires(p, now);
         break;
       case 'reset': if (p.alive && this.match.live) this.kill(p, null, 'reset'); break;
     }
   }
 
+  give(p, w, now) {
+    p.gives = (p.gives || 0) + 1;
+    if (!p.alive || p.carrying || !this.match.live || p.frozenUntil > now || !WEAPON_LIST.includes(w)) return;
+    this.cancelActions(p);
+    this.giveWeapon(p, w, now);
+  }
+
+  // The shooter's screen already shows this shot. Tell it to take the shot back.
+  refuse(p, s) {
+    if (!p.bot) this.sendTo(p, { t: 'nofire', s });
+  }
+
   fire(p, m, now) {
-    if (m.w !== p.pickupId) return;
+    if (m.w !== p.pickupId) {
+      if (m.d === 1) this.refuse(p, m.s);
+      return;
+    }
     if (p.carrying) {
       if (m.d === 1 && p.alive && this.match.live && p.frozenUntil <= now) this.flags.drop(p);
       return;
     }
+    p.view = Number.isFinite(m.b) ? Math.max(VIEW_DELAY_MS, Math.min(MAX_VIEW_DELAY_MS, m.b)) : VIEW_DELAY_MS;
     p.lag = Number.isFinite(m.v) ? Math.max(0, Math.min(MAX_CATCH_UP_MS, now - m.v)) : 0;
     if (m.d === 1) this.press(p, m.s, Number.isFinite(m.v));
     else this.release(p, !!m.c);
   }
 
   flushFires(p, now) {
-    while (p.fires.length && (p.fires[0].i <= p.ack || now >= p.fires[0].until)) this.fire(p, p.fires.shift(), now);
+    while (p.fires.length) {
+      const m = p.fires[0];
+      // Wait for the drive commands before it, unless they never came
+      if (Number.isSafeInteger(m.i) && m.i > p.ack && m.i <= p.lastInput && now < m.until) return;
+      // Rounds of the last press still leaving the kart. Another weapon waits for them.
+      if (m.t === 'give' && ['burst', 'cannon', 'mine'].includes(p.action?.w)) return;
+      p.fires.shift();
+      if (m.t === 'give') this.give(p, m.w, now);
+      else this.fire(p, m, now);
+    }
   }
 
   // ---------- match ----------
@@ -384,7 +416,7 @@ export class Game {
   // timed: the browser also releases a lob at full charge by itself.
   press(p, seq = 0, timed = false) {
     const now = Date.now();
-    if (!this.canUse(p, now)) return;
+    if (!this.canUse(p, now)) { this.refuse(p, seq); return; }
     this.dropGuard(p);
     p.shotSeq = seq;
     p.shotN = 0;
@@ -426,7 +458,10 @@ export class Game {
   }
 
   release(p, cancel = false) {
-    if (!p.charge) return;
+    if (!p.charge) {
+      if (!cancel && p.weapon && !p.action) this.refuse(p, p.shotSeq); // ice or a flag ended the aiming first
+      return;
+    }
     if (cancel || !p.alive || !this.match.live) { p.charge = null; return; }
     this.throwLob(p, Math.max(0, Date.now() - p.lag - p.charge.t0) / 1000);
   }
@@ -476,6 +511,7 @@ export class Game {
     const pr = {
       id: this.nextId++, kind, owner: p.id, team: p.team, how, tag: (p.shotSeq || 0) * 64 + (p.shotN = (p.shotN || 0) + 1),
       x, y, z, vx, vy, vz, life, stuck: false, volley, arm,
+      from: [r2(x), r2(y), r2(z)], // the muzzle, until everyone has been told about this shot
     };
     // Replay the time the shot already flew on the shooter's screen, against
     // where the other karts were on that screen at each moment.
@@ -673,7 +709,7 @@ export class Game {
     if (!p.alive || !e?.alive || e.team === p.team || e.shieldUntil > now || e.awayUntil > now || !this.match.live) return;
     const how = p.ram && now - p.ram.at < 350 ? p.ram.how : e.frozenUntil > now ? 'ram' : null;
     if (!how || (how === 'orbit' && e.action?.w === 'orbit')) return;
-    const recent = (o) => [o.kart, ...o.trail.filter((s) => now - s.t < MAX_CATCH_UP_MS + VIEW_DELAY_MS + 100)];
+    const recent = (o) => [o.kart, ...o.trail.filter((s) => now - s.t < MAX_CATCH_UP_MS + (p.view || VIEW_DELAY_MS) + 100)];
     const mine = recent(p).slice(0, 1).concat(p.trail.slice(-4));
     const reach = how === 'orbit' ? 2.6 : 1.2;
     const near = recent(e).some((o) => mine.some((k) => Math.abs(k.y - o.y) < 2.2 && bodiesTouch(k, o, reach)));
@@ -732,7 +768,7 @@ export class Game {
   // shot is the projectile that went off, so browsers that already drew the blast skip it
   explode(x, y, z, ownerId, team, spec, how, target = null, shot = null) {
     const radius = spec.blast;
-    if (!spec.silent) this.events.push({ k: 'explode', x: r2(x), y: r2(y), z: r2(z), r: radius, w: how, ...(shot ? { i: shot.id, o: shot.owner, n: shot.tag } : {}) });
+    if (!spec.silent) this.events.push({ k: 'explode', x: r2(x), y: r2(y), z: r2(z), r: radius, w: how, ...(shot ? shotInfo(shot) : {}) });
     for (const e of this.players.values()) {
       if (!e.alive || e.team === team) continue;
       const dx = e.kart.x - x, dy = e.kart.y + 0.6 - y, dz = e.kart.z - z;
@@ -829,7 +865,7 @@ export class Game {
   // Where a shooter saw this kart: people see others slightly late, bots do not.
   seenKart(e, shooter, when) {
     if (!shooter || shooter.bot || !e.trail?.length) return e.kart;
-    const at = when - VIEW_DELAY_MS;
+    const at = when - (shooter.view || VIEW_DELAY_MS);
     let i = e.trail.length - 1;
     while (i > 0 && e.trail[i].t > at) i--;
     const a = e.trail[i], b = e.trail[i + 1] || a;
@@ -861,7 +897,7 @@ export class Game {
     const n = Math.max(1, Math.ceil(Math.hypot(pr.vx, pr.vy, pr.vz) * time / 0.3));
     const h = time / n;
     const shooter = this.players.get(pr.owner), seen = new Map();
-    const ended = (x, y, z, c) => this.events.push({ k: 'spark', x: r2(x), y: r2(y), z: r2(z), c, i: pr.id, o: pr.owner, n: pr.tag });
+    const ended = (x, y, z, c) => this.events.push({ k: 'spark', x: r2(x), y: r2(y), z: r2(z), c, ...shotInfo(pr) });
     for (let i = 0; i < n; i++) {
       const px = pr.x, py = pr.y, pz = pr.z;
       flyShot(pr, pr.kind, h);
@@ -1060,7 +1096,7 @@ export class Game {
       p: ps,
       f: TEAMS.map((t) => { const f = this.flags[t]; return [FLAG_STATES.indexOf(f.state), r2(f.x), r2(f.y), r2(f.z), f.carrier, this.flags.returnsIn(t, now)]; }),
       b: this.boxes.map((b) => (b.active ? 1 : 0)).join(''),
-      r: this.projectiles.map((r) => [r.id, PROJ_KINDS.indexOf(r.kind), r2(r.x), r2(r.y), r2(r.z), r2(r.vx), r2(r.vy), r2(r.vz), r.stuck ? 1 : 0, r.team === 'red' ? 0 : 1, r.owner, r.tag, r.arm > 0 ? 1 : 0]),
+      r: this.projectiles.map((r) => [r.id, PROJ_KINDS.indexOf(r.kind), r2(r.x), r2(r.y), r2(r.z), r2(r.vx), r2(r.vy), r2(r.vz), r.stuck ? 1 : 0, r.team === 'red' ? 0 : 1, r.owner, r.tag, r.arm > 0 ? 1 : 0, ...(r.from ? [r.from] : [])]),
       m: this.mines.map((m) => [m.id, r2(m.x), r2(m.y), r2(m.z), m.team === 'red' ? 0 : 1, now >= m.armAt ? 1 : 0, m.decoy ? 1 : 0]),
       g: this.sentries.map((s) => [s.id, r2(s.x), r2(s.y), r2(s.z), s.team === 'red' ? 0 : 1]),
       e: this.events,
@@ -1069,12 +1105,31 @@ export class Game {
     const text = JSON.stringify(snapshot);
     for (const p of this.players.values()) {
       if (p.bot || p.ws?.readyState !== 1) continue;
-      const self = { q: p.spawnSeq, ack: p.ack, owed: p.owed || 0, kart: p.kart, frozen: Math.max(0, p.frozenUntil - now) };
-      p.ws.send(`${text.slice(0, -1)},"self":${JSON.stringify(self)}}`);
+      if (this.congested(p.ws)) continue;
+      const self = { q: p.spawnSeq, ack: p.ack, gives: p.gives || 0, owed: p.owed || 0, kart: p.kart, frozen: Math.max(0, p.frozenUntil - now) };
+      p.ws.send(`${this.caughtUp(p.ws, snapshot, text).slice(0, -1)},"self":${JSON.stringify(self)}}`);
     }
     if (this.watchers.size) {
-      for (const ws of this.watchers) if (ws.readyState === 1) ws.send(text);
+      for (const ws of this.watchers) if (ws.readyState === 1 && !this.congested(ws)) ws.send(this.caughtUp(ws, snapshot, text));
     }
     this.events = [];
+    for (const r of this.projectiles) r.from = null;
+  }
+
+  // A connection that cannot keep up would get older and older positions. Skip some
+  // updates for it instead, but keep what happened in them.
+  congested(ws) {
+    if (!(ws.bufferedAmount > 32 * 1024)) return false;
+    const kept = this.missed.get(ws) || [];
+    if (kept.length < 500) kept.push(...this.events);
+    this.missed.set(ws, kept);
+    return true;
+  }
+
+  caughtUp(ws, snapshot, text) {
+    const kept = this.missed.get(ws);
+    if (!kept) return text;
+    this.missed.delete(ws);
+    return JSON.stringify({ ...snapshot, e: [...kept, ...snapshot.e] });
   }
 }

@@ -16,6 +16,7 @@ export class Shots {
   clear() {
     this.live = new Map();
     this.shown = new Map(); // impacts already on screen, by id and tag
+    this.tracers = []; // shots of others that hit before the first update about them
   }
 
   // Draw a shot before the server knows about it. clock is server time on this screen.
@@ -23,9 +24,21 @@ export class Shots {
     this.live.set(ghost(tag), { ...state, kind, tag, team, own: true, ghost: true, born: clock, t: clock, life: PROJ[kind].through ? state.time : PROJ[kind].life, stuck: 0, off: null });
   }
 
+  // The server refused the press with this number, so nobody else will ever see its shots
+  refuse(press) {
+    for (const [key, s] of this.live) if (s.ghost && Math.floor(s.tag / 64) === press) this.live.delete(key);
+  }
+
+  // e: an impact that came with the muzzle it was fired from
+  trace(e, clock) {
+    const kind = PROJ_KINDS[e.ki], [x, y, z] = e.a, way = Math.hypot(e.x - x, e.y - y, e.z - z);
+    this.tracers.push({ kind, team: e.tm, stuck: 0, tracer: true, a: { x, y, z }, b: { x: e.x, y: e.y, z: e.z }, vx: e.x - x, vy: e.y - y, vz: e.z - z,
+      born: clock, ms: Math.min(120, way / (PROJ[kind].speed || 40) * 1000), draw: { x, y, z } });
+  }
+
   sync(rows, st, myId, myTeam) {
     const seen = new Set();
-    for (const [id, ki, x, y, z, vx, vy, vz, stuck, team, owner, tag, arm] of rows) {
+    for (const [id, ki, x, y, z, vx, vy, vz, stuck, team, owner, tag, arm, from] of rows) {
       seen.add(id);
       const own = owner === myId;
       let s = this.live.get(id);
@@ -35,6 +48,8 @@ export class Shots {
         s = early || { kind: PROJ_KINDS[ki], team, own, tag, off: null };
         // Glide from where it was drawn to where the server has it
         if (early?.draw) s.off = { ...early.draw };
+        // A shot of someone else starts at the muzzle and quickly catches up with the server
+        else if (from && !own) s.off = { x: from[0], y: from[1], z: from[2] };
         s.enemy = !own && team !== myTeam;
         s.ghost = false;
         s.id = id;
@@ -56,6 +71,12 @@ export class Shots {
   // me: my drawn kart or null. foes: drawn enemy karts. lead: how far my kart runs ahead of the server, ms.
   frame(clock, dt, me, foes, lead) {
     const hits = [];
+    this.tracers = this.tracers.filter((s) => {
+      const f = (clock - s.born) / s.ms;
+      if (!(f < 1)) { hits.push({ ...s.b, kind: s.kind, own: false }); return false; }
+      for (const k of ['x', 'y', 'z']) s.draw[k] = s.a[k] + (s.b[k] - s.a[k]) * Math.max(0, f);
+      return true;
+    });
     for (const [key, at] of this.shown) if (clock - at > 3000) this.shown.delete(key);
     for (const [key, s] of this.live) {
       if (s.ghost && clock - s.born > UNCONFIRMED_MS) { this.live.delete(key); continue; }
@@ -65,7 +86,7 @@ export class Shots {
       if (s.off) {
         // off starts as the old drawn position, then becomes a shrinking offset
         if (!s.glide) { s.glide = 1; for (const a of ['x', 'y', 'z']) s.off[a] -= s.draw[a]; }
-        const k = Math.exp(-dt * 12);
+        const k = Math.exp(-dt * (s.own ? 12 : 20));
         for (const a of ['x', 'y', 'z']) s.draw[a] += s.off[a] *= k;
       }
       if (s.popped !== undefined) {
@@ -148,7 +169,7 @@ export class Shots {
     return at;
   }
 
-  visible() { return [...this.live.values()].filter((s) => s.draw && s.popped === undefined); }
+  visible() { return [...this.live.values(), ...this.tracers].filter((s) => s.draw && s.popped === undefined); }
 }
 
 // 0 until the dynamite starts ticking, 1 when it goes off

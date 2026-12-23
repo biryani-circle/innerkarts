@@ -139,7 +139,7 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Rockets | `rocket` | Three rockets that spread out over distance. One direct hit kills. Splash deals 10 to 25. |
 | Snowball Blaster | `frost` | Three shots, 7 damage each, reaching about 60 units. Touch a frozen opponent within three seconds to shatter them. Also knocks an active Spiky-Go-Round off. |
 | Bullets | `burst` | Nine groups of three, 13 damage per bullet. Three full groups kill. Steer between groups. |
-| Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 40 damage per second. |
+| Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 42 damage per second. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
 | Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 30% speed and acceleration and reduces nonlethal base damage by 10%. |
 | Lob-Grenuke | `sticky` | Falls to the ground and lies there. Same range as the cannon. Auto-launches after 1.1 seconds of aiming. A direct hit explodes at once and kills. Otherwise it ticks for 2.5 seconds, or goes off as soon as an enemy comes up to it, which is lethal. Its [blast](#blasts) is about 70% as wide as the Nuke's. |
@@ -158,7 +158,7 @@ The Lob-Grenuke and Cannonballs deal damage in three rings, measured from the ka
 | Cannonballs | up to 1 unit | up to 3.2 | up to 6.2 |
 | Lob-Grenuke | up to 1.5 units | up to 4.6 | up to 9.3 |
 
-The Nuke has no steps. It kills up to 3 units from the body, then fades to 45 damage at 7.7 units and 10 at 13. Height counts half, and the blast climbs walls: hit the side of the flag platform from below to hurt karts near its edge.
+The Nuke has no steps. It kills up to 3 units from the body, then fades to 45 damage at 7.7 units and 10 at 13. Height counts half, and the blast climbs walls: hit the side of the flag platform from below to hurt karts near its edge, even behind a rail.
 
 All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. Arrows follow the real arc of the throw over ramps and platforms, but stop short of the landing. The camera leans out a little so you can see the curve. Only the Airstrike marks its landing.
 

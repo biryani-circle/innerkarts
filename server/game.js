@@ -41,6 +41,19 @@ function los(ax, ay, az, bx, by, bz) {
   return true;
 }
 
+// Can a blast get from one level to another around the edge between them? A rail along the edge
+// does not stop it, even one that hangs out over the wall. A floor or roof does.
+const STOREY = 3, RAIL = 4, OVERHANG = 2;
+function aroundEdge(x, y, z, tx, ty, tz) {
+  if (y > ty) [x, y, z, tx, ty, tz] = [tx, ty, tz, x, y, z]; // the same way back
+  if (ty - y < STOREY) return false;
+  const d = Math.hypot(tx - x, tz - z) || 1, ox = (x - tx) / d * OVERHANG, oz = (z - tz) / d * OVERHANG;
+  for (const [bx, bz] of [[x, z], [x + ox, z + oz]]) for (const top of [ty, ty + RAIL]) {
+    if (los(x, y, z, bx, y, bz) && los(bx, y, bz, bx, top, bz) && los(bx, top, bz, tx, top, tz) && los(tx, top, tz, tx, ty, tz)) return true;
+  }
+  return false;
+}
+
 export class Game {
   constructor({ teamSize = 4, capLimit = 3, matchSeconds = 480, bots = true, botCount = null, botLevel = 'normal', alwaysRun = false, items = null,
     countdownSeconds = 0, overtimeSeconds = 120, flagReturnSeconds = 20 } = {}) {
@@ -707,8 +720,7 @@ export class Game {
       const direct = e === target;
       if (!direct && d <= radius && !los(x, y, z, e.kart.x, ey, e.kart.z)) {
         // A tall blast climbs the wall it hit and spills over the edge, or down it. The bend costs reach.
-        const top = Math.max(y, ey), bend = dy > 0 ? [x, z] : [e.kart.x, e.kart.z];
-        if (!spec.tall || !los(x, y, z, bend[0], top, bend[1]) || !los(bend[0], top, bend[1], e.kart.x, ey, e.kart.z)) continue;
+        if (!spec.tall || !aroundEdge(x, y, z, e.kart.x, ey, e.kart.z)) continue;
         d = gap + rise;
       }
       if (!direct && d > radius) continue;

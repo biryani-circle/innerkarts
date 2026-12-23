@@ -69,7 +69,7 @@ export const STICKY = { fuseMs: 2500, armMs: 150, near: 1.3 };
 export const TRAP_ARM_MS = 200;
 // The Machine Gun and the sentry are the same gun. power is damage per hundred rounds,
 // carried over between ticks so every hit takes whole health points.
-export const GUN = { rate: 50, range: 32, power: 80.3 };
+export const GUN = { rate: 50, range: 32, power: 84.3 };
 // Hovers where the ball lands and tracks the nearest visible enemy.
 export const SENTRY = { lifeMs: 10000, startMs: 500, height: 2.6 };
 // Rockets rain on a circle with twice the area of the marked ring around a flag (radius 9).

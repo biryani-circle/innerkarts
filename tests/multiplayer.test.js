@@ -132,12 +132,12 @@ test('Invincibility blocks damage and knockback for five seconds, then a direct 
   assert.deepEqual(snap(blue).kart, blue.kart);
 });
 
-test('Machine Gun tracks behind, respects range and cover, and deals 80.3 damage per hundred rounds in whole points', (t) => {
+test('Machine Gun tracks behind, respects range and cover, and deals 84.3 damage per hundred rounds in whole points', (t) => {
   const { red, blue, tick, use } = match(t);
   red.kart.yaw *= -1;
   use(red, 'minigun');
   tick(15);
-  assert.equal(100 - blue.hp, Math.floor((175 - red.ammo) * 0.803));
+  assert.equal(100 - blue.hp, Math.floor((175 - red.ammo) * 0.843));
   assert.ok(blue.hp < 100);
   const hp = blue.hp;
   blue.kart.x += 30;
@@ -545,6 +545,11 @@ test('a Nuke fades smoothly, reaches twice as high as wide and climbs the wall o
   const near = top(129), far = top(133);
   assert.ok(near >= 40 && near < 100 && far >= 10 && far < near, `${near} ${far}`);
   assert.equal(top(145), 0);
+  // The deck's side wall has a rail that hangs out over it
+  const behind = (z) => hurt([200, 1, 49.1], [200, 9.384, z]);
+  assert.ok(behind(46) >= 40 && behind(46) < 100 && behind(43) >= 20 && behind(43) < behind(46), `${behind(46)} ${behind(43)}`);
+  // Rails and dividers still give cover on the same level
+  assert.equal(hurt([95, 1, 7], [95, 0, -6]), 0);
   assert.equal(hurt([0, 1, 0], [0, 8.16, 0]), 0, 'a floor overhead still protects');
 });
 

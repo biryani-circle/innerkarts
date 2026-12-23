@@ -2,7 +2,7 @@ import { ARENA } from '../shared/map.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { WEAPONS, lobRange, CHARGE_FULL, chargePower, lobPath } from '../shared/weapons.js';
+import { WEAPONS, chargeTime, lobRange, CHARGE_FULL, chargePower, lobPath } from '../shared/weapons.js';
 
 // Drive the game on a fake clock at 30 Hz.
 function setup() {
@@ -152,4 +152,11 @@ test('the Lob-Grenuke auto-launches once at full charge', () => {
   t.fire(0);
   assert.deepEqual(t.spawned, ['sticky']);
   t.restore();
+});
+
+test('the Airstrike aim moves out 10% slower to the same maximum', () => {
+  assert.ok(Math.abs(CHARGE_FULL / chargeTime('airstrike') - 0.9) < 1e-9);
+  assert.equal(chargeTime('cannon'), CHARGE_FULL);
+  assert.ok(chargePower(0.5, 'airstrike') < chargePower(0.5, 'cannon'));
+  assert.equal(chargePower(9, 'airstrike'), chargePower(9, 'cannon'));
 });

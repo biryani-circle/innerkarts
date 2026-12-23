@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { blocked, solidAt, ARENA, flagBases, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, groundLift, MAX_SPEED, ACCELERATION, SPIKY_MULTIPLIER, STAR_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashKart, slashHits } from '../shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, lobPreview, strikeSpot, lobTime, aimShare, STICKY, chargePower, chargeTime, PROJ, TIERS, STRIKE, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashKart, slashHits } from '../shared/weapons.js';
 import { Prediction } from '../public/js/prediction.js';
 
 // Two human protocol endpoints on one match clock. Use an empty straight
@@ -58,8 +58,8 @@ test('two clients only control their own inputs, with bounded queues and respawn
   for (let i = 1; i <= 100; i++) input(red, i, { throttle: 500 });
   input(red, 100, { throttle: -1 });
   input(blue, 1, { throttle: -1 });
-  tick(4);
-  assert.ok(Math.abs(red.kart.speed - ACCELERATION * 4 / 30) < 1e-8);
+  tick(6);
+  assert.ok(Math.abs(red.kart.speed - ACCELERATION * 6 / 30) < 1e-8);
   assert.equal(blue.kart.speed, -red.kart.speed);
   assert.equal(snap(red).ack, 100);
   assert.equal(snap(blue).ack, 1);
@@ -720,10 +720,10 @@ test('anywhere on the map, all four lobs land where they were aimed and the arro
     Object.assign(game, { projectiles: [], sentries: [], strikes: [], events: [] });
     game.giveWeapon(red, w);
     red.lag = 0;
-    const power = chargePower(held * (WEAPONS[w].autoAt ?? 0.88), w), from = { ...red.kart };
+    const power = chargePower(held * chargeTime(w), w), from = { ...red.kart };
     const first = w === 'cannon' ? volleyPower(power, 0) : power, seen = lobPreview(from, first), end = w === 'airstrike' ? strikeSpot(from, power) : lobPath(from, first).at(-1);
     game.press(red);
-    game.throwLob(red, held * (WEAPONS[w].autoAt ?? 0.88));
+    game.throwLob(red, held * chargeTime(w));
     if (w === 'cannon') game.updateActions(Date.now());
     const shot = game.projectiles[0];
     thrown++;

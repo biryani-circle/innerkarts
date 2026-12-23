@@ -89,7 +89,7 @@ Forward and reverse reach the same speed. Hold the opposite direction to brake, 
 
 Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its key on the number row (**1** to **=**), from "Khel khatam!" to "GG!". It appears above your kart for 2.5 seconds. You can send another when it disappears.
 
-For debugging, enter `super user` as your name. The start screen then asks for the password (`super user`) and a nickname, which is the only name other players see. The emote menu then hands you any weapon. Set `SUPER_PASSWORD` on the server to use another password.
+For debugging, enter `super user` as your name. The start screen then asks for the password (`super user`) and a nickname, which is the only name other players see. The emote menu then hands you any weapon. A panel on the left shows live FPS, ping, jitter, late updates, prediction corrections and server load, and names the likeliest cause of uneven movement. The game's connection resends lost packets by itself, so packet loss shows up there as late updates. Set `SUPER_PASSWORD` on the server to use another password.
 
 Press **Esc** to change volume, graphics quality, chase camera distance, camera shake and the minimap. Choices are saved in your browser. The match keeps running while the window is open.
 
@@ -147,7 +147,7 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Invincibility | `shield` | For five seconds, adds 12% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
-| Airstrike | `airstrike` | Throw a flare. A red circle shows where it will land while you aim. After 0.35 seconds, 30 rockets rain on the area for 1.5 seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 37, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
+| Airstrike | `airstrike` | Throw a flare. Its aim moves out 10% slower than other lobs. A red circle shows where it will land while you aim. After 0.35 seconds, 30 rockets rain on the area for 1.5 seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 37, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
 | Sonic Slash | `slash` | Your kart vanishes in a flash and comes out four kart lengths ahead. Kills every enemy on the straight line between, however many. The line is about one kart wide, measured to the middle of their kart, so aim well. Nothing can hit you during the 0.14 seconds you are gone, so it also works as a dodge. Follows ramps and stops at walls, and cuts up and down slopes to any kart standing in plain sight on the line. |
 
 ### Blasts

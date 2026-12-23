@@ -85,7 +85,9 @@ export const PROJ_KINDS = Object.keys(PROJ);
 
 // Aiming sweeps the whole range in this time. It starts gently, so short throws are easy to place.
 export const CHARGE_FULL = 0.88;
-export const chargeFraction = (heldS, weapon) => Math.min(1, Math.max(0, heldS / (WEAPONS[weapon]?.autoAt ?? CHARGE_FULL)));
+// Seconds from a tap to full range. The Airstrike's aim moves out 10% slower, so it is easier to place.
+export const chargeTime = (weapon) => WEAPONS[weapon]?.autoAt ?? (weapon === 'airstrike' ? CHARGE_FULL / 0.9 : CHARGE_FULL);
+export const chargeFraction = (heldS, weapon) => Math.min(1, Math.max(0, heldS / chargeTime(weapon)));
 export const chargePower = (heldS, weapon) => { const p = chargeFraction(heldS, weapon); return p * (0.6 + 0.4 * p) * (weapon === 'sticky' ? STICKY_POWER : 1); };
 
 // Landing distance from the middle of a standing kart. The longest throw carries from the

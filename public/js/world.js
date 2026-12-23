@@ -1255,7 +1255,9 @@ export class World {
       k.tilt = tilt;
     }
     // The weight shifts as a kart speeds up and brakes. Only for show, so the aim stays true.
-    const pace = (pose.x - k.lastX) * fx + (pose.z - k.lastZ) * fz, v = Math.abs(pace) < 3 ? pace / Math.max(dt, 0.001) : 0;
+    const pace = (pose.x - k.lastX) * fx + (pose.z - k.lastZ) * fz, own = pose.pitch !== undefined;
+    // My own kart knows its real speed. The way it moves on screen also holds small network corrections, which would rock it.
+    const v = own ? pose.vx * fx + pose.vz * fz : Math.abs(pace) < 3 ? pace / Math.max(dt, 0.001) : 0;
     k.pace = (k.pace ?? v) + (v - (k.pace ?? v)) * Math.min(1, dt * 14);
     const push = Math.max(-45, Math.min(45, (k.pace - (k.wasPace ?? k.pace)) / Math.max(dt, 0.001)));
     k.wasPace = k.pace;

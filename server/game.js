@@ -77,6 +77,7 @@ export class Game {
     this.nextId = 1;
     this.events = [];
     this.clock = 0; // set by the first tick
+    this.stepMs = 0; // how long a tick takes to work out, on average
     this.lastRoster = 0;
     this.flags = new FlagManager(this, flagReturnSeconds * 1000);
     this.match = new Match(this, { matchMs: matchSeconds * 1000, overtimeMs: overtimeSeconds * 1000, countdownMs: countdownSeconds * 1000 });
@@ -252,7 +253,7 @@ export class Game {
         const axis = x => Math.max(-1, Math.min(1, x));
         p.controls.push({ s: m.s, time: now, throttle: axis(m.throttle), steer: axis(m.steer) });
         // Commands describe intent only. Backlogs cannot buy extra simulation time.
-        if (p.controls.length > 4) p.controls.shift();
+        if (p.controls.length > 6) { p.controls.shift(); p.owed = Math.max(0, p.owed - 1); }
         break;
       }
       // Fire edges: d = 1 press, 0 release; s = fire sequence; w = pickup id; c = cancel.
@@ -266,6 +267,9 @@ export class Game {
         } else this.fire(p, m, now);
         break;
       }
+      case 'ping': // the super user's stats
+        if (p.superUser && Number.isFinite(m.c)) this.sendTo(p, { t: 'pong', c: m.c, ms: r2(this.stepMs) });
+        break;
       case 'ram': this.claimRam(p, m.v, now); break;
       case 'emote':
         if (!this.match.live || !p.alive || now < (p.nextEmote ?? 0)) return;
@@ -936,6 +940,12 @@ export class Game {
   }
 
   tick() {
+    const began = performance.now();
+    this.step();
+    this.stepMs += (performance.now() - began - this.stepMs) * 0.05;
+  }
+
+  step() {
     const now = Date.now();
     // Timers fire unevenly (15 ms apart on Windows) but every tick moves the karts equally far.
     // This even clock follows the real one slowly, so positions and their times always agree.
@@ -968,7 +978,7 @@ export class Game {
         if (p.controls.length) {
           p.held = p.controls.shift();
           p.ack = p.held.s;
-        } else if (p.held && now - p.held.time < 250) p.owed = Math.min(4, p.owed + 1);
+        } else if (p.held && now - p.held.time < 250) p.owed = Math.min(8, p.owed + 1);
         else p.owed = 0;
         if (p.held && now - p.held.time < 250 && playing && p.frozenUntil <= now) inp = p.held;
       }
@@ -1059,7 +1069,7 @@ export class Game {
     const text = JSON.stringify(snapshot);
     for (const p of this.players.values()) {
       if (p.bot || p.ws?.readyState !== 1) continue;
-      const self = { q: p.spawnSeq, ack: p.ack, kart: p.kart, frozen: Math.max(0, p.frozenUntil - now) };
+      const self = { q: p.spawnSeq, ack: p.ack, owed: p.owed || 0, kart: p.kart, frozen: Math.max(0, p.frozenUntil - now) };
       p.ws.send(`${text.slice(0, -1)},"self":${JSON.stringify(self)}}`);
     }
     if (this.watchers.size) {

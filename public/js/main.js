@@ -10,6 +10,7 @@ import { icons } from './icons.js';
 import { loadSettings, bindSettings } from './settings.js';
 import { Announcer, RANK, flagStatus, flagBanner, objective, mvp } from './ctf-hud.js';
 import { isSuperName } from '/shared/setup.js';
+import { Stats, verdict, rows } from './stats.js';
 import { FLAG, PHASES, isLive } from '/shared/ctf.js';
 import { newKart, freezeKart, knockKart, ramming, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { bodyDist2, bodiesTouch } from '/shared/surfaces.js';
@@ -99,7 +100,11 @@ function connect(hello) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/${lobby.code ? '?room=' + lobby.code : ''}`);
   ws.onopen = () => send(hello);
-  ws.onmessage = (e) => onMsg(JSON.parse(e.data));
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (superUser && m.t === 's') stats.update(performance.now(), m.st, e.data.length);
+    onMsg(m);
+  };
   ws.onclose = (e) => announce(e.code === 4404 ? 'This game has ended' : 'Disconnected: refresh to rejoin', '#fff', 1e9, { rank: RANK.system });
 }
 
@@ -203,7 +208,27 @@ function takeWeapon(w) {
   openEmotes(false);
   send({ t: 'give', w });
 }
+const stats = new Stats();
+let statsT = 0;
+function showStats(t, ms) {
+  if (!superUser) return;
+  stats.frame(t, ms);
+  if (t - statsT < 500) return;
+  statsT = t;
+  send({ t: 'ping', c: performance.now() });
+  const now = stats.read(performance.now()), [level, text] = verdict(now), box = $('stats');
+  const head = document.createElement('b');
+  head.className = level;
+  head.textContent = text;
+  box.replaceChildren(head, ...rows(now, { pending: prediction?.pending.length, calls: world.renderer.info.render.calls, pixels: world.renderer.getPixelRatio() / (window.devicePixelRatio || 1) }).map(([name, value]) => {
+    const row = document.createElement('div'), v = document.createElement('span');
+    v.textContent = value;
+    row.append(name, v);
+    return row;
+  }));
+}
 function showWeaponMenu() {
+  $('stats').hidden = false;
   superUser = true;
   $('emotes').classList.add('weapons');
   $('emotes').setAttribute('aria-label', 'Weapons');
@@ -480,6 +505,7 @@ function onMsg(m) {
       frozenUntil = performance.now() + m.d;
       if (kart && m.d) { freezeKart(kart, m.d / 1000); chargeT0 = 0; } else if (kart) kart.iceT = 0;
       break;
+    case 'pong': stats.pong(performance.now(), m.c, m.ms); break;
     case 's': onSnap(m); break;
   }
 }
@@ -527,7 +553,7 @@ function onSnap(m) {
   if (meAlive && m.self && prediction) {
     const others = m.p.filter((a) => a[0] !== myId && solid(a[0])).map(([, x, y, z]) => ({ x, y, z }));
     frozenUntil = now + m.self.frozen;
-    prediction.reconcile(kart, m.self, others, isLive(phase));
+    stats.corrected(now, prediction.reconcile(kart, m.self, others, isLive(phase)));
   }
   // Which flag each carrier holds
   lastCarryTeam = {};
@@ -950,7 +976,8 @@ function tickFuses(list, clock) {
 let last = performance.now(), acc = 0, deathPos = null, minimapT = 0;
 function loop(t) {
   requestAnimationFrame(loop);
-  const dt = Math.min(0.1, (t - last) / 1000);
+  showStats(t, t - last);
+  const frame = (t - last) / 1000, dt = Math.min(0.1, frame);
   world.adaptResolution(t - last);
   last = t;
   const inp = readInput();
@@ -967,7 +994,7 @@ function loop(t) {
 
   // Own kart: local prediction
   if (kart && meAlive) {
-    acc += dt;
+    acc += Math.min(0.25, frame); // very slow frames still cover their full time
     const others = [];
     for (const [id, p] of poses) if (p && solid(id)) others.push(p);
     while (acc >= 1 / 60) {

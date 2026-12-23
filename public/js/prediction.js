@@ -13,6 +13,7 @@ export class Prediction {
     this.sequence = 0;
     this.pending = [];
     this.partial = null;
+    this.owed = 0; // steps the server already made up while commands were late
     this.before = null; // the pose one step ago, to draw between steps
     this.hop = null; // a Sonic Slash the server has not confirmed yet
     this.behind = 0; // how far the drawn pose trails the newest step, in ms
@@ -24,13 +25,18 @@ export class Prediction {
     const ev = stepKart(kart, this.partial || input, 1 / 60);
     collideKarts(kart, others);
     if (this.partial) {
-      const cmd = { t: 'input', q: this.q, s: ++this.sequence, ...this.partial };
-      this.pending.push(cmd);
-      if (this.pending.length > 45) this.pending.shift();
-      this.send(cmd);
+      this.command(this.partial);
       this.partial = null;
     } else this.partial = input;
     return ev;
+  }
+
+  command(input) {
+    const cmd = { t: 'input', q: this.q, s: ++this.sequence, throttle: input.throttle, steer: input.steer };
+    this.pending.push(cmd);
+    if (this.pending.length > 45) this.pending.shift();
+    this.send(cmd);
+    this.held = input;
   }
 
   // Returns the path. The kart is drawn at the far end at once instead of sliding there.
@@ -41,9 +47,14 @@ export class Prediction {
     return path;
   }
 
+  // Returns how far off the prediction was.
   reconcile(kart, self, others, playing) {
-    if (self.q !== this.q) return;
+    if (self.q !== this.q) return 0;
     this.pending = this.pending.filter((cmd) => cmd.s > self.ack);
+    this.owed = self.owed || 0;
+    // The server is ahead of all that was sent. Catch up once and stay there, or the kart would
+    // jump ahead with every update and slide back in between.
+    if (playing && this.held) while (this.pending.length < this.owed) this.command(this.held);
     const corrected = { ...self.kart };
     let elapsed = 0;
     const replay = (cmd) => {
@@ -55,7 +66,9 @@ export class Prediction {
     if (this.hop && (corrected.hops >= this.hop.n || self.ack > this.hop.s + 10)) this.hop = null;
     let hop = this.hop;
     const jump = () => { if (hop) slashKart(corrected); hop = null; };
-    for (const cmd of this.pending) {
+    // The server repeated the last command for the late ones and will skip as many, so running
+    // them here as well would throw the kart forward and back again.
+    for (const cmd of this.pending.slice(this.owed)) {
       if (hop && cmd.s > hop.s) jump();
       replay(cmd);
       replay(cmd);
@@ -68,13 +81,15 @@ export class Prediction {
     for (const key of Object.keys(this.offset)) {
       this.offset[key] = smooth ? this.offset[key] + kart[key] - corrected[key] : 0;
     }
+    const error = Math.hypot(kart.x - corrected.x, kart.z - corrected.z);
     Object.assign(kart, corrected);
+    return error;
   }
 
   // How far this kart runs ahead of the server's clock on screen, in ms.
   // age: time since the newest snapshot, by that same clock.
   lead(age) {
-    return Math.max(0, this.pending.length * 1000 / 30 + (this.partial ? 1000 / 60 : 0) - this.behind - age);
+    return Math.max(0, Math.max(0, this.pending.length - this.owed) * 1000 / 30 + (this.partial ? 1000 / 60 : 0) - this.behind - age);
   }
 
   // part: how much of the next step has gone by, 0..1. Screens rarely refresh in time with

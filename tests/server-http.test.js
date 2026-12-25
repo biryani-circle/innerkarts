@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readBuild } from './support/build.js';
-import { ROOT, startRustServer, request } from './support/rust-server.js';
+import { BOT_TYPES, cleanSetup } from '../shared/setup.js';
+import { ROOT, startRustServer, request, connect } from './support/rust-server.js';
 
 const json = (res) => JSON.parse(res.body.toString());
 const post = (base, target, body, headers) => request(base, target, { method: 'POST', body, headers });
@@ -15,7 +16,7 @@ const post = (base, target, body, headers) => request(base, target, { method: 'P
 test('rust server: health, and the banner says what is being played', async (t) => {
   // Named, so the test says the same under `ARENA=stormspire npm test`
   const server = await startRustServer(t, { ARENA: 'showdown' });
-  assert.match(server.stdout, /^\n  Inner Karts: showdown CTF\n  Local:   http:\/\/localhost:\d+\n(  LAN:     http:\/\/[\d.]+:\d+\n)?  Teams of 4, bots on, first to 3 captures\n\n$/);
+  assert.match(server.stdout, /^\n  Inner Karts: showdown CTF\n  Local:   http:\/\/localhost:\d+\n(  LAN:     http:\/\/[\d.]+:\d+\n)?  Teams of 4, bots on, first to 10 captures\n\n$/);
   for (const method of ['GET', 'POST']) {
     const res = await request(server.base, '/health', { method });
     assert.equal(res.status, 200);
@@ -44,6 +45,27 @@ test('rust server: the super user check answers 204 or 403', async (t) => {
   assert.equal((await request(server.base, '/api/super')).status, 404, 'only POST is the API');
 });
 
+test('rust server: without DEBUG_TOOLS there is no super user, and the page says so', async (t) => {
+  // On, unless the server is told otherwise or runs on Render, where everyone plays
+  const cases = [
+    [{}, true], [{ DEBUG_TOOLS: '1' }, true], [{ DEBUG_TOOLS: '0' }, false], [{ DEBUG_TOOLS: 'yes' }, false],
+    [{ RENDER: 'true' }, false], [{ RENDER: 'true', DEBUG_TOOLS: '1' }, true],
+  ];
+  for (const [env, on] of cases) {
+    const server = await startRustServer(t, env);
+    const said = JSON.stringify(env);
+    const html = (await request(server.base, '/')).body.toString();
+    assert.equal(html.startsWith('<!doctype html>\n<html data-debug lang="en"'), on, `the page with ${said}`);
+    assert.equal(html.includes('data-debug'), on, `the page with ${said}`);
+    const login = await post(server.base, '/api/super', '{"name":"Super User","password":"super user"}');
+    assert.equal(login.status, on ? 204 : 404, `the login with ${said}`);
+    // Nobody is made the super user by the game either, whatever password they send
+    const client = await connect(t, server.ws);
+    client.send({ t: 'join', name: 'Ada', login: { name: 'Super User', password: 'super user' } });
+    assert.equal((await client.next('welcome')).su, on, `the welcome with ${said}`);
+  }
+});
+
 test('rust server: rooms are created, looked up and refused over HTTP', async (t) => {
   const server = await startRustServer(t);
   const made = await post(server.base, '/api/rooms', '{"bots":2,"captures":5,"level":"easy","minutes":99}');
@@ -52,13 +74,24 @@ test('rust server: rooms are created, looked up and refused over HTTP', async (t
   assert.equal(made.headers['cache-control'], 'no-store');
   const room = json(made);
   assert.match(room.code, /^[BCDFGHJKLMNPQRSTVWXZ2-9]{5}$/);
-  assert.deepEqual(room.setup, { level: 'easy', bots: 2, captures: 5, minutes: 30 });
+  assert.deepEqual(room.setup, { level: 'easy', pickups: 'all', bots: 2, captures: 5, minutes: 30 });
   assert.deepEqual(Object.keys(room).slice(0, 2), ['code', 'setup']);
   // Asked for as localhost, a link has to name an address other devices can reach
   if ('origin' in room) assert.match(room.origin, new RegExp(`^http://\\d+\\.\\d+\\.\\d+\\.\\d+:${server.port}$`));
   const elsewhere = json(await post(server.base, '/api/rooms', '{}', { Host: 'karts.example.com' }));
   assert.equal('origin' in elsewhere, false, 'a public host needs no other address');
-  assert.deepEqual(elsewhere.setup, { level: 'normal', bots: 7, captures: 3, minutes: 8 });
+  assert.deepEqual(elsewhere.setup, { level: 'normal', pickups: 'all', bots: 7, captures: 10, minutes: 0 });
+
+  // What the boxes hold and which kinds of bots join are cleaned the way shared/setup.js does
+  const setupOf = async (asked) => json(await post(server.base, '/api/rooms', JSON.stringify(asked))).setup;
+  for (const asked of [
+    { pickups: 'random', minutes: 0 }, { pickups: 'lobs' }, { pickups: 'nonsense' },
+    { pickups: 'custom', items: ['rocket', 'mine', 'no such weapon'] }, { pickups: 'custom', items: [] }, { pickups: 'custom' },
+    { bots: 4, styles: ['guard', 'runner', 'pilot'] }, { bots: 4, styles: [] }, { bots: 4, styles: Object.keys(BOT_TYPES) }, { bots: 0, styles: ['guard'] },
+    { captures: 99, bots: -3, minutes: 4.6, level: 'brutal' },
+  ]) assert.deepEqual(await setupOf(asked), cleanSetup(asked), JSON.stringify(asked));
+  assert.deepEqual(await setupOf({ pickups: 'custom', items: ['rocket', 'mine'] }), { level: 'normal', pickups: 'custom', items: ['rocket', 'mine'], bots: 7, captures: 10, minutes: 0 });
+  assert.deepEqual(await setupOf({ bots: 4, styles: ['guard', 'runner'] }), { level: 'normal', pickups: 'all', bots: 4, captures: 10, minutes: 0, styles: ['runner', 'guard'] });
 
   for (const code of [room.code, room.code.toLowerCase()]) {
     const found = await request(server.base, `/api/rooms/${code}`);
@@ -121,9 +154,11 @@ const file = (name) => {
   return { status: 200, type: TYPES[path.extname(name)], cache: 'no-cache', etag, body: data.toString('base64') };
 };
 const unchanged = (name) => ({ ...file(name), status: 304, body: '' });
-// The page is filled in for the build, the arena and the bots, and has no ETag
+// The page is filled in for the build, the arena, the bots and the super user's tools
+// (on unless DEBUG_TOOLS or RENDER says otherwise), and has no ETag
 const page = (env) => {
   let html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8').replace('data-build=""', `data-build="${readBuild()}"`);
+  if (env.DEBUG_TOOLS !== '0') html = html.replace('<html ', '<html data-debug ');
   if (env.ARENA === 'stormspire') html = html.replace('data-arena="showdown"', 'data-arena="stormspire"').replace('Showdown arena', 'Stormspire Isles arena');
   if (env.BOTS === '0') html = html.replace('Bots fill empty slots.', 'Bots are off.');
   return { status: 200, type: TYPES['.html'], cache: 'no-cache', etag: undefined, body: Buffer.from(html).toString('base64') };
@@ -136,6 +171,7 @@ const TARGETS = [
   ['/style.css', 'public/style.css'], ['/menu.css', 'public/menu.css'], ['/favicon.svg', 'public/favicon.svg'],
   ['/js/main.js', 'public/js/main.js'], ['/js/./main.js', 'public/js/main.js'], ['/js//main.js', 'public/js/main.js'],
   ['/shared/net.js', 'shared/net.js'], ['/shared/physics.js', 'shared/physics.js'], ['/vendor/three.module.js', THREE],
+  ['/vendor/three.module.min.js', 'node_modules/three/build/three.module.min.js'], // the one the page imports
   ['/nope.js', null], ['/js', null], ['/js/', null], ['/shared', null], ['/shared/', null], ['/vendor/', null], ['/js/main.js/', null],
   ['/api', null], ['/api/rooms/', null], ['/api/rooms/AB-CD', null],
   // Ways out of the mounted directories, which must all end at "Not found"
@@ -146,7 +182,7 @@ const TARGETS = [
 ];
 
 test('rust server: files are sent byte for byte, with the status and headers browsers know', async (t) => {
-  for (const env of [{ ARENA: 'showdown' }, { ARENA: 'stormspire', BOTS: '0' }]) {
+  for (const env of [{ ARENA: 'showdown' }, { ARENA: 'stormspire', BOTS: '0', DEBUG_TOOLS: '0' }]) {
     const rust = await startRustServer(t, env);
     for (const [target, name] of TARGETS) {
       const expected = name === PAGE ? page(env) : name ? file(name) : NOT_FOUND;
@@ -156,6 +192,7 @@ test('rust server: files are sent byte for byte, with the status and headers bro
     assert.ok(html.includes(`data-build="${readBuild()}"`), 'the page carries the fingerprint of shared/');
     assert.equal(html.includes('data-arena="stormspire"'), env.ARENA === 'stormspire');
     assert.equal(html.includes('Bots are off.'), env.BOTS === '0');
+    assert.equal(html.includes('<html data-debug '), env.DEBUG_TOOLS !== '0');
 
     // The browser asks again with the ETag it has and is told nothing changed
     for (const [target, name] of [['/style.css', 'public/style.css'], ['/shared/net.js', 'shared/net.js'], ['/vendor/three.module.js', THREE]]) {

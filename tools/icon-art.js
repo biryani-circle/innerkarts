@@ -57,8 +57,28 @@ const flash = (x, y, z, dir, spread, sizes, scale = 1) => sizes.map((len, i) => 
 const flame = (x, y, a, len, w, z = -0.6) => [[1, 0xff6a1c, 1], [0.66, 0xffc02e, 0.62], [0.36, 0xfff3a8, 0.36]].map(([l, hex, k], i) =>
   ribbon([[x, y], [x + Math.cos(a) * len * l * 0.5, y + Math.sin(a) * len * l * 0.5], [x + Math.cos(a) * len * l, y + Math.sin(a) * len * l]],
     (t) => w * k * Math.sqrt(Math.max(0, 1 - t)) * (0.8 + 0.5 * Math.sin(t * 3)), () => [hex, 1], z + i * 0.05));
+// The Molotov's fire: it grips the burning end of the cloth, as wide as the cloth and leaning with it,
+// then rises straight up. It is placed from the model, so it always sits on the cloth.
+const ragFire = (bottle, tall, w) => {
+  bottle.updateMatrixWorld(true);
+  const on = (y) => bottle.localToWorld(new THREE.Vector3(0, y, 0)), foot = on(0.98), rim = on(1.22), z = rim.z;
+  const path = new THREE.CatmullRomCurve3([foot, rim, new THREE.Vector3(rim.x + 0.06, rim.y + tall * 0.42, z), new THREE.Vector3(rim.x + 0.04, rim.y + tall, z)]);
+  return [[0, 1, 0xff6a1c, 1], [0.1, 0.72, 0xffc02e, 0.66], [0.17, 0.48, 0xfff3a8, 0.36]].map(([from, to, hex, k], i) => {
+    const points = [0, 0.25, 0.5, 0.75, 1].map((t) => path.getPointAt(from + (to - from) * t)).map((p) => [p.x, p.y]);
+    const mesh = ribbon(points, (t) => w * k * Math.sin(Math.PI * t ** 0.5) ** 0.8, () => [hex, 1], z);
+    mesh.material.depthTest = false; // around the cloth, so also in front of it
+    mesh.renderOrder = 1 + i;
+    return mesh;
+  });
+};
 
 const scenes = {
+  // Leaning to the right, while the flame around the top of the cloth burns straight up as fire does
+  molotov: () => {
+    const bottle = put('molotov:held', [-0.32, -1.1], [0.12, 0, 1], 1.78, [0.36, 1, 0]);
+    return [bottle, ...ragFire(bottle, 1.75, 0.62)];
+  },
+  powerpunch: () => [place(slab(starShape(1.75, 0.62, 9), 0xffd23f, 0.1, 0.05), 1.15, 0.45, -2.5), put('powerpunch', [-0.25, -0.1], [1, 0.3, 0.42], 2.15, [0, 1, 0.25])],
   heavy: () => [put('heavy', [0.25, 0.2], [1, 0.8, 0.35], 1.75), ...flame(-1.35, -1.15, -2.45, 1.8, 0.62, -1.5)],
   rocket: () => [[-1.05, 0.95, 1.25], [0.85, 0.65, 1.5], [0.35, -1.25, 1.25]].flatMap(([x, y, s], i) => {
     const a = 0.8;
@@ -106,7 +126,7 @@ const scenes = {
       .map(([x, y, z, a, s]) => place(slab(starShape(0.92), 0xffc41f, 0.2, 0.1), x * 0.95, y * 0.95, z, a, s))];
   },
   decoy: () => { const o = equipment('crate'); o.scale.setScalar(1.72); o.rotation.set(0.32, 0.5, -0.12, 'ZXY'); return [o]; },
-  airstrike: () => [put('airstrike', [0, -0.35], [0.12, 0.42, 1], 1.95, [0, 1, 0]), ...[[-1.25, 1.75], [1.25, 1.85], [0, 2.5]].map(([x, y]) => ribbon([[x, y - 0.5], [x, y], [x, y + 0.75]], (t) => 0.34 * (1 - t * 0.5), (t) => [t < 0.4 ? 0xffc02e : 0xff6a1c, 1 - t], -2))],
+  airstrike: () => [put('airstrike', [-0.3, -1.45], [-0.3, 0.12, 1], 5, [0.28, 1, 0])], // large, with the end of its antenna cut off
   slash: () => [put('slash', [-1.15, -1.15, 1], [1, 0.95, 0.2], 1.6, [0, 0.15, 1]),
     ribbon([[-2.5, 0.6], [-1.3, 2.1], [0.6, 2.5], [2.3, 1.5]], (t) => 0.42 * Math.sin(Math.PI * t), (t) => [t > 0.5 ? 0xffffff : 0x39c6ff, 0.35 + 0.65 * t], -1),
     ribbon([[-1.5, -2.3], [0.5, -2.35], [2, -1.2], [2.5, 0.4]], (t) => 0.3 * Math.sin(Math.PI * t), (t) => [t > 0.5 ? 0xffffff : 0x39c6ff, 0.35 + 0.65 * t], -1),

@@ -26,6 +26,16 @@ export class Track {
   // Where the server last had the kart
   get newest() { return this.buf.at(-1); }
 
+  // The kart as mine bumps into it: where the server last had it, and how fast it was going
+  // there, from the update before. A bump passes speed on by how hard it is, so without the
+  // speed two karts that meet would be worked out as one driving into a parked one.
+  get bumper() {
+    const at = this.buf.at(-1), was = this.buf.at(-2);
+    if (!at) return null;
+    const s = was && !at.hop && at.t > was.t ? 1000 / (at.t - was.t) : 0;
+    return { x: at.x, y: at.y, z: at.z, vx: s ? (at.x - was.x) * s : 0, vz: s ? (at.z - was.z) * s : 0 };
+  }
+
   // t: the server's time for this position. hop: it got there by a Sonic Slash.
   push(t, x, y, z, yaw, hop = false) {
     const buf = this.buf;

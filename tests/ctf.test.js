@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ARENA, TEAMS, flagBases, spawns, groundAt, blocked, boxSpots, waypoints, wpEdges } from '../shared/map.js';
-import { newKart, stepKart, collideAll, knockKart } from '../shared/physics.js';
+import { newKart, stepKart, collideKarts, collideAll, knockKart } from '../shared/physics.js';
 import { STEP } from '../shared/net.js';
 
 // How many steps a kart makes in this many seconds
@@ -10,14 +10,28 @@ const stepsIn = (seconds) => Math.round(seconds / STEP);
 // An empty stretch of ground away from both bases
 const FIELD = ARENA === 'showdown' ? { x: 95, z: 35 } : { x: 66, z: 0 };
 
-test('a kart that drives into another is held back, and the two give way alike', () => {
-  const y = groundAt(FIELD.x, FIELD.z, 50), a = newKart(FIELD.x, y, FIELD.z, 0), b = newKart(FIELD.x, y, FIELD.z + 2, 0);
-  a.vz = a.speed = 20;
-  collideAll([a, b], () => true, STEP);
+test('a kart that drives into another shoves it along and is held back', () => {
+  const y = groundAt(FIELD.x, FIELD.z, 50), pair = () => [{ ...newKart(FIELD.x, y, FIELD.z, 0), vz: 20, speed: 20 }, newKart(FIELD.x, y, FIELD.z + 2, 0)];
+  const [a, b] = pair();
+  collideAll([a, b], () => true);
+  // Three quarters of the speed go to the kart that was hit
+  assert.ok(Math.abs(a.vz - 5) < 1e-9 && Math.abs(b.vz - 15) < 1e-9, `${a.vz} ${b.vz}`);
+  assert.ok(Math.abs(a.speed - 5) < 1e-9 && Math.abs(b.speed - 15) < 1e-9, 'and the wheels go along');
+  // A hit this hard is shared evenly, and so is the way back out: they end exactly apart
   assert.ok(Math.abs(a.z - (FIELD.z - 0.25)) < 1e-9 && Math.abs(b.z - (FIELD.z + 2.25)) < 1e-9, 'half the overlap each');
-  assert.ok(a.vz < 0 && a.vz > -4.1);
-  assert.ok(Math.abs(a.speed - 20 * 0.85) < 1e-9, 'a bump costs 15% of the speed');
-  assert.deepEqual([b.vx, b.vz, b.speed], [0, 0, 0], 'the one that stood there is moved, not sent off');
+  // The order of the karts makes no difference, and a browser that moves only its own kart agrees
+  const [c, d] = pair();
+  collideAll([d, c], () => true);
+  assert.deepEqual([c, d], [a, b]);
+  const [mine, other] = pair();
+  collideKarts(mine, [{ ...other }]);
+  assert.deepEqual(mine, a);
+  assert.deepEqual(other, pair()[1], 'each kart moves only itself');
+  // Still touching, but already moving apart
+  Object.assign(b, { z: a.z + 2.5 });
+  const same = [{ ...a }, { ...b }];
+  collideAll([a, b], () => true);
+  assert.deepEqual([a, b], same, 'karts that move apart are left alone');
 });
 
 // ---------- arena ----------

@@ -2,7 +2,7 @@
 
 A multiplayer **Capture the Flag** kart game that runs in your browser. Race across floating arenas, pick up weapons, and bring the enemy flag home. Start a match solo with bots or invite friends to join the same server.
 
-**2 arenas** · **14 pickups** · **4v4 by default** · **Three.js, Rust and WebSockets**
+**2 arenas** · **16 pickups** · **4v4 by default** · **Three.js, Rust and WebSockets**
 
 ![A blue kart sliding past its home flag on Showdown while a red kart rams a smoking wreck](docs/showdown/gameplay.jpg)
 
@@ -42,7 +42,7 @@ On the **Image** tab, click **+ Add image** or drop a PNG, JPG or WebP file up t
 
 The browser saves your choices locally. Drivers and spectators receive a 48 × 48 pixel copy when you join as a driver. The original file stays on your device. Simple, high-contrast artwork works best.
 
-**Create a game with your own rules.** Choose **Create game** on the start screen, set the bot difficulty, number of bots, captures to win and match length, then share the invite link. Teams stay as even as possible as people join. Everyone can pick the same side and play against the bots. The link expires ten minutes after the last person leaves, or when the server restarts.
+**Create a game with your own rules.** Choose **Create game** on the start screen, choose the weapons, set the bot difficulty, number and kinds of bots, captures to win and an optional time limit, then share the invite link. **Lobs** fills the boxes with Cannonballs, Lob-Grenukes, Lob Sentries, Molotovs and Airstrikes, and **Melee** with Spiky-Go-Rounds, Invincibility, Sonic Slashes and Power Punches. **Randomizer** hands out every weapon with a different effect, see [Randomizer](#randomizer). With **Custom**, click a weapon to take it out or put it back. Teams stay as even as possible as people join. Everyone can pick the same side and play against the bots. The link expires ten minutes after the last person leaves, or when the server restarts.
 
 **Bots come in three levels.** Easy bots react slowly and miss traps. Normal bots lead their shots and dodge. Hard bots react fastest and aim best.
 
@@ -56,6 +56,31 @@ The browser saves your choices locally. Drivers and spectators receive a 48 × 4
 | Camper | Hides beside cover where you are likely to pass, then moves to a new spot. |
 | All-rounder | Mixes attacking, fighting and defending as the match needs. |
 
+## Randomizer
+
+Every loot box gives you a weapon that does something else than usual. Each weapon has one to three mixes, and each pickup draws one of them. The badge shows its name and what it does. The shots look like what they do, or carry a colored glow. A mixed nuke still kills within 5 units of where it hits. The three Lob Sentries of a Lob Sentry Grenuke last 5 seconds instead of 10.
+
+| Weapon | Mixes |
+|---|---|
+| Nuke | **Airstrike Nuke**: calls five airstrikes where it hits<br>**Grenuke Burst**: throws out five Lob-Grenukes |
+| Rockets | **Freeze Rockets**: freeze everyone near the hit<br>**Fire Rockets**: set the ground on fire |
+| Snowball Blaster | **Fireball Blaster**: set the ground on fire |
+| Bullets | **Flying Punches**: nine boxing gloves · steer the burst<br>**Freeze Bullets**: freeze everyone near the hit |
+| Machine Gun | **Flamethrower**: auto-targets · sets karts on fire<br>**Freeze Ray**: auto-targets · frostbite, then ice |
+| Mines | **Lob-Grenuke Mines**: drop behind you<br>**Loot Box Mines**: drop fake loot boxes behind you |
+| Spiky-Go-Round | **Nuke-Go-Round**: five nukes · ram opponents<br>**Airstrike-Go-Round**: five airstrikes · ram opponents |
+| Lob-Grenuke | **Boxing Grenuke**: punches everyone near it away<br>**Lob Sentry Grenuke**: goes off into three Lob Sentries |
+| Cannonballs | **Airstrike Cannon**: carpet bombs the line you aim along<br>**Grenuke Cannon**: fires four Lob-Grenukes |
+| Invincibility | **Burning Star**: leaves a trail of fire<br>**Grenuke Star**: leaves Lob-Grenukes behind |
+| Fake Loot Box | **Lob Sentry Box**: cracks open when someone is near<br>**Ice Box**: cracks open when someone is near |
+| Lob Sentry | **Boxing Sentry**: keeps punching karts back<br>**Snow Sentry**: fires snowballs |
+| Airstrike | **Nuke Strike**: ten nukes fall from the sky<br>**Firestorm**: fire falls from the sky |
+| Sonic Slash | **Triple Slash**: three slashes, one after another |
+| Molotov | **Frost Molotov**: frostbite · then frozen solid<br>**Bottle of Mines**: scatters seven mines |
+| Power Punch | **Mine Punch**: they drop your mines as they fly<br>**Airstrike Punch**: rockets fall where they come to rest |
+
+Going into the ice of a Frost Molotov gives you frostbite: your kart turns blue and drives at about half speed until three seconds after you are out. Stay for 0.6 seconds and you are frozen solid until the ice is gone, 4.5 seconds after it landed. The Freeze Ray does the same after 0.8 seconds of hits, for two seconds. The Flamethrower deals 60% of the Machine Gun's damage and keeps its target burning, the Freeze Ray deals 40%. Airstrikes and fires from mixes are smaller than the real ones, except the Airstrike's own. The mixes are in `shared/mixes.js`.
+
 ## How to score
 
 1. Drive over the enemy flag to pick it up.
@@ -66,7 +91,7 @@ Carrying the flag replaces the held pickup and blocks new pickups. Active effect
 
 The bar at the top shows where both flags are, and the line below it says what to do next, including why a carrier cannot score yet.
 
-A match starts with a three-second countdown once both teams have a driver. The default match ends after **three captures** or **eight minutes**. A tie goes to **overtime**: the next capture wins, and after two minutes it is a draw. The results rank captures and flag returns above wrecks.
+A match starts with a three-second countdown once both teams have a driver. The first team to **ten captures** wins, and there is no time limit. In a match with one, a tie goes to **overtime**: the next capture wins, and after two minutes it is a draw. The results rank captures and flag returns above wrecks.
 
 After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends the protection early.
 
@@ -83,15 +108,18 @@ After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends 
 | Send Hi, Nice, Haha, Oops, Help or GG | **1** through **6**, respectively |
 | Respawn | **R** |
 | Toggle sound | **M** |
+| Show or hide the mini-map | **N** |
 | Settings | **Esc** |
 
-Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Steering slides the kart on its own. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) a little over two kart lengths across.
+Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Braking to change direction, either way, leaves a tenth of the steering until the kart stops, and it comes back over the next second. While it still rolls the old way it keeps steering that way, and the steering turns over as the kart does. Anything faster than normal driving, such as a boost, takes off when flat ground turns into a slope down. Steering slides the kart on its own. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) about two kart lengths across.
+
+Karts are heavy. They coast and slide a long way, and driving into another kart shoves it along, by how hard you hit it. Pushing off right next to one does not move it. Every hit on a wall lifts the wheels at that end, carries the kart up the wall and rolls it back, all by one formula from the speed straight into the wall. A tap only nudges it, a crash at full speed throws it up, and a glancing hit mostly slides along. That never carries it over a rail or onto a ledge. Driving into a slope throws the nose up the same way.
 
 Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its key on the number row (**1** to **=**), from "Khel khatam!" to "GG!". It appears above your kart for 2.5 seconds. You can send another when it disappears.
 
-For debugging, enter `super user` as your name. The start screen then asks for the password (`super user`) and a nickname, which is the only name other players see. The emote menu then hands you any weapon. A panel on the left shows live FPS, ping, jitter, late updates, prediction corrections and server load, and names the likeliest cause of uneven movement. The game's connection resends lost packets by itself, so packet loss shows up there as late updates. A shot is drawn on the shooter's screen at once. If the server refuses it, it tells the shooter and the shot disappears again. On an uneven connection the other karts are drawn up to 200 ms in the past instead of 32, so they keep moving evenly. Set `SUPER_PASSWORD` on the server to use another password.
+For debugging on your own computer, enter `super user` as your name. This login does not exist on Render. Set `DEBUG_TOOLS` to `1` or `0` to turn it on or off anywhere. The start screen then asks for the password (`super user`) and a nickname, which is the only name other players see. The emote menu (Q) then hands you any weapon. Its **Randomizer** tab has every mix, in any game. Press Q twice to get the last one again. Three kinds of enemies appear half a kart length in front of you: press E, then 1 for one that stands still, 2 for one that keeps driving straight on or 3 for one that follows you and bumps into you. Press E twice to get the last kind again. None of them shoots. K kicks every bot, and pressing it again brings the usual ones back. They stay until they are wrecked, up to eight at a time. A panel on the left shows live FPS, ping, jitter, late updates, prediction corrections and server load, and names the likeliest cause of uneven movement. The game's connection resends lost packets by itself, so packet loss shows up there as late updates. A shot is drawn on the shooter's screen at once. If the server refuses it, it tells the shooter and the shot disappears again. On an uneven connection the other karts are drawn up to 200 ms in the past instead of 32, so they keep moving evenly. Set `SUPER_PASSWORD` on the server to use another password.
 
-Press **Esc** to change volume, graphics quality, frame rate, chase camera distance, camera shake and the minimap. **Frame rate** is **60** unless you choose **Max**, which draws on every refresh of your screen. **Ping and FPS** shows both numbers at the top left while you play. Choices are saved in your browser. The match keeps running while the window is open.
+Press **Esc** to change the overall volume, the sound effects and the engine sound on their own, graphics quality, chase camera distance, camera shake and the mini-map. **Ping and FPS** shows both numbers at the top left while you play. Choices are saved in your browser. The match keeps running while the window is open.
 
 ### Spectating
 
@@ -105,7 +133,7 @@ Click **Spectate** on the start screen, or switch from the settings window durin
 
 ![Overhead map of Showdown with red base on the left and blue base on the right](docs/showdown/overview.png)
 
-Follow the yellow chevrons through the center. Each court has one outer purple bridge to the middle and one ramp up to the home deck. Look for the lightning emblem to find both. The red and blue routes sit on opposite sides of the arena.
+Follow the yellow chevrons through the center. Each court has one outer purple bridge to the middle and one ramp up to the home deck. Look for the lightning emblem to find both. From that ramp, a shortcut runs around the outer side of the front pillar to the flag. It is so tight that a third of the kart hangs over the edge, so creep through. The red and blue routes sit on opposite sides of the arena.
 
 **Watch the wrecks.** A smashed kart flies up, tumbles onto its side or roof and smokes. Drive into it to shove it around. It fades after six seconds. Wrecks never block shots or slow you down, and each player's screen moves its own copy.
 
@@ -125,7 +153,7 @@ ARENA=stormspire npm start
 
 ## Pickups
 
-Drive through a **?** box with an empty slot. The kart shows the equipped weapon, except for Mines, Spiky-Go-Round, Invincibility, the Fake Loot Box and the Airstrike. Those stay secret until used. The circular icon shows the remaining groups, rounds, mines or seconds where applicable. One press starts the entire sequence. For lobbed shots, hold to aim and release to fire.
+Drive through a **?** box with an empty slot. The kart shows the equipped weapon, except for Mines, Spiky-Go-Round, Invincibility, the Fake Loot Box and the Airstrike. Those stay secret until used, though teammates see the field radio in the hand of a driver with an Airstrike. The circular icon shows the remaining groups, rounds, mines or seconds where applicable. One press starts the entire sequence. For lobbed shots, hold to aim and release to fire.
 
 ![The twelve pickup badges: nuke, rockets, snowballs, bullets, machine gun, mine, spikes, dynamite, cannonballs, invincibility, fake loot box and sentry](docs/showdown/pickups.png)
 
@@ -137,42 +165,44 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | --- | --- | --- |
 | Nuke | `heavy` | One direct hit kills. Has the [widest blast](#blasts). The wrecked kart explodes and takes nearby teammates with it. |
 | Rockets | `rocket` | Three rockets that spread out over distance. One direct hit kills. Splash deals 10 to 25. |
-| Snowball Blaster | `frost` | Three shots, 7 damage each, reaching about 60 units. Touch a frozen opponent within three seconds to shatter them. Also knocks an active Spiky-Go-Round off. |
+| Snowball Blaster | `frost` | Three shots, 7 damage each, reaching about 61 units. Freezes for two seconds, and more hits do not make it longer. Cracks spread through the ice until it breaks open and lets the kart go. Touch a frozen opponent before that to shatter them. Also knocks an active Spiky-Go-Round off. |
 | Bullets | `burst` | Nine groups of three, 13 damage per bullet. Three full groups kill. Steer between groups. |
-| Machine Gun | `minigun` | Tracks the nearest visible enemy within 32 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 42 damage per second. |
+| Machine Gun | `minigun` | Tracks the nearest visible enemy within 33.6 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 48 damage per second, so it kills in 2.1 seconds. |
 | Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
-| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for six seconds. Adds 10% speed and acceleration and reduces nonlethal base damage by 10%. |
-| Lob-Grenuke | `sticky` | A proximity mine. Sticks to whatever it hits, ground or wall, and stays silent for 3 seconds. Then it ticks for 2.5 more and goes off by itself. Flies up to 95 units, 5% less than the cannon. Auto-launches after 0.88 seconds of aiming. A direct hit explodes at once and kills. An enemy who drives into it dies. One speeding away from it sets it off too, but takes less the further it got. Its [blast](#blasts) is 69% as wide as the Nuke's. |
-| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk outward, the last landing at the aimed range. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 0.88 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
-| Invincibility | `shield` | For five seconds, adds 12% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
+| Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for five seconds. Adds 50% speed and acceleration, with bands of wind streaming off the back of the kart, and gives you up to two thirds of a second in the air off the top of ramps and onto slopes down, and reduces nonlethal base damage by 10%. |
+| Lob-Grenuke | `sticky` | A proximity mine. Sticks to whatever it hits, ground or wall, and stays silent for 3 seconds. Then it ticks for 2.5 more and goes off by itself. A direct hit, or landing with a kart inside its lethal core, explodes at once and kills. An enemy who comes inside its lethal core, 2.71 units from their bodywork, sets it off and dies at once. One in the circle around that, where it still costs half their health or more, makes it beep, and it goes off 0.15 seconds later, so they usually get across hurt. Further out nobody sets it off. Both are spheres around it, measured to the nearest part of the kart, so on a wall it also catches karts above and below. It reaches around the edge of a platform, but not through walls and floors. Its [blast](#blasts) is 74% as wide as the Nuke's. |
+| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk back in, the first landing at the aimed range and the last closest to you. They rise 20% higher than other lobs, which helps against karts on higher ground. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 0.7 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
+| Invincibility | `shield` | For five seconds, adds 46% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
-| Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. For ten seconds it tracks the nearest visible enemy with the Machine Gun's range and damage. Friendly sentries are green, enemy ones red. |
-| Airstrike | `airstrike` | Throw a flare. Its aim moves out 10% slower than other lobs. A red circle shows where it will land while you aim. After 0.35 seconds, 30 rockets rain on the area for 1.5 seconds. Red lines on the ground mark the area and each spot about to be hit. A rocket deals 37, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
-| Sonic Slash | `slash` | Your kart vanishes in a flash and comes out four kart lengths ahead. Kills every enemy on the straight line between, however many. The line is about one kart wide, measured to the middle of their kart, so aim well. Nothing can hit you during the 0.14 seconds you are gone, so it also works as a dodge. Follows ramps and stops at walls, and cuts up and down slopes to any kart standing in plain sight on the line. |
+| Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. It settles on ground and on low ledges, bounces off walls, and unfolds where the gun has room. For ten seconds it tracks the nearest visible enemy with 5% less damage and slightly less range than the Machine Gun. Friendly sentries are green, enemy ones red. |
+| Airstrike | `airstrike` | Call it in by radio. A circle shows where it will land while you aim, and stays there for everyone from the call until the last rocket, even behind walls: green for your team, red for the enemy. After as long as a throw that far would take, 30 rockets rain on the area for 1.5 seconds, slanting in at 45 degrees from behind whoever called it in. Smaller circles in the same color mark each spot about to be hit. They fall more densely toward the middle, so karts driving along the edge or already speeding away usually survive. A rocket deals 37, so three kill. The area is twice as large as the marked circle around a flag. Roofs give cover. |
+| Sonic Slash | `slash` | Your kart vanishes in a flash and comes out four kart lengths ahead. Kills every enemy on the straight line between, however many. The line is about one kart wide, measured to the middle of their kart, so aim well. Nothing can hit you during the 0.14 seconds you are gone, so it also works as a dodge. The blade beats a Spiky-Go-Round: one that is on the line, or whose spikes touch you within 0.3 seconds of coming out, is cut and you are not hurt. Coming out right on top of one kills you both. Follows ramps and stops at walls, and cuts up and down slopes to any kart standing in plain sight on the line. Straight shots that are already behind you when you slash lose you. |
+| Molotov | `molotov` | A lob that sets the ground on fire where it breaks, 12.4 units around, for 7.9 seconds. That is 43% longer than a Lob-Grenuke lies there. The fire deals 20 at a time, and each hit comes sooner than the last. Standing still kills in 2.4 seconds, and overlapping fires add up, so two kill in half the time. Driving burns by distance, the same everywhere in the fire: a full speed pass kills from the middle out to about 85% of the way, one across the very edge leaves 14 health or more, and a kart the fire lands on burns less while it drives out, so it survives if it leaves at once. Whoever gets out keeps burning for 6 or 7 damage every half second, at a steady pace: once after just touching the fire, at most three times. Walls keep the fire out, and it never hurts your own team. A red rim marks an enemy's fire, a green one your team's. |
+| Power Punch | `powerpunch` | A boxing glove on a spring that reaches 3.5 kart lengths past your nose. It is out for 0.28 seconds, turns with your kart and hits whatever it touches. The punch itself does no damage, but it throws every enemy it hits half a kart length into the air and far back, spins them on the way, by 60 degrees when the glove lands on their middle and up to 105 at an end, and they slide without grip or steering for up to 1.5 seconds. A punched kart knocks away any other enemy it slams into, with a little less force, and that one the next. On a ramp the punch goes upward and sends them about 2.5 kart lengths high, except down the ramp, where they are thrown straight back along the slope. Punched up a ramp, or into one from level ground, they are dragged along the slope instead and hop off its top. Slamming into a wall or another enemy hurts, by how hard they hit it, how far they flew and how far away you punched from. A wall that stands at an angle counts almost like one straight ahead: up to about 45 degrees it still wrecks from close by, at 60 it takes about 70, and only a glancing hit takes little. Punched right against a wall they are wrecked and thrown high into the air. After 20 units about half the damage is left, and from 40 units on hardly any. An enemy they slam into takes as much. Walls stop them, open edges do not. A wall or pillar that catches one end of the kart turns it back the other way, harder the further that end is from its middle. If they fall off, you get the wreck. Punching someone who is still flying from another punch shows as a combo in the feed: x2, x3 and so on. |
 
 ### Blasts
 
-Cannonballs deal damage in three rings, measured from the kart's body:
+Damage is calculated from the distance to the kart's body, so every step further out hurts a little less.
 
-| Blast | 100 damage | 76 damage | 44 damage |
-| --- | --- | --- | --- |
-| Cannonballs | up to 1.1 units | up to 3.5 | up to 6.8 |
+A Cannonball kills up to 1.7 units from the body, then fades to 81 damage at 2.9 units, 55 at 5.5 and 41 at 7.
 
-The Lob-Grenuke kills up to 2.1 units from the body, then fades to 50 damage at 5 units, 20 at 6.4 and 5 at 9.
+The Lob-Grenuke kills up to 2.7 units from the body. Outside that a formula sets the damage: 5 + 65 × ((9.66 − distance) / 6.95)^0.75. That is 70 right outside the core, 50 at 5.4 units, 27 at 8 and 5 at the edge, 9.7 units away. The bright ring of the explosion marks where it kills.
 
-The Nuke has no steps. It kills up to 3 units from the body, then fades to 45 damage at 7.7 units and 10 at 13. Height counts half, and the blast climbs walls: hit the side of the flag platform from below to hurt karts near its edge, even behind a rail.
+The Nuke kills up to 3 units from the body, then fades to 45 damage at 7.7 units and 10 at 13. Height counts half, and the blast climbs walls: hit the side of the flag platform from below to hurt karts near its edge, even behind a rail.
 
-All lobs share one range. A tap lands about 1.5 kart lengths away and passes over a kart right in front of you. A full hold carries from the tip of a flag platform to the first purple diamond in the middle of Showdown. While you aim, a curved arrow follows the start of the throw. A full throw takes 1.13 seconds to land. It grows at the same pace whatever is ahead. Only the Airstrike marks its landing, and it comes down there whatever stands in between.
+All lobs share one range, except that the Airstrike reaches 20% further and the Lob-Grenuke 5% less far. A tap lands just under two kart lengths away and passes over a kart right in front of you, though a Lob-Grenuke's blast still reaches it. Cannonballs start further out, so a tap needs a target at least 2.2 kart lengths away. A full hold carries from the tip of a flag platform to just past the first purple diamond in the middle of Showdown. While you aim, a curved arrow follows the start of the throw. An Airstrike has no arrow, only the circle where it lands. It is built from blocks: each quarter of the range you reach adds one and pushes the arrowhead out, while the throw goes exactly as far as you held for. The Lob-Grenuke's arrow does not rest at the quarters: it always shows the aim itself. The Airstrike's circle glides without stops, and it always lands where the circle is. A full throw takes 1.13 seconds to land, a Lob-Grenuke's 0.87, and an Airstrike at its longest 1.3. The aim starts moving out as soon as you press, moves at an even pace, and reaches full range after 0.7 seconds, whatever is ahead. That is for Cannonballs and the Lob Sentry. The others aim slower: a Molotov takes 0.82 seconds, a Lob-Grenuke 0.91, and an Airstrike, which goes further, 2.1: from 60% of its range on, its aim slows down more and more. Only the Airstrike marks its landing, and it comes down there whatever stands in between.
 
 Karts tilt with ramps, and every straight shot leaves along the tilted kart. Lobs ignore the tilt: only the heading and the charge aim them, so ramps and edges never swing the throw. Stop with up to half the kart over an edge and it balances there, nose down, for an angled shot. Arrive too fast and its weight carries it over. The nose alone sets the direction: straight shots never bend, so one fired nose down hits the ground ahead. Shots keep the forward speed of the kart that fires them, so a moving kart never outruns its own lob. The aim preview includes this.
 
-Pickups come in three tiers. Every item in a tier is equally likely.
+Your team's Airstrike circles and the rims of its fires are green, the enemy's are red. So are the Lob-Grenukes, Lob Sentries, rockets, nukes and Molotovs themselves. All blasts and impacts, cannonballs, bullets, turret fire, trails, smoke and flames look the same whoever fired them. Spectators see plain colors.
+
+Pickups come in three tiers. Every item in a tier is equally likely, except the Power Punch, which comes up twice as often.
 
 | Tier | Pickups | Chance each |
 | --- | --- | --- |
-| Common | Rockets, Bullets, Machine Gun | 15.6% |
-| Uncommon | Cannonballs, Lob-Grenuke, Lob Sentry, Nuke, Snowball Blaster, Mines, Spiky-Go-Round, Fake Loot Box, Sonic Slash | 5.2% |
-| Rare | Invincibility, Airstrike | 3.2% |
+| Common | Rockets, Bullets, Machine Gun | 13.5% |
+| Uncommon | Cannonballs, Lob-Grenuke, Lob Sentry, Nuke, Snowball Blaster, Mines, Spiky-Go-Round, Fake Loot Box, Sonic Slash, Molotov, Power Punch | 4.5%, Power Punch 9% |
+| Rare | Invincibility, Airstrike | 2.8% |
 
 See the [Showdown tuning notes](docs/showdown/arena.md#combat-and-movement) for ranges, video timings and estimates.
 
@@ -201,14 +231,15 @@ PORT=8080 npm start
 | `TEAM_SIZE` | `4` | Sets the target number of drivers per team. |
 | `BOTS` | `1` | Set to `0` to disable bots. |
 | `BOT_LEVEL` | `normal` | Bot difficulty in the quick match: `easy`, `normal` or `hard`. |
-| `CAPTURE_LIMIT` | `3` | Captures needed to win. |
-| `MATCH_SECONDS` | `480` | Match duration in seconds. |
+| `CAPTURE_LIMIT` | `10` | Captures needed to win. |
+| `MATCH_SECONDS` | `0` | Match duration in seconds. `0` is no time limit. |
 | `OVERTIME_SECONDS` | `120` | Longest overtime after a tie. `0` ends a tied match as a draw. |
 | `COUNTDOWN_SECONDS` | `3` | Countdown before each match. `0` also skips waiting for both teams. |
 | `FLAG_RETURN_SECONDS` | `20` | How long a dropped flag lies there before it goes home. |
-| `ITEMS` | All 14 | Comma-separated item IDs from the pickup table. |
+| `ITEMS` | All 16 | Comma-separated item IDs from the pickup table. |
 | `PORT` | `3000` | Shared HTTP and WebSocket port, on every address of the machine. |
 | `PRESET` | Unset | `showdown` sets a 20-capture limit, 15-minute matches, and bots off. |
+| `DEBUG_TOOLS` | `1`, on Render `0` | `1` allows the `super user` debugging login, anything else turns it off. Left out, it is on, except where `RENDER` is set, as it is on Render. |
 | `SUPER_PASSWORD` | `super user` | Password for the `super user` debugging name. |
 | `STATIC_DIR` | `.` | Directory that holds `public/`, `shared/` and `node_modules/three/build/`. The Docker image sets it. |
 | `MANUAL_CLOCK` | Unset | Tests only. With `1`, time stands still until a test steps it, so nobody can play. |
@@ -229,16 +260,32 @@ The rules exist twice. The JavaScript in [shared/](shared/) is what the browser 
 | `npm run test:all` | Both of the above. |
 | `ARENA=stormspire npm test` | Run applicable tests on Stormspire Isles. |
 | `npm run golden` | Export `sim/data` and record `sim/tests/golden` again from `shared/*.js`. |
+| `npm run reference` | Record again what the retired Node server's bots answer, for the Rust bots to be held to. |
+| `npm run bless` | Record the whole games again from the Rust game, after a change that was meant to change them. |
 | `SEED=11 npm run simtest -- 600` | Simulate ten minutes of 4v4 bot play and report captures, deaths, and item use. |
 | `RED=hard BLUE=easy npm run simtest -- 600` | Play two bot levels against each other. |
+| `RANDOMIZER=1 ITEMS=rocket,molotov npm run simtest -- 600` | The same with the Randomizer on, and with only some weapons in the loot boxes. |
 | `npm run icons` | Redraw the pickup badges from the weapon models. Needs Chrome. |
 | `node docs/showdown/check-scale.mjs` | Check camera framing and measure acceleration and coasting. |
 
 The Node tests start the real server binary on a manual clock and drive the browser's own prediction, shot and clock code against it. A missing binary, or one older than the Rust sources, is an error and not a skipped test.
 
-**To change a rule**, edit `shared/*.js`, make the same change in `sim/`, run `npm run golden`, then run both test suites. [tools/export-rules.mjs](tools/export-rules.mjs) writes `sim/data` and [tools/export-golden.mjs](tools/export-golden.mjs) writes the recordings. [tests/export.test.js](tests/export.test.js) fails while either is out of date.
+**To change a rule**:
 
-Some recordings cannot be made again. The match transcripts and the bot recordings were taken from the Node server this one replaced, and they are kept as they are. [tools/export/frozen.mjs](tools/export/frozen.mjs) lists them and [tools/export/retired/](tools/export/retired/README.md) keeps their recorders and says which commit they ran on. The Rust tests that replay them now guard the Rust game against changing by accident.
+1. Edit `shared/*.js`, and make the same change in `sim/`.
+2. `npm run golden`. [tools/export-rules.mjs](tools/export-rules.mjs) writes `sim/data`, and [tools/export-golden.mjs](tools/export-golden.mjs) records again what `shared/` answers. [tests/export.test.js](tests/export.test.js) fails while either is out of date.
+3. `npm run reference` records again what the bots of the retired Node server answer on the new rules. It takes that server out of git, so it needs a full clone.
+4. `npm run test:rust`. The Rust game must now agree with all of the above. What still fails are the recorded games, which is the point of them: a game recorded under the old rules is not played the same under the new ones.
+5. `npm run bless` records those games again from the Rust game, and says what happened in each. Read the diff of `sim/tests/golden/transcript-*` before committing it: it should show the change you made and nothing else. If a test then says that a recording no longer shows what it is there to show (no capture, say), pick another seed as the message tells you.
+6. `npm run test:all`, and once more with `ARENA=stormspire`.
+
+There are three kinds of recording in [sim/tests/golden/](sim/tests/golden/), and [tools/export/recordings.mjs](tools/export/recordings.mjs) lists the two that `npm run golden` does not write:
+
+| Recording | Written by | The reference is |
+| --- | --- | --- |
+| `js`, `rules`, `surfaces-*`, `physics-*`, `drive-*`, `weapons-*`, `lines-*` | `npm run golden` | the JavaScript in `shared/` |
+| `bots-*`, `brains-*` | `npm run reference` | the bots of the Node server this one replaced, taken out of git and run on today's `shared/`. [tools/export/retired/](tools/export/retired/README.md) says from which commit, and what to do once the Rust bots are meant to differ |
+| `transcript-*` | `npm run bless` | the Rust game itself. Seven whole games, message for message ([sim/tests/transcript.rs](sim/tests/transcript.rs)): they prove nothing about the rules, and guard the game against changing by accident. [tests/server-game.test.js](tests/server-game.test.js) plays one of them to the server binary |
 
 Rendering is capped at 1.5x pixel density. If frames run slow, the game lowers its resolution in steps and halves the shadow refresh rate.
 

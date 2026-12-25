@@ -93,6 +93,29 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 4px s
 .rule > span { flex: 0 0 118px; }
 .rule output { flex: 0 0 52px; text-align: right; color: var(--gold); }
 .levels { flex: 1; }
+.weapons { flex-wrap: wrap; gap: 4px 12px; padding-bottom: 6px; }
+.weapons > span { flex: 1; }
+.weapons > output { flex: none; }
+.weapons .levels { flex: 1 0 100%; }
+.flip { padding: 2px 0; border: 0; background: none; color: var(--lilac); font-size: 13px; font-weight: 800; text-decoration: underline; cursor: pointer; }
+.flip:hover { color: #fff; }
+.kinds { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; color: var(--lilac); font-size: 13px; font-weight: 800; }
+#bot-types { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+#bot-types label { position: relative; flex: 1 1 auto; cursor: pointer; }
+#bot-types input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#bot-types span { display: block; padding: 6px 1px; border: 2px solid transparent; border-radius: 10px; background: var(--violet); font-size: 12px; font-weight: 800; text-align: center; white-space: nowrap; transition: opacity 0.15s; }
+#bot-types input:not(:checked) + span { background: var(--plum-deep); color: #8f86a8; text-decoration: line-through; }
+#bot-types label:hover span { border-color: #fff; }
+#bot-types input:focus-visible + span { outline: 3px solid var(--gold); }
+#bot-types.off { opacity: 0.4; }
+#pool { flex: 1 0 100%; display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; margin-top: 4px; }
+#pool[hidden] { display: none; }
+#pool label { position: relative; aspect-ratio: 1; cursor: pointer; }
+#pool input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+#pool img { display: block; width: 100%; height: 100%; object-fit: contain; padding: 2px; border: 2px solid var(--violet); border-radius: 10px; background: var(--plum-lift); transition: filter 0.15s, opacity 0.15s; }
+#pool input:not(:checked) + img { filter: grayscale(1); opacity: 0.35; border-color: transparent; }
+#pool label:hover img { border-color: #fff; }
+#pool input:focus-visible + img { outline: 3px solid var(--gold); }
 .levels span { padding: 7px 4px; }
 
 #invite { margin: 0 0 16px; padding: 14px; border-radius: 16px; background: var(--plum-lift); }
@@ -168,7 +191,8 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 4px s
 #settings h2 { margin: 0 0 10px; font: 400 36px/1 var(--display); }
 #settings .row { display: flex; align-items: center; gap: 16px; min-height: 54px; margin: 0; padding: 0; border: 0; font-size: 17px; font-weight: 800; }
 #settings legend { float: left; margin-right: auto; padding: 0; }
-#settings label.row { justify-content: space-between; cursor: pointer; }
+#settings label.row { justify-content: space-between; white-space: nowrap; cursor: pointer; }
+#settings input[type='range'] { flex: 0 1 180px; margin-left: auto; }
 #settings output { min-width: 46px; text-align: right; color: var(--gold); }
 #settings input[type='checkbox'] { appearance: none; -webkit-appearance: none; position: relative; width: 56px; height: 32px; margin: 0; border-radius: 16px; background: var(--plum-deep); cursor: pointer; transition: background-color 0.15s; }
 #settings input[type='checkbox']::before { content: ''; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%; background: var(--lilac); transition: transform 0.15s, background-color 0.15s; }

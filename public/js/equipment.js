@@ -99,7 +99,7 @@ function fins(s, n, color, outline, thick = 0.07) {
     s.at([0, 0, 0], [Math.PI / 2, 0, 0], 1, () => s.plate(color, outline.map(([r, z]) => [r, z]), thick, 0.025))));
 }
 
-function missile(s) {
+function missile(s, ember = 0xff5a26, red = 0xf23a2c) {
   s.turn(ember, [[0, -0.95], [0.2, -0.95], [0.2, -0.95], [0.24, -0.8], [0.24, -0.8], [0.27, -0.55]]);
   s.turn(red, [[0.27, -0.55], [0.28, -0.2]]).turn(white, [[0.28, -0.2], [0.28, 0.2]]);
   s.turn(red, [[0.28, 0.2], [0.275, 0.42], [0.25, 0.6]]).turn(ink, [[0.25, 0.6], [0.2, 0.78], [0.11, 0.95], [0, 1.02]]);
@@ -109,9 +109,9 @@ function missile(s) {
   fins(s, 4, ember, [[0.25, -0.08], [0.48, -0.16], [0.48, -0.02], [0.27, 0.18]], 0.06);
 }
 
-function nuke(s) {
-  s.turn(green, [[0.3, -0.98], [0.46, -0.72], [0.6, -0.38], [0.66, 0], [0.655, 0.25], [0.6, 0.55], [0.48, 0.82], [0.33, 1.02]], 36);
-  s.turn(moss, [[0, -0.98], [0.3, -0.98]]);
+function nuke(s, body = green, base = moss, red = 0xf23a2c) {
+  s.turn(body, [[0.3, -0.98], [0.46, -0.72], [0.6, -0.38], [0.66, 0], [0.655, 0.25], [0.6, 0.55], [0.48, 0.82], [0.33, 1.02]], 36);
+  s.turn(base, [[0, -0.98], [0.3, -0.98]]);
   s.turn(red, [[0.35, 1.0], [0.35, 1.0], [0.3, 1.13], [0.18, 1.26], [0, 1.32]], 32).ring(silver, 1.0, 0.345, 0.035);
   for (const [a, b, r, R] of [[-0.5, -0.32, 0.565, 0.63], [0.5, 0.66, 0.625, 0.575]]) s.turn(sun, [[r - 0.03, a], [r, a], [r, a], [R, b], [R, b], [R - 0.03, b]], 36);
   fins(s, 4, red, [[0.34, -0.98], [0.84, -1.24], [0.88, -0.92], [0.56, -0.46]], 0.1);
@@ -124,10 +124,10 @@ function nuke(s) {
   }));
 }
 
-function round(s) {
+function round(s, tip = 0xff8a1c) {
   s.turn(gold, [[0, -0.62], [0.24, -0.62], [0.24, -0.62], [0.27, -0.58], [0.27, -0.52], [0.27, -0.52], [0.21, -0.47], [0.21, -0.47], [0.255, -0.42], [0.255, 0.18], [0.23, 0.26]]);
   s.ring(ink, 0.24, 0.225, 0.028);
-  s.turn(0xff8a1c, [[0.225, 0.26], [0.215, 0.42], [0.16, 0.64], [0.07, 0.8], [0, 0.83]]);
+  s.turn(tip, [[0.225, 0.26], [0.215, 0.42], [0.16, 0.64], [0.07, 0.8], [0, 0.83]]);
 }
 
 // Lumpy ball of packed snow, blue in the hollows
@@ -189,8 +189,7 @@ function gunbody(s) {
   belt(s, [[0.68, 0.2, -0.3, 0.2], [0.55, 0.36, -0.3, 0.7], [0.4, 0.47, -0.3, 1]]);
 }
 
-function dynamite(s) {
-  const paper = 0xe2342a, band = 0xb3221e;
+function dynamite(s, paper = 0xe2342a, band = 0xb3221e, digits = 0xff4a35) {
   for (const [x, y] of [[-0.4, 0], [0, 0], [0.4, 0], [-0.2, 0.34], [0.2, 0.34]]) s.at([x, y, 0], undefined, 1, () => {
     s.rod(paper, -0.68, 0.68, 0.2, 0.035, 22).turn(0xf3d9a4, [[0, 0.685], [0.13, 0.685]], 18).turn(0xf3d9a4, [[0.13, -0.685], [0, -0.685]], 18);
     for (const z of [-0.56, 0.52]) s.turn(band, [[0.19, z], [0.206, z], [0.206, z], [0.206, z + 0.05], [0.206, z + 0.05], [0.19, z + 0.05]], 22);
@@ -200,7 +199,7 @@ function dynamite(s) {
   // Clock face, looking up and a little back at the driver
   s.at([0, 0.6, 0], [-1.25, 0, 0], 1, () => {
     s.box(gold, [0, 0, 0.02], [0.82, 0.54, 0.2], 0.05).box(0x181a26, [0, 0.03, 0.115], [0.64, 0.3, 0.04], 0.015);
-    const seg = (x, y, w, h) => s.box(0xff4a35, [x, y, 0.14], [w, h, 0.02], 0.005);
+    const seg = (x, y, w, h) => s.box(digits, [x, y, 0.14], [w, h, 0.02], 0.005);
     seg(-0.2, 0.03, 0.035, 0.2);
     for (const y of [-0.07, 0.03, 0.13]) { seg(0, y, 0.12, 0.03); seg(0.2, y, 0.12, 0.03); }
     for (const [x, y] of [[0.055, 0.08], [0.055, -0.02], [0.255, 0.08], [0.255, -0.02]]) seg(x, y, 0.03, 0.09);
@@ -300,8 +299,97 @@ function katana(s) {
   });
 }
 
+// Thin cloth, seen from both sides. at(u, v) gives the point for u and v from 0 to 1.
+function cloth(s, at, nu, nv, color) {
+  const pos = [], index = [], side = (nu + 1) * (nv + 1);
+  for (let k = 0; k < 2; k++) for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) pos.push(...at(i / nu, j / nv));
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1;
+    index.push(a, c, b, b, c, d);
+    index.push(...[a, b, c, b, d, c].map((n) => n + side));
+  }
+  const geo = new THREE.BufferGeometry().setIndex(index);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  s.add(geo, color);
+}
+
+// A bottle of fuel with a burning rag: a cloth stuffed into the neck, its folds opening a little
+// above it. The top is charred, with a glowing edge.
+// Held on a kart its flames are drawn apart, so they can move.
+const CHAR = [0xf4ead2, 0xe8d3a6, 0x8a5426, 0x2a1810, 0x1a100c].map((c) => new THREE.Color(c)), GLOW = new THREE.Color(0xff6a1c);
+function rag(s, tip = GLOW) {
+  const wave = (a) => Math.cos(a * 3 + 0.5), pleat = (a) => Math.cos(a * 8);
+  const height = (a) => 0.56 + 0.05 * wave(a) + 0.02 * Math.cos(a * 5 + 2);
+  cloth(s, (u, v) => {
+    const a = u * TAU, r = (0.12 + 0.15 * v) * (1 + v * (0.1 * wave(a) + 0.12 * pleat(a)));
+    return [Math.cos(a) * r, 0.68 + v * height(a), Math.sin(a) * r];
+  }, 64, 12, (p) => {
+    const a = Math.atan2(p.z, p.x), v = (p.y - 0.68) / height(a), burnt = Math.max(0, Math.min(3.99, (v - 0.36) / 0.09)), i = Math.floor(burnt);
+    if (v > 0.97) return tip;
+    return CHAR[i].clone().lerp(CHAR[i + 1], burnt - i).multiplyScalar(0.9 + 0.1 * pleat(a)); // darker down in the folds
+  });
+}
+const COLD = [0xd8f6ff, 0x2f9dff];
+function molotov(s, glass = 0x2f8f4e, label = ember, lit = true, flame = [sun, ember]) {
+  s.at([0, -0.25, 0], [-Math.PI / 2, 0, 0], 1.25, () => { // +Z is up
+    s.turn(glass, [[0, -0.62], [0.34, -0.62], [0.38, -0.55], [0.38, 0.12], [0.32, 0.3], [0.15, 0.48], [0.13, 0.78]]).ring(glass, 0.76, 0.135, 0.035, 20);
+    s.rod(sun, -0.42, 0.02, 0.39, 0.01).rod(label, -0.32, -0.08, 0.395, 0.01);
+  });
+  rag(s, new THREE.Color(flame === COLD ? COLD[1] : 0xff6a1c));
+  if (!lit) return;
+  // Flames around the top of the rag, yellow at the foot and orange toward the tip
+  const low = new THREE.Color(flame[0]), high = new THREE.Color(flame[1]);
+  for (const [x, y, wide, tall] of [[0, 0.92, 1.55, 1.35], [0.15, 0.95, 0.85, 0.75], [-0.15, 0.96, 0.8, 0.8]]) {
+    const drop = [[0, 0], [0.17, 0.1], [0.24, 0.28], [0.22, 0.42], [0.17, 0.58], [0.1, 0.8], [0, 1.1]].map(([r, h]) => new THREE.Vector2(r * wide, h * tall));
+    s.add(new THREE.LatheGeometry(drop, 14).translate(x, y, 0), (v) => low.clone().lerp(high, Math.min(1, Math.max(0, (v.y - y) / tall / 0.75 - 0.15))));
+  }
+}
+// Fingers toward +Z, thumb on top
+function glove(s) {
+  s.ball(red, [0, -0.06, 0.42], 0.52, [1, 0.96, 0.92]).ball(red, [0, 0.02, 0.05], 0.44, [1, 1, 1.15]);
+  s.ball(0xb81d18, [0, 0.4, 0.28], 0.27, [1.05, 0.7, 1.35]).ball(red, [0, 0.5, 0.3], 0.25, [0.95, 0.8, 1.45]); // thumb, with a dark fold under it
+  for (const z of [-0.2, -0.08, 0.04]) s.box(white, [0, -0.44, z], [0.34, 0.06, 0.05], 0.02); // laces
+  s.rod(white, -0.62, -0.28, 0.4, 0.06).rod(gold, -0.5, -0.4, 0.415, 0.01);
+}
+function coil(s) { // one unit long, stretched to the length needed
+  s.wire(silver, Array.from({ length: 49 }, (_, i) => [Math.cos(i * TAU / 8) * 0.2, Math.sin(i * TAU / 8) * 0.2, i / 48]), 0.045);
+}
+
+// Field radio in a camouflage pouch, standing up +Y with its keys toward -Z. The hand closes around the origin.
+// held: in a driver's hand, with the full antenna
+function radio(s, held = true) {
+  const olive = held ? 0x6f7a35 : 0x9db548, shade = 0x4d5626, black = 0x1b1d1a, W = 0.56, D = 0.34, z = -0.02, tip = held ? 1.4 : 0.46;
+  const patches = (held ? [0x7f8c4a, 0x3f5a2c, 0x5a4a30, 0x23281c] : [0xb4c763, 0x5f8f3e, 0x8f7443, 0x3c4a2a]).map((c) => new THREE.Color(c));
+  const camo = ({ x, y, z: d }) => {
+    const n = Math.sin(x * 11 + d * 7 + 1) + Math.sin(y * 9 - x * 5 + 2) + Math.sin(d * 12 + y * 6);
+    return patches[n > 0.9 ? 0 : n > 0 ? 1 : n > -0.9 ? 2 : 3];
+  };
+  s.add(new THREE.BoxGeometry(W, 0.72, D, 22, 28, 12), camo, new THREE.Matrix4().makeTranslation(0, 0.02, z));
+  s.box(olive, [0, 0.55, z], [W - 0.03, 0.4, D - 0.02], 0.04); // the radio sticking out of its pouch
+  s.box(olive, [0, 0.74, z], [W + 0.06, 0.1, D + 0.02], 0.04);
+  for (let i = 0; i < 7; i++) s.at([-0.18 + i * 0.06, 0.67, z - D / 2 + 0.01], [0, 0, -0.5], 1, () => s.box(shade, [0, 0, 0], [0.022, 0.09, 0.03], 0.006)); // speaker slots
+  s.box(black, [0, 0.38, z], [W + 0.04, 0.05, D + 0.04], 0.015).box(black, [0, 0.06, z], [W + 0.04, 0.05, D + 0.04], 0.015); // straps
+  s.box(black, [0, 0.53, z - D / 2], [0.36, 0.17, 0.05], 0.015).box(0x9db08a, [0, 0.53, z - D / 2 - 0.02], [0.3, 0.115, 0.03], 0.008); // display
+  s.box(black, [0, 0.22, z - D / 2], [0.38, 0.27, 0.06], 0.02);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) s.box(0xd9d6bd, [(i - 1) * 0.105, 0.315 - j * 0.063, z - D / 2 - 0.035], [0.08, 0.042, 0.03], 0.008);
+  s.at([0, 0.78, z], [-Math.PI / 2, 0, 0], 1, () => {
+    s.at([-0.17, 0, 0], undefined, 1, () => { // whip antenna on the right, ribbed up to its tip
+      s.rod(steel, 0, 0.1, 0.055, 0.01, 14).rod(black, 0.08, 0.42, 0.036, 0.01, 12).rod(0x3a3d3a, 0.4, tip, 0.02, 0.005, 10);
+      for (let z = 0.46; z < tip - 0.05; z += 0.056) s.ring(steel, z, 0.021, 0.008, 10);
+      s.rod(black, tip - 0.02, tip + 0.1, 0.034, 0.012, 12);
+    });
+    s.rod(black, 0, 0.17, 0.04, 0.01, 14);
+    s.at([0.17, 0, 0], undefined, 1, () => s.rod(silver, 0, 0.08, 0.05, 0.01, 14));
+  });
+  // Fingers of the glove around both sides
+  if (held) for (const x of [-1, 1]) for (let i = 0; i < 3; i++) s.ball(ink, [x * (W / 2 + 0.01), -0.02 - i * 0.095, z - 0.02], 0.06, [0.75, 0.8, 1.7]);
+}
+
+const dynamites = (s, ...colors) => s.at([0, 0, 0], undefined, 1.05, () => dynamite(s, ...colors));
+
 const builders = {
-  heavy: nuke, cannon: (s) => s.at([0, 0.12, 0.05], [-0.72, 0, 0], 1, () => {
+  heavy: (s) => nuke(s), cannon: (s) => s.at([0, 0.12, 0.05], [-0.72, 0, 0], 1, () => {
     cannon(s);
     s.at([0, 0, 0], [0, TAU / 4, 0], 1, () => s.rod(steel, -0.72, 0.72, 0.16, 0.04));
   }),
@@ -324,24 +412,29 @@ const builders = {
     }
   },
   frost: (s) => [[-0.58, 0, 0], [0.58, 0, 0.02], [0, 0.6, 0.08]].forEach((c, i) => snowball(s, c, 0.52, i * 2.3 + 1)),
-  minigun: (s) => { gunbody(s); barrels(s); }, sticky: dynamite,
-  // Three rockets diving at a target
-  airstrike: (s) => {
-    s.at([0, -0.95, 0], [-Math.PI / 2, 0, 0], 1, () => {
-      s.rod(0xc4121c, 0, 0.08, 1.05, 0.03, 40).rod(white, 0.07, 0.11, 0.78, 0.01, 40).rod(0xc4121c, 0.1, 0.14, 0.5, 0.01, 40).rod(white, 0.13, 0.17, 0.2, 0.01, 32);
-    });
-    for (const [x, y, z] of [[-0.62, 0.45, -0.1], [0.62, 0.5, -0.1], [0, 0.95, 0.25]]) s.at([x, y, z], [Math.PI / 2, 0, 0], 0.8, () => missile(s));
-  },
+  minigun: (s) => { gunbody(s); barrels(s); }, sticky: (s) => dynamites(s),
+  // On the badge: the radio alone, brighter and with a short antenna, so it reads at a small size
+  airstrike: (s) => s.at([0, 0, 0], [0, Math.PI, 0], 1, () => radio(s, false)),
   slash: katana,
   sentry: (s) => pod(s, green),
-  // Parts below are not held on a kart
-  flare: (s) => {
-    s.rod(0xd3202a, -0.5, 0.4, 0.27, 0.04).rod(white, -0.16, 0.06, 0.28, 0.01).rod(dark, 0.4, 0.54, 0.2, 0.03);
-    s.ball(0xff6a3a, [0, 0, 0.6], 0.2);
+  molotov: (s) => molotov(s),
+  powerpunch: (s) => {
+    s.box(0x2456c8, [0, 0, -0.62], [1.25, 1.05, 0.9], 0.12).box(gold, [0, 0, -0.2], [1.05, 0.85, 0.1], 0.03);
+    s.at([0, 0, -0.18], undefined, 1, () => { for (const z of [0.05, 0.16]) s.ring(silver, z, 0.26, 0.05, 20); });
+    s.at([0, 0, 0.62], undefined, 1.05, () => glove(s));
   },
-  missile, gunbody, barrels, bullet: round, spikes, crate, rotor,
+  'molotov:held': (s) => molotov(s, undefined, undefined, false),
+  // Parts below are not held on a kart
+  glove, coil, radio, missile: (s) => missile(s), gunbody, barrels, bullet: (s) => round(s), spikes, crate, rotor,
   snowball: (s) => snowball(s, [0, 0, 0], 0.6, 1.7),
   shell: (s) => s.ball(0x2f7466, [0, 0, 0], 0.57),
+  // Weapons in the air or on the ground, green for my team and red for the enemy. Cannonballs and bullets have one look.
+  'heavy:ally': (s) => nuke(s, green, moss, leaf), 'heavy:enemy': (s) => nuke(s, 0xe5392d, 0x9c1a14, 0x9c1a14),
+  'missile:ally': (s) => missile(s, leaf, green), 'missile:enemy': (s) => missile(s),
+  'sticky:ally': (s) => dynamites(s, 0x3fae35, 0x2a7a25, 0x6dff4a), 'sticky:enemy': (s) => dynamites(s),
+  'sentry:ally': (s) => pod(s, green), 'sentry:enemy': (s) => pod(s, red),
+  'molotov:ally': (s) => molotov(s, 0x2f8f4e, leaf), 'molotov:enemy': (s) => molotov(s, 0xc4281f, 0x8a1410),
+  'molotov:ice:ally': (s) => molotov(s, 0x2f8f4e, leaf, true, COLD), 'molotov:ice:enemy': (s) => molotov(s, 0xc4281f, 0x8a1410, true, COLD), 'molotov:ice': (s) => molotov(s, undefined, undefined, true, COLD), 'molotov:ice:held': (s) => molotov(s, undefined, undefined, false, COLD),
   'mine:friend': (s) => mine(s, green), 'mine:enemy': (s) => mine(s, 0xe5392d),
   'drone:friend': (s) => drone(s, green), 'drone:enemy': (s) => drone(s, red),
 };

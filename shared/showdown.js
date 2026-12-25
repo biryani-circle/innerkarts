@@ -123,15 +123,15 @@ export function showdown() {
         pts.map(([x, z]) => [s * x, z]),
         ...args,
       );
+    // The corner behind the bank is filled out, so the bank reaches all the way to the outer rail
+    const corner = (d) => (hasApproach(s, d) ? [[83, 32 * d], [85, 30 * d]] : [[80, 30 * d], [85, 20 * d]]);
     shape(
       'court',
       [
         [48, -34],
         [65, -34],
-        [80, -30],
-        [85, -20],
-        [85, 20],
-        [80, 30],
+        ...corner(-1),
+        ...corner(1).reverse(),
         [65, 34],
         [48, 34],
       ],
@@ -168,7 +168,8 @@ export function showdown() {
     );
     shape('fin', rect(29, 41, -1.4, 1.4), 0, 1.25, 1.25);
     // A flat flag triangle meets the higher deck at a short vertical lip.
-    shape('apron', [[45.5, 0], [65, -18], [65, 18]], 0, FLAG_HEIGHT, 2.4);
+    // On the side of the bank its corner is blunt, so a kart that squeezed past the pillar has room to turn in.
+    shape('apron', [[45.5, 0], ...(s > 0 ? [[63, -17.9], [65, -17.9], [65, 18]] : [[65, -18], [65, 17.9], [63, 17.9]])], 0, FLAG_HEIGHT, 2.4);
     shape('deck', rect(65, 85, -18, 18), 0, DECK_HEIGHT);
     rail(85 * s, -18, 85 * s, 18, DECK_HEIGHT);
     for (const d of signs) {
@@ -181,19 +182,21 @@ export function showdown() {
       part(
         'wing',
         [
-          [42, 3.5],
-          [60, 21.5],
-          [42, 21.5],
+          [41, 3.2],
+          [62.3, 24.5],
+          [41, 24.5],
         ],
         0,
         0.5,
         2.3,
       );
       const approach = hasApproach(s, d);
-      if (approach) part('bank', rect(65, 80, 18, 28), -0.5, DECK_HEIGHT, 0, d > 0 ? ['z', DECK_HEIGHT, 0] : ['z', 0, DECK_HEIGHT]);
+      if (approach) part('bank', rect(70, 85, 18, 28), -0.5, DECK_HEIGHT, 0, d > 0 ? ['z', DECK_HEIGHT, 0] : ['z', 0, DECK_HEIGHT]);
       for (const [x, z] of [
         [68, 5],
-        [68, 15],
+        // The way around this one is a shortcut from the bank to the flag. It is so tight that a third
+        // of the kart hangs over the edge.
+        [68, approach ? 15.06 : 15],
         [82, 15],
       ])
         part('pillar', rect(x - 2.3, x + 2.3, z - 2.3, z + 2.3), DECK_HEIGHT, 13, 1.05);
@@ -201,13 +204,16 @@ export function showdown() {
         [14, 23, 25, 23],
         [25, 23, 48, 34],
         ...(approach ? [[48, 34, 50, 34], [62, 34, 65, 34]] : [[48, 34, 65, 34]]),
-        [65, 34, 80, 30],
-        [80, 30, 85, 20],
-        [85, 20, 85, 18],
-        [approach ? 80 : 65, 18, 85, 18, DECK_HEIGHT],
+        ...(approach
+          ? [[65, 34, 83, 32], [83, 32, 85, 30], [85, 30, 85, 28]]
+          : [[65, 34, 80, 30], [80, 30, 85, 20], [85, 20, 85, 18], [65.2, 18, 85, 18, DECK_HEIGHT]]),
       ])
         rail(x * s, z * d, X * s, Z * d, y);
       if (!approach) continue;
+      // The rail along the back of the bank slopes with it
+      const high = DECK_HEIGHT + 1.25;
+      part('rail', rect(84.57, 85.43, 18, 28), -0.5, high, 0, d > 0 ? ['z', high, 1.25] : ['z', 1.25, high]);
+      crest(85 * s, high, 18 * d, 85 * s, 1.25, 28 * d);
       part('bridge', rect(4, 62, 44, 51), 1.7, 3);
       part('access', rect(50, 62, 34, 44), -1, 3, 0, d > 0 ? ['z', 0, 3] : ['z', 3, 0]);
       rail(4 * s, 51 * d, 62 * s, 51 * d, 3);
@@ -263,13 +269,13 @@ export function showdown() {
         tip = n(' tip', 45, 2.5);
       route('T', bend, n(' tunnel mouth', 20, 18.4, 0), n(' tunnel bend', 9, 16.8, 0), halls[signs.indexOf(d)]);
       route('M', disc, bend, foot, n(' ramp', 14, 7), cross, gap);
-      route('', disc, n(' cut', 63, 20.5), tip, n(' fin', 37, 4), foot);
+      route('', disc, n(' cut', 66, 23.5), tip, n(' fin', 37, 4), foot);
       // Carriers can drive off the nose to the court. Returning needs the bank.
       wpEdges.push([flag, tip, '', 'drop']);
-      for (const [x,z] of [[56,4], [53,10.5], [35,25.5], [33,8], [14,7]])
+      for (const [x,z] of [[56,4], [53,10.5], [35,25.5], [33,8], [14,7], [48,17]]) // the last is the middle of a corner triangle
         boxSpots.push(spot(s * x, d * z));
       if (!hasApproach(s, d)) continue;
-      route('', deck, n(' deck', 74, 15), n(' bank', 74, 29), disc);
+      route('', deck, n(' deck', 75, 15), n(' bank', 77, 29), disc);
       route(lane, disc, n(' elbow', 56, 47.5), n(' span', 19, 47.5), node(lane + ' junction', 0, d * 47.5));
       // No box on the bank, the ramp from the court up to the spawn deck
       for (const [x,z] of [[56,29], [29,47.5]]) boxSpots.push(spot(s * x, d * z));

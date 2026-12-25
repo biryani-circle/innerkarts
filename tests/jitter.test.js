@@ -8,9 +8,8 @@ import { Prediction } from '../public/js/prediction.js';
 import { ServerClock } from '../public/js/clock.js';
 import { Track, spinStart, BUFFER_MS } from '../public/js/remote.js';
 import { ease, trail } from '../public/js/follow.js';
-import { Pacer } from '../public/js/pacer.js';
 import { newKart, stepKart, collideKarts, collideAll, MAX_SPEED } from '../shared/physics.js';
-import { ARENA, groundAt } from '../shared/map.js';
+import { ARENA, groundAt, blocked } from '../shared/map.js';
 import { VIEW_DELAY_MS, MAX_VIEW_DELAY_MS } from '../shared/weapons.js';
 import { STEP, TICK_MS, SNAPSHOT_MS, LONGEST_FRAME_MS } from '../shared/net.js';
 import { openTable } from './support/table.js';
@@ -85,7 +84,7 @@ async function match(t, { drivers, fps = 60, frames = null, lag = 60, uneven = 0
       if (pose) c.seen.get(id).push({ ...pose, t: now, into });
     }
     if (!c.kart) return;
-    const others = [...c.tracks].filter(([id]) => c.alive.has(id)).map(([, track]) => track.newest);
+    const others = [...c.tracks].filter(([id]) => c.alive.has(id)).map(([, track]) => track.bumper); // bumpers() of main.js
     const error = c.prediction.frame(c.kart, c.input(into) || STILL, others, Math.min(LONGEST_FRAME_MS / 1000, frame), true);
     if (error > 0.05) c.fixes.push({ into, error });
     if (error > 0) c.off.push({ into, error }); // seen or not
@@ -245,12 +244,12 @@ test('another kart is drawn evenly over a connection that stalls now and then', 
 
 // ---------- my own kart ----------
 
-// A 144 Hz screen held to 60 frames a second draws after two or three refreshes in turn
+// A 144 Hz screen that only gets 60 frames a second drawn shows them after two or three refreshes in turn
 function paced144() {
-  const pacer = new Pacer(60);
-  let t = 0, last = 0;
+  let t = 0, last = 0, due = 0;
   return () => {
-    do t += 1000 / 144; while (!pacer.draw(t));
+    due += 1000 / 60;
+    do t += 1000 / 144; while (t < due - 1e-6);
     const gap = t - last;
     last = t;
     return gap;
@@ -259,14 +258,27 @@ function paced144() {
 
 test('my kart moves evenly at any frame rate, on an uneven connection', { skip }, async (t) => {
   for (const [name, options] of [['30', { fps: 30 }], ['45', { fps: 45 }], ['60', { fps: 60 }], ['144', { fps: 144 }], ['60 on a 144 Hz screen', { frames: paced144() }]]) {
-    const [me] = await match(t, { ...options, lag: 80, uneven: 30, stall: 0.05, seconds: 12, drivers: [{ team: 'red', at: [X, Z, Math.PI / 2], input: eight }] });
+    // The eight leads off behind and to the right of where it starts (15.7 back and 15.4 to the side of it at
+    // most, 2.5 and 8.2 the other way), so it starts off the middle to stay on the level ground.
+    const [me] = await match(t, { ...options, lag: 80, uneven: 30, stall: 0.05, seconds: 12, drivers: [{ team: 'red', at: [X + 7, Z + 4, Math.PI / 2], input: eight }] });
     assert.ok(me.drawn.filter(after(1000)).every((p) => p.y === 0 && Math.hypot(p.x - X, p.z - Z) < 20), 'stayed on the level ground');
     const path = me.drawn.filter(after(4500)), { speeds, pushes } = motion(path);
     // Full lock at full speed pulls about 70 units per second squared. A step of 0.1 units
     // in one frame at 60 FPS would show as 360, and a correction that starts at full pace as 300.
-    const hardest = most(pushes, (p) => p.a);
+    // One thing no browser can foresee: the connection hangs just as the driver throws the wheel over. The
+    // server went on with the old lock for as long as it heard nothing (17 steps in the worst case here), so
+    // the kart is up to 0.44 units from where it was driven, and is eased there over a fifth of a second.
+    // That shows as 187, where putting it there in one frame would show as 1600. It only happens there.
+    const turned = (ms) => (ms - 3000) % 2250, late = me.off.filter(after(4500)).filter((f) => f.error > 0.1);
+    assert.ok(late.every((f) => turned(f.into) < 600 && f.error < 0.6), `${name} FPS: set right only after a turn of the wheel that hung: ${late.map((f) => `${f.error.toFixed(2)} at ${f.into.toFixed(0)}`)}`);
+    const eased = (p) => late.some((f) => p.into >= f.into - 1 && p.into < f.into + 250);
+    const hardest = most(pushes.filter((p) => !eased(p)), (p) => p.a), easing = most(pushes.filter(eased), (p) => p.a);
     assert.ok(hardest < 150, `${name} FPS: speed changed by ${hardest.toFixed(0)} units/s² between frames`);
-    assert.ok(most(speeds, (s) => s.v) < MAX_SPEED * 1.1 && speeds.every((s) => s.v > 10), `${name} FPS: never stalls or leaps`);
+    assert.ok(easing < 250, `${name} FPS: speed changed by ${easing.toFixed(0)} units/s² between frames while a correction was eased in`);
+    // Thrown from one full lock to the other the kart itself slows to 9.97 (stepKart alone, no server),
+    // and holds 10.8 in the turn. Drawn any slower than that it would be hanging.
+    const slowest = speeds.reduce((m, s) => Math.min(m, s.v), Infinity);
+    assert.ok(most(speeds, (s) => s.v) < MAX_SPEED * 1.1 && slowest > 9.5, `${name} FPS: never stalls or leaps, slowest ${slowest.toFixed(2)}`);
     const lean = most(path.slice(1).map((p, i) => ({ d: Math.abs(p.pitch - path[i].pitch) + Math.abs(p.roll - path[i].roll) })), (p) => p.d);
     assert.ok(lean < 0.03, `${name} FPS: the body tilts by ${lean.toFixed(3)} in a frame`);
   }
@@ -310,16 +322,16 @@ test('several updates between two frames are taken in once, the newest of them',
 test('who gives way in a touch does not depend on who joined first', () => {
   const pair = () => [{ ...newKart(X, 0, Z, 0), vz: 10, speed: 10 }, { ...newKart(X + 0.3, 0, Z + 2.2, Math.PI), vz: -10, speed: -10 }];
   const [a, b] = pair(), [c, d] = pair();
-  collideAll([a, b], () => true, STEP);
-  collideAll([d, c], () => true, STEP);
+  collideAll([a, b], () => true);
+  collideAll([d, c], () => true);
   assert.deepEqual([a, b], [c, d]);
   assert.ok(a.z < Z && b.z > Z + 2.2 && a.vz < 0 && b.vz > 0, 'both give way and both bounce');
   // Each ends where a browser puts it that only moves its own kart
   const [mine, other] = pair();
-  collideKarts(mine, [other], STEP);
+  collideKarts(mine, [other]);
   assert.deepEqual(mine, a);
   const [left, right] = pair();
-  collideAll([left, right], () => false, STEP);
+  collideAll([left, right], () => false);
   assert.equal(left.z, Z, 'karts that pass through each other are left alone');
 });
 
@@ -328,25 +340,27 @@ test('karts that touch end exactly apart, never thrown clear', () => {
   for (const [dx, dz] of [[0, 1], [0.3, 2.2], [-1.7, 0.4], [2.4, 0.6]]) {
     const a = newKart(X, 0, Z, 0), b = newKart(X + dx, 0, Z + dz, 1);
     const overlap = 2.5 - gap(a, b);
-    collideAll([a, b], () => true, STEP);
+    collideAll([a, b], () => true);
     assert.ok(Math.abs(gap(a, b) - 2.5) < 1e-12, `${dx}, ${dz}: ${gap(a, b)} apart`);
-    assert.ok(Math.abs(Math.hypot(a.x - X, a.z - Z) - overlap / 2) < 1e-12, 'half the way each');
+    assert.ok(Math.abs(Math.hypot(a.x - X, a.z - Z) - overlap / 2) < 1e-12, 'half the way each, as neither drove into the other');
+    assert.deepEqual([a.vx, a.vz, b.vx, b.vz], [0, 0, 0, 0], 'and neither is sent off');
   }
   // Three in a row: the one in the middle is pressed evenly and stays, and the row opens
   // by half of what is missing with every step
   const row = [newKart(X, 0, Z - 2, 0), newKart(X, 0, Z, 0), newKart(X, 0, Z + 2, 0)];
-  row[1].vz = row[1].speed = 5;
-  collideAll(row, () => true, STEP);
-  assert.deepEqual([row[0].z, row[1].z, row[2].z, row[1].vz], [Z - 2.25, Z, Z + 2.25, 5]);
-  for (let i = 0; i < 30; i++) collideAll(row, () => true, STEP);
+  collideAll(row, () => true);
+  assert.deepEqual(row.map((k) => k.z), [Z - 2.25, Z, Z + 2.25]);
+  for (let i = 0; i < 30; i++) collideAll(row, () => true);
   assert.ok(Math.abs(row[2].z - row[0].z - 5) < 1e-5 && row[1].z === Z);
   // Any order of the three gives each kart the same place. A browser may list them its own way.
   const heap = () => [{ ...newKart(X, 0, Z, 0), vz: 12, speed: 12 }, newKart(X + 1.2, 0, Z + 2, 0), newKart(X - 1.3, 0, Z + 1.9, 0)];
   const one = heap(), other = heap();
-  collideAll(one, () => true, STEP);
-  collideAll(other.toReversed(), () => true, STEP);
+  collideAll(one, () => true);
+  collideAll(other.toReversed(), () => true);
   assert.deepEqual(one, other);
   assert.ok(one[0].z < Z && one[0].vz < 0 && Math.abs(one[0].x - X) < 0.05, 'the one that drove in between is sent back out');
+  // And each is where a browser puts it that moves only its own kart
+  for (const i of [0, 1, 2]) { const all = heap(), mine = all[i]; collideKarts(mine, all.filter((o) => o !== mine)); assert.deepEqual(mine, one[i]); }
 });
 
 // Two real karts on the server's terms: both step, then both give way.
@@ -355,17 +369,17 @@ function meet(a, b, inputs, seconds, each) {
     stepKart(a, inputs[0], STEP);
     stepKart(b, inputs[1], STEP);
     const came = [{ ...a }, { ...b }];
-    collideAll([a, b], () => true, STEP);
+    collideAll([a, b], () => true);
     each?.(came, i * STEP);
   }
 }
 const driving = (z, yaw, speed = 0) => ({ ...newKart(X, 0, z, yaw), speed, vz: Math.cos(yaw) * speed });
 const GO = { throttle: 1, steer: 0 };
 
-test('a touch moves a kart by half a step of driving at most, and bounces it once', { skip }, () => {
+test('a touch moves a kart by half a step of driving at most, and leaves the two exactly apart', { skip }, () => {
   for (const [name, a, b, inputs] of [
     ['ramming a parked kart', driving(Z - 8, 0, 24), driving(Z, 0), [GO, STILL]],
-    ['pushing a parked kart from rest', driving(Z - 8, 0), driving(Z, 0), [GO, STILL]],
+    ['pushing a parked kart from rest', driving(Z - 2.5, 0), driving(Z, 0), [GO, STILL]],
     ['head on at full speed', driving(Z - 6, 0, 24), driving(Z + 6, Math.PI, 24), [GO, GO]],
   ]) {
     let moved = 0, touches = 0, apart = 0;
@@ -375,7 +389,7 @@ test('a touch moves a kart by half a step of driving at most, and bounces it onc
       moved = Math.max(moved, Math.abs(a.z - came[0].z), Math.abs(b.z - came[1].z));
       apart = Math.max(apart, Math.abs(b.z - a.z - 2.5));
     });
-    assert.ok(touches > 100, `${name}: they stay together, ${touches} steps`);
+    assert.ok(touches > 0, `${name}: they do touch`);
     assert.ok(apart < 1e-9, `${name}: ${apart} from exactly apart after a touch`);
     // The gap two karts at full speed close in one step, shared between them
     assert.ok(moved <= MAX_SPEED * STEP * (inputs[1] === GO ? 1 : 0.5) + 1e-9, `${name}: moved ${moved.toFixed(4)} in one step`);
@@ -383,36 +397,40 @@ test('a touch moves a kart by half a step of driving at most, and bounces it onc
 });
 
 test('ramming, pushing and meeting head on feel as they should', { skip }, () => {
-  // Into a parked kart at full speed: it gives way a little and the rammer is stopped
+  // Into a parked kart at full speed: three quarters of the speed go to it, and the rammer rolls on behind it
   const rammer = driving(Z - 8, 0, 24), parked = driving(Z, 0);
-  let back = 0;
-  meet(rammer, parked, [GO, STILL], 2, () => { back = Math.min(back, rammer.vz); });
-  assert.ok(parked.z - Z > 0.1 && parked.z - Z < 0.4, `the parked kart was moved ${(parked.z - Z).toFixed(3)}`);
-  assert.ok(back < -2 && back > -24 * 0.2 - 1e-9, `it bounced back at ${-back.toFixed(2)}, a fifth of its speed at most`);
-  assert.ok(Math.abs(rammer.speed - 1.97) < 0.1 && Math.abs(rammer.vz) < 0.1, 'and leans on it at a crawl');
-  assert.deepEqual([parked.speed, parked.vz, parked.yaw], [0, 0, 0], 'which was only moved, not turned or sent rolling');
-  // From rest the same crawl, and the parked kart keeps yielding for as long as it is pushed
-  const pusher = driving(Z - 8, 0), load = driving(Z, 0), at = [];
-  meet(pusher, load, [GO, STILL], 4, (_, t) => { if (t === 2 || t === 4) at.push(load.z); });
-  assert.ok(at[0] - Z > 0.05 && at[1] - at[0] > 0.05 && at[1] - at[0] < 0.2, `moved ${(at[0] - Z).toFixed(3)}, then ${(at[1] - at[0]).toFixed(3)} more`);
-  // Head on, the same from both sides: they stall where they met
+  let back = 0, first = null;
+  meet(rammer, parked, [GO, STILL], 2, () => { back = Math.min(back, rammer.vz); if (!first && parked.vz) first = [rammer.vz, parked.vz]; });
+  assert.ok(Math.abs(first[0] - 6) < 0.1 && Math.abs(first[1] - 18) < 0.1, `after the hit: ${first}`);
+  assert.ok(parked.z - Z > 20 && parked.z - rammer.z >= 2.5 - 1e-9, `the parked kart was sent ${(parked.z - Z).toFixed(2)} ahead`);
+  assert.equal(back, 0, 'the rammer never bounces back');
+  assert.equal(parked.yaw, 0, 'and the other is not turned');
+  // From rest against it, the parked kart is only in the way: it does not move and the pusher leans on it at a crawl
+  const pusher = driving(Z - 2.5, 0), load = driving(Z, 0);
+  meet(pusher, load, [GO, STILL], 4);
+  assert.deepEqual([load.z, load.vz, load.speed], [Z, 0, 0]);
+  assert.ok(Math.abs(pusher.z - (Z - 2.5)) < 1e-9 && Math.abs(pusher.speed - 3) < 0.15 && Math.abs(pusher.vz) < 0.1, `${pusher.z - Z} ${pusher.speed}`);
+  // Head on, the same from both sides: they bounce off at half their speed and end up leaning in the middle
   const left = driving(Z - 6, 0, 24), right = driving(Z + 6, Math.PI, 24);
-  meet(left, right, [GO, GO], 2);
-  assert.ok(Math.abs(left.z + right.z - 2 * Z) < 1e-9 && Math.abs(right.z - left.z - 2.5) < 1e-9, 'in the middle, touching');
-  assert.ok(Math.abs(left.speed - 1.97) < 0.1 && Math.abs(left.vz) < 0.1 && left.vz === -right.vz);
+  let bounce = 0;
+  meet(left, right, [GO, GO], 4, () => { bounce = Math.min(bounce, left.vz); assert.ok(Math.abs(left.vz + right.vz) < 1e-9); });
+  assert.ok(Math.abs(bounce + 12) < 0.1, `bounced back at ${-bounce}`);
+  assert.ok(Math.abs(left.z + right.z - 2 * Z) < 1e-9 && Math.abs(right.z - left.z - 2.5) < 1e-3, 'in the middle, touching');
+  assert.ok(Math.abs(left.speed - 3) < 0.15 && Math.abs(left.vz) < 0.1);
 });
 
-test('a kart pressed against a wall cannot give way, and the one pushing it barely sinks in', { skip }, () => {
+test('a kart pressed against a wall cannot give way, and the one that rams it does not sink in', { skip }, () => {
   const WALL = 85 * 2.72 - 14, EAST = Math.PI / 2; // 14 units short of the outer wall behind the blue base
   const y = groundAt(WALL, 0, 50), pinned = newKart(WALL, y, 0, EAST), pusher = { ...newKart(WALL, y, 0, EAST), speed: 24, vx: 24 };
-  for (let i = 0; i < 2 / STEP; i++) stepKart(pinned, { throttle: i < 1.5 / STEP ? 1 : 0, steer: 0 }, STEP); // up against the wall
+  for (let i = 0; i < 4 / STEP; i++) stepKart(pinned, GO, STEP); // up against the wall, and settled there
   const held = pinned.x;
   let deepest = 0;
   for (let i = 1; i <= 3 / STEP; i++) {
-    stepKart(pusher, { throttle: 1, steer: 0 }, STEP);
+    stepKart(pusher, GO, STEP);
     stepKart(pinned, STILL, STEP);
-    collideAll([pusher, pinned], () => true, STEP);
+    collideAll([pusher, pinned], () => true);
     deepest = Math.max(deepest, 2.5 - (pinned.x - pusher.x));
+    assert.ok(!blocked(pinned.x, pinned.z, y, pinned.yaw), 'never in the wall');
   }
   assert.ok(Math.abs(pinned.x - held) < 0.01, `the wall holds: ${pinned.x - held}`);
   assert.ok(deepest < MAX_SPEED * STEP, `at most ${deepest.toFixed(3)} into it, on the first touch`);
@@ -430,11 +448,16 @@ test('karts that lean on each other are not corrected', { skip }, async (t) => {
     const gap = Math.hypot(clients[0].kart.x - clients[1].kart.x, clients[0].kart.z - clients[1].kart.z);
     assert.ok(gap < 4, 'they met');
     for (const [i, c] of clients.entries()) {
-      // Neither can know the other's next move, so the first bump is set right a few times. Leaning is not
-      // off by anything that could be drawn.
-      const bump = c.fixes.filter(after(1000)), leaning = c.off.filter(after(4500));
-      assert.ok(bump.length <= 4 && most(bump, (f) => f.error) < 0.6, `driver ${i + 1} at ${fps} FPS: ${bump.length} corrections on meeting, up to ${most(bump, (f) => f.error).toFixed(2)}`);
+      // Neither can know the other's next move, so a bump is set right a few times. They meet at
+      // 10 units a second each and bounce off, so there are three bumps, each softer, before they lean
+      // (at 4.05, 4.86 and 5.36 s, the last correction at 5.7 s). Leaning is not off by anything that
+      // could be drawn.
+      const fixes = c.fixes.filter(after(1000)), leaning = c.off.filter(after(6500));
+      const bumps = fixes.reduce((list, f) => { if (!list.length || f.into - list.at(-1).at(-1).into > 300) list.push([]); list.at(-1).push(f); return list; }, []);
+      const said = `driver ${i + 1} at ${fps} FPS: ${bumps.map((b) => `${b.length} corrections up to ${most(b, (f) => f.error).toFixed(2)}`).join(', ')}`;
+      assert.ok(bumps.length <= 3 && bumps.every((b) => b.length <= 4) && most(fixes, (f) => f.error) < 0.6, said);
       assert.ok(most(leaning, (f) => f.error) < 1e-4, `driver ${i + 1} at ${fps} FPS: ${most(leaning, (f) => f.error)} off while leaning`);
+      assert.ok(Math.abs(c.kart.speed - 3) < 0.15 && Math.abs(c.kart.vx) < 0.1, 'and they do lean at the end');
     }
   }
 });
@@ -493,7 +516,7 @@ test('the screen clock judges a connection exactly as before, without sorting it
 // ---------- the camera ----------
 
 test('what follows the kart keeps its distance when frames are unevenly spaced', () => {
-  // A goal at a steady 24 units a second, on a 144 Hz screen held to 60 FPS: 13.9 and 20.8 ms in turn
+  // A goal at a steady 24 units a second, on a 144 Hz screen that shows 60 frames a second: 13.9 and 20.8 ms in turn
   const gap = paced144(), k = 9.23, v = MAX_SPEED;
   let goal = 0, exact = 0, shared = 0;
   const gaps = { exact: [], shared: [] };
@@ -511,15 +534,4 @@ test('what follows the kart keeps its distance when frames are unevenly spaced',
   assert.ok(Math.abs(trail(2, 0, 5, 0.1) - 2 * Math.exp(-0.5)) < 1e-12);
   assert.equal(trail(2, 0.5, 5, 0), 2.5);
   assert.ok(Math.abs(ease(8, 1 / 60) - (1 - Math.exp(-8 / 60))) < 1e-12);
-});
-
-test('holding a fast screen to 60 FPS never looks like a slow machine', () => {
-  // The resolution drops when 60 frames in a row average 19 ms or more
-  for (const hz of [75, 90, 100, 120, 144, 165, 240]) {
-    const pacer = new Pacer(60), rnd = random(hz), frames = [];
-    for (let i = 0; i < 30 * hz; i++) { const t = 1000 + i * 1000 / hz + rnd() * 2 - 1; if (pacer.draw(t)) frames.push(t); }
-    let worst = 0;
-    for (let i = 60; i < frames.length; i++) worst = Math.max(worst, (frames[i] - frames[i - 60]) / 60);
-    assert.ok(worst < 17.5, `${hz} Hz: 60 frames averaged ${worst.toFixed(2)} ms`);
-  }
 });

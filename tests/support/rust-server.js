@@ -51,10 +51,12 @@ export async function freePort() {
 
 // Starts a server and waits for its banner. Never hangs: a server that exits or stays
 // silent fails the test with what it wrote to stderr.
+// The variables that change the game are cleared first, so a test gets the defaults (the
+// super user's tools on, wall-clock time) whatever the shell it runs in has set.
 async function start(t, command, args, env, options = {}) {
   checkBinary();
   const port = env.PORT ?? await freePort();
-  const child = spawn(command, args, { cwd: options.cwd || ROOT, env: { ...process.env, MANUAL_CLOCK: '', SEED: '', ...env, PORT: String(port) } });
+  const child = spawn(command, args, { cwd: options.cwd || ROOT, env: { ...process.env, MANUAL_CLOCK: '', SEED: '', DEBUG_TOOLS: '', RENDER: '', ...env, PORT: String(port) } });
   let stdout = '', stderr = '';
   child.stdout.on('data', (chunk) => { stdout += chunk; });
   child.stderr.on('data', (chunk) => { stderr += chunk; });

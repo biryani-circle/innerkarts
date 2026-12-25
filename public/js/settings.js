@@ -1,7 +1,7 @@
 // Player preferences: saved in the browser, edited in the Escape window.
 const KEY = 'innerkarts-settings';
-const defaults = { volume: 70, quality: 'auto', fps: '60', camera: 'far', shake: true, minimap: true, stats: false };
-const allowed = { quality: ['auto', 'high', 'low'], fps: ['60', 'max'], camera: ['far', 'close'] };
+const defaults = { volume: 70, effects: 100, engine: 100, quality: 'auto', camera: 'far', shake: true, minimap: true, stats: false };
+const allowed = { quality: ['auto', 'high', 'low'], camera: ['far', 'close'] };
 
 export function loadSettings() {
   const s = { ...defaults };
@@ -11,7 +11,7 @@ export function loadSettings() {
     for (const k of Object.keys(defaults)) {
       const v = saved[k];
       if (typeof v !== typeof defaults[k] || (allowed[k] && !allowed[k].includes(v))) continue;
-      s[k] = k === 'volume' ? Math.max(0, Math.min(100, v)) : v;
+      s[k] = typeof v === 'number' ? Math.max(0, Math.min(100, v)) : v;
     }
   } catch {}
   return s;
@@ -29,9 +29,10 @@ export function bindSettings(form, settings, apply) {
       if (el.type === 'radio') el.checked = el.value === settings[el.name];
       else if (el.type === 'checkbox') el.checked = settings[el.name];
       else el.value = settings[el.name];
+      if (el.type !== 'range') continue;
+      el.nextElementSibling.textContent = settings[el.name] + '%';
+      fillRange(el);
     }
-    form.querySelector('output').textContent = settings.volume + '%';
-    fillRange(form.elements.volume);
   };
   form.addEventListener('input', ({ target: el }) => {
     if (!(el.name in settings)) return;

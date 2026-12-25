@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { blocked, ARENA, groundAt, spawns } from '../shared/map.js';
 import { newKart, stepKart, groundLift, MAX_SPEED, SPIKY_MULTIPLIER } from '../shared/physics.js';
-import { WEAPONS, lobPreview, strikeSpot, lobTime, aimShare, chargePower, chargeTime, TIERS, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashKart, slashHits } from '../shared/weapons.js';
+import { WEAPONS, lobPreview, strikeSpot, lobTime, aimShare, chargePower, chargeFull, TIERS, lobLaunch, lobRange, volleyPower, shotLaunch, flyShot, lobPath, SLASH, slashPath, slashKart, slashHits } from '../shared/weapons.js';
 import { STEP } from '../shared/net.js';
 import { Prediction } from '../public/js/prediction.js';
 
@@ -52,14 +52,14 @@ test('forward and reverse have matching acceleration, top speed and coasting in 
     const forward = newKart(ARENA === 'showdown' ? 81 : 64, 0, ARENA === 'showdown' ? 28 : 0, Math.PI / 2);
     const reverse = { ...forward, yaw: -Math.PI / 2 };
     forward.orbitT = reverse.orbitT = orbitT;
-    // Full throttle is reached after 1.2 s. Let go a little later and coast.
-    for (let i = 0; i < stepsIn(1.4); i++) {
-      const throttle = i < stepsIn(1.27) ? 1 : 0;
+    // Full throttle is reached after 1.42 s. Let go a little later and coast.
+    for (let i = 0; i < stepsIn(1.63); i++) {
+      const throttle = i < stepsIn(1.5) ? 1 : 0;
       stepKart(forward, { throttle, steer: 0 }, STEP);
       stepKart(reverse, { throttle: -throttle, steer: 0 }, STEP);
       assert.equal(forward.speed, -reverse.speed);
       assert.equal(forward.x, reverse.x);
-      if (i === stepsIn(1.25)) assert.equal(forward.speed, MAX_SPEED * (orbitT ? SPIKY_MULTIPLIER : 1));
+      if (i === stepsIn(1.47)) assert.equal(forward.speed, MAX_SPEED * (orbitT ? SPIKY_MULTIPLIER : 1));
     }
   }
 });
@@ -141,21 +141,21 @@ function* places(count) {
   }
 }
 
-test('anywhere on the map, the arrow of all four lobs lies on the path of the throw', () => {
+test('anywhere on the map, the arrow of every lob lies on the path of the throw', () => {
   let tilted = 0, thrown = 0;
-  for (const place of places(60)) for (const w of ['cannon', 'sticky', 'sentry', 'airstrike']) for (const held of [0.25, 0.6, 1]) {
-    const power = chargePower(held * chargeTime(w), w), from = { ...place };
-    const first = w === 'cannon' ? volleyPower(power, 0) : power, seen = lobPreview(from, first);
+  for (const place of places(60)) for (const w of ['cannon', 'sticky', 'sentry', 'airstrike', 'molotov']) for (const held of [0.25, 0.6, 1]) {
+    const power = chargePower(held * chargeFull(w), w), from = { ...place };
+    const first = w === 'cannon' ? volleyPower(power, 0) : power, seen = lobPreview(from, first, w);
     // What is thrown: the server launches it as lobLaunch says
-    const shot = lobLaunch(from, first);
+    const shot = lobLaunch(from, first, w);
     thrown++;
     if (Math.abs(place.pitch) + Math.abs(place.roll) > 0.05) tilted++;
     // The arrow is the shot's own path
     const tip = seen.at(-1), f = { ...shot };
-    for (let i = 0; i < 200; i++) flyShot(f, w === 'cannon' ? 'shell' : w, lobTime(first) * aimShare(first) / 200);
+    for (let i = 0; i < 200; i++) flyShot(f, w === 'cannon' ? 'shell' : w, lobTime(first, w) * aimShare(first) / 200);
     assert.ok(Math.hypot(f.x - tip[0], f.y - tip[1], f.z - tip[2]) < 0.01, `${w}: arrow off the path`);
   }
-  assert.ok(tilted > 20 && thrown === 720, `${tilted} of ${thrown} from a tilt`);
+  assert.ok(tilted > 20 && thrown === 900, `${tilted} of ${thrown} from a tilt`);
 });
 
 test('driving over ramps, lips and platforms never swings the aim', () => {
@@ -217,7 +217,7 @@ test('pickups come in three tiers, with Invincibility and the Airstrike the rare
   for (const w of ['sentry', 'cannon', 'sticky']) assert.equal(WEAPONS[w].tier, 1);
   assert.deepEqual(TIERS.flatMap((x) => x.items).toSorted(), Object.keys(WEAPONS).toSorted());
   const total = Object.values(WEAPONS).reduce((s, w) => s + w.weight, 0);
-  assert.ok(WEAPONS.shield.weight / total < 0.04 && WEAPONS.shield.weight < WEAPONS.sentry.weight && WEAPONS.rocket.weight / total > 0.15);
+  assert.ok(WEAPONS.shield.weight / total < 0.04 && WEAPONS.shield.weight < WEAPONS.sentry.weight && WEAPONS.rocket.weight / total > 0.13);
 });
 
 test('a kart pinned against a wall can still steer itself free at the full rate', () => {

@@ -10,33 +10,40 @@ function browser(saved, search = '') {
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
 }
 
-test('a new player gets 60 FPS and no numbers on screen', () => {
+test('a new player gets no numbers on screen, and sound effects and engines at full volume', () => {
   browser();
   const s = loadSettings();
-  assert.equal(s.fps, '60');
   assert.equal(s.stats, false);
+  assert.deepEqual([s.volume, s.effects, s.engine], [70, 100, 100]);
 });
 
 test('a player from before these settings keeps their own and gets the new defaults', () => {
   browser({ volume: 35, quality: 'low', camera: 'close', shake: false, minimap: false });
-  assert.deepEqual(loadSettings(), { volume: 35, quality: 'low', fps: '60', camera: 'close', shake: false, minimap: false, stats: false });
+  assert.deepEqual(loadSettings(), { volume: 35, effects: 100, engine: 100, quality: 'low', camera: 'close', shake: false, minimap: false, stats: false });
+  // The frame rate could be chosen once. Whoever saved one is not left with a setting that does nothing.
+  browser({ volume: 35, fps: 'max', stats: true });
+  assert.deepEqual(loadSettings(), { volume: 35, effects: 100, engine: 100, quality: 'auto', camera: 'far', shake: true, minimap: true, stats: true });
 });
 
-test('the frame rate and the numbers switch are remembered', () => {
+test('the numbers switch and the volumes are remembered', () => {
   browser();
-  saveSettings({ ...loadSettings(), fps: 'max', stats: true });
+  saveSettings({ ...loadSettings(), stats: true, effects: 40, engine: 0 });
   const s = loadSettings();
-  assert.equal(s.fps, 'max');
   assert.equal(s.stats, true);
+  assert.deepEqual([s.volume, s.effects, s.engine], [70, 40, 0]);
 });
 
 test('saved values that make no sense are ignored', () => {
-  for (const bad of [{ fps: 60 }, { fps: '144' }, { fps: null }, { stats: 'yes' }, { stats: 1 }]) {
+  for (const bad of [{ stats: 'yes' }, { stats: 1 }, { stats: null }, { effects: '50' }, { engine: null }, { engine: true }]) {
     browser(bad);
     const s = loadSettings();
-    assert.equal(s.fps, '60', JSON.stringify(bad));
     assert.equal(s.stats, false, JSON.stringify(bad));
+    assert.deepEqual([s.effects, s.engine], [100, 100], JSON.stringify(bad));
   }
+  // Every volume stays between silent and full
+  browser({ volume: 400, effects: -5, engine: 101 });
+  const s = loadSettings();
+  assert.deepEqual([s.volume, s.effects, s.engine], [100, 0, 100]);
 });
 
 test('the small display shows whole numbers, and a dash until the ping is known', () => {

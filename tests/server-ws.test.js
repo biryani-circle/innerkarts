@@ -17,7 +17,7 @@ test('rust server: join is answered with a welcome that carries the build', asyn
   assert.equal(welcome.build, readBuild(), 'the fingerprint of shared/');
   assert.equal(welcome.arena, 'showdown');
   assert.equal(welcome.team, 'blue');
-  assert.equal(welcome.capLimit, 3);
+  assert.equal(welcome.capLimit, 10);
   assert.equal(welcome.su, false);
   assert.ok(Number.isInteger(welcome.id) && welcome.id > 0);
   const roster = await client.next('roster');

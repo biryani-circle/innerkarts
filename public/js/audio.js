@@ -1,5 +1,5 @@
 // Shortest time between two of the same sound, in seconds. Several at once only add up to noise.
-const GAPS = { gun: 0.045, explode: 0.05, boom: 0.08, hit: 0.07, bump: 0.18, land: 0.15, tick: 0.03, count: 0.4 };
+const GAPS = { gun: 0.045, explode: 0.05, boom: 0.08, hit: 0.07, bump: 0.18, land: 0.15, tick: 0.03, beep: 0.03, crackle: 0.11, mist: 0.09, count: 0.4 };
 
 // Tiny synthesized sound effects (no audio files needed).
 export class Sfx {
@@ -7,6 +7,7 @@ export class Sfx {
     this.ctx = null;
     this.muted = false;
     this.volume = 0.7;
+    this.levels = { effects: 1, engine: 1 }; // parts of the volume, set apart
   }
 
   init() {
@@ -15,6 +16,10 @@ export class Sfx {
     if (!AC) return;
     const ctx = (this.ctx = new AC());
     this.master = ctx.createGain();
+    this.effects = ctx.createGain(); // everything but my own engine
+    this.effects.connect(this.master);
+    this.engineOut = ctx.createGain();
+    this.engineOut.connect(this.master);
     this.applyVolume();
     // Evens out a big fight instead of letting it clip
     this.master.connect(ctx.createDynamicsCompressor()).connect(ctx.destination);
@@ -27,7 +32,7 @@ export class Sfx {
     this.engF.frequency.value = 420;
     this.engG = ctx.createGain();
     this.engG.gain.value = 0;
-    this.eng.connect(this.engF).connect(this.engG).connect(this.master);
+    this.eng.connect(this.engF).connect(this.engG).connect(this.engineOut);
     this.eng.start();
 
     const len = ctx.sampleRate;
@@ -61,7 +66,15 @@ export class Sfx {
 
   // 70% matches the original loudness
   applyVolume() {
-    if (this.master) this.master.gain.value = this.muted ? 0 : (this.volume * 0.5) / 0.7;
+    if (!this.master) return;
+    this.master.gain.value = this.muted ? 0 : (this.volume * 0.5) / 0.7;
+    this.effects.gain.value = this.levels.effects;
+    this.engineOut.gain.value = this.levels.engine;
+  }
+
+  setLevel(part, v) {
+    this.levels[part] = v;
+    this.applyVolume();
   }
 
   setVolume(v) {
@@ -93,7 +106,7 @@ export class Sfx {
     if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g).connect(this.master);
+    o.connect(g).connect(this.effects);
     o.start(t);
     o.stop(t + dur + 0.02);
   }
@@ -110,7 +123,7 @@ export class Sfx {
     g.gain.setValueAtTime(0.001, t);
     g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.4);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    s.connect(f).connect(g).connect(this.master);
+    s.connect(f).connect(g).connect(this.effects);
     s.start(t, Math.random() * 0.5);
     s.stop(t + dur + 0.02);
   }
@@ -132,7 +145,7 @@ export class Sfx {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    s.connect(f).connect(g).connect(this.master);
+    s.connect(f).connect(g).connect(this.effects);
     s.start(t, Math.random() * 0.5);
     s.stop(t + dur + 0.02);
   }
@@ -172,16 +185,29 @@ export class Sfx {
       case 'heavy': this.noise(0.5, 700, 0.14 * vol); this.tone(110, 0.4, 'sine', 0.1 * vol, 55); break;
       case 'frost': this.tone(1800, 0.25, 'sine', 0.12 * vol, 900); this.noise(0.2, 6000, 0.08 * vol); break;
       case 'shatter': this.noise(0.35, 7000, 0.3 * vol); [2200, 1700, 2600].forEach((f, i) => this.tone(f, 0.12, 'triangle', 0.08 * vol, 0, i * 0.04)); break;
+      case 'thaw': this.noise(0.18, 5200, 0.16 * vol); [1500, 2100].forEach((f, i) => this.tone(f, 0.07, 'triangle', 0.05 * vol, 0, i * 0.05)); break;
       case 'slash': // a sword drawn and swung: the swish, then the steel ringing on
         this.swish(0.2, 1300, 8500, 0.9 * vol);
         this.steel(0.65, 0.075 * vol, 0.05); break;
       case 'cut': // and the blade going through a kart
         this.swish(0.13, 9000, 1800, 1.1 * vol);
         this.steel(0.3, 0.06 * vol, 0.02); this.tone(170, 0.14, 'triangle', 0.3 * vol, 60, 0.03); break;
+      case 'punch': // the spring lets go
+        this.tone(130, 0.22, 'triangle', 0.3 * vol, 640); this.swish(0.14, 500, 2600, 0.5 * vol); break;
+      case 'pow': // and lands
+        this.tone(150, 0.3, 'sine', 0.8 * vol, 38); this.noise(0.14, 1900, 0.7 * vol); this.noise(0.05, 7000, 0.3 * vol); break;
+      case 'ignite': // glass breaks, then the fuel catches
+        this.noise(0.14, 8000, 0.3 * vol); [2900, 3700, 2300].forEach((f, i) => this.tone(f, 0.09, 'triangle', 0.07 * vol, 0, i * 0.03));
+        this.swish(0.7, 260, 900, 1.3 * vol, 0.05); break;
+      case 'mist': this.noise(0.14, 5200, 0.12 * vol); break; // the Freeze Ray
+      case 'crackle': this.noise(0.16, 500 + Math.random() * 500, 0.16 * vol); if (Math.random() < 0.5) this.noise(0.02, 6000, 0.25 * vol, Math.random() * 0.08); break;
       case 'saw': this.tone(90, 0.5, 'sawtooth', 0.1 * vol, 220); break;
       case 'tick': this.tone(1900, 0.035, 'square', 0.16 * vol, 1300); this.noise(0.02, 7000, 0.12 * vol); break;
+      case 'beep': this.tone(2700, 0.035, 'square', 0.24 * vol); break; // a Lob-Grenuke about to go off
       case 'boom': this.noise(1.1, 1300, 0.8 * vol); this.tone(75, 0.8, 'sine', 0.65 * vol, 24); this.noise(0.12, 6000, 0.35 * vol); break;
       case 'lob': this.tone(220, 0.18, 'sine', 0.2 * vol, 110); this.noise(0.12, 900, 0.15 * vol); break;
+      case 'radio': // the key goes down, two beeps, static
+        this.noise(0.03, 3000, 0.3 * vol); for (const d of [0.05, 0.16]) this.tone(1250, 0.07, 'square', 0.07 * vol, 0, d); this.noise(0.22, 2400, 0.12 * vol, 0.26); break;
       case 'spin': this.tone(150, 0.13, 'triangle', 0.07 * vol, 165); this.noise(0.1, 1900, 0.05 * vol); break;
       case 'strike': for (const d of [0, 0.3]) this.tone(620, 0.28, 'sawtooth', 0.1 * vol, 930, d); this.tone(1500, 0.9, 'sine', 0.09 * vol, 420, 0.25); break;
       case 'charge': this.tone(300, 1.1, 'triangle', 0.06 * vol, 900); break;

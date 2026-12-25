@@ -1,10 +1,11 @@
 // The whole way through the Rust server: a driver joins over a real WebSocket, drives out
 // to the other flag, shoots on the way, brings the flag home and wins the match.
 //
-// What it sends is a recording (sim/tests/golden/transcript-solo-*.json, written down by
-// tools/export/retired/transcript.mjs) of that same session played on the retired
-// JavaScript server. So this also checks that the binary still answers as that one did:
-// every message, every event, and the whole numbers of every snapshot.
+// What it sends is a recording (sim/tests/golden/transcript-solo-*.json) of that same
+// session played on the game alone, with no server around it: sim/tests/transcript.rs
+// writes it (`npm run bless`) and replays it. So this checks that the binary, with its
+// sockets, its rooms and its clock, plays the game the library plays: every message, every
+// event, the whole numbers of every snapshot, and some snapshots in full, to the last digit.
 //
 // It runs on the manual clock, with one socket that both drives and steps the time, so the
 // order of everything is certain.
@@ -19,19 +20,19 @@ import { startRustServer, connect, ROOT } from './support/rust-server.js';
 const EPOCH = 1_700_000_000_000; // MANUAL_EPOCH_MS in server/src/clock.rs
 const RECORDED_AT = 1e9; // where a recording's clock starts
 
-// Are two messages the same? Numbers may differ in their last digits: a sine is not the
-// same to the last bit in V8 and in Rust. A JavaScript kart also keeps a `drift` that
-// nothing reads.
+// Are two messages the same? Both come from the same Rust, so they are the same to the last
+// digit and to the order of their keys. Only the clocks start elsewhere: a number as large
+// as the start of the recording's clock is a time (when a snapshot was taken, when a fire
+// burns out), and nothing else in a message is nearly that large.
 function same(got, want, where = '') {
-  if (typeof want === 'number' && typeof got === 'number') return assert.ok(Math.abs(got - want) <= 1e-6, `${where}: ${got}, recorded ${want}`);
+  if (typeof want === 'number' && want >= RECORDED_AT) return assert.equal(got - EPOCH, want - RECORDED_AT, `${where}: a time`);
   if (want === null || typeof want !== 'object') return assert.equal(got, want, where);
   assert.equal(Array.isArray(got), Array.isArray(want), where);
-  const keys = Object.keys(want).filter((k) => k !== 'drift' || k in got);
-  assert.deepEqual(Object.keys(got), keys, where);
-  for (const k of keys) same(got[k], want[k], `${where}.${k}`);
+  assert.deepEqual(Object.keys(got), Object.keys(want), where);
+  for (const k of Object.keys(want)) same(got[k], want[k], `${where}.${k}`);
 }
 
-test('rust server: a driver joins, drives, shoots, captures the flag and wins, as on the JavaScript server', async (t) => {
+test('rust server: a driver joins, drives, shoots, captures the flag and wins, as recorded', async (t) => {
   const file = path.join(ROOT, `sim/tests/golden/transcript-solo-${ARENA}.json`);
   const { script } = JSON.parse(fs.readFileSync(file, 'utf8'));
   const [, options, seed] = script[0];
@@ -84,8 +85,7 @@ test('rust server: a driver joins, drives, shoots, captures the flag and wins, a
       for (const e of last.e) seen.events[e.k === 'flag' ? e.a : e.k] = true;
       seen.snapshots++;
     } else if (kind === 'whole') {
-      // The server's clock starts elsewhere, and nothing else in here is a time of day
-      same({ ...last, st: last.st - EPOCH }, { ...rest[1], st: rest[1].st - RECORDED_AT }, where);
+      same(last, rest[1], where);
       seen.whole++;
     } else assert.fail(`${where}: a row this test cannot play`);
   }

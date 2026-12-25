@@ -77,6 +77,16 @@
         </div>
         <fieldset id="setup" hidden>
           <legend class="sr">Game rules</legend>
+          <div class="rule weapons"><span>Weapons</span><button type="button" class="flip" data-flip="pool"></button><output id="pool-count"></output>
+            <div class="levels" role="radiogroup" aria-label="Weapons">
+              <label><input type="radio" name="pickups" value="all" checked /><span>All</span></label>
+              <label><input type="radio" name="pickups" value="lobs" /><span>Lobs</span></label>
+              <label><input type="radio" name="pickups" value="melee" /><span>Melee</span></label>
+              <label title="Every weapon does something else than usual"><input type="radio" name="pickups" value="random" /><span>Randomizer</span></label>
+              <label><input type="radio" name="pickups" value="custom" /><span>Custom</span></label>
+            </div>
+            <div id="pool" role="group" aria-label="Weapons in the boxes" hidden></div>
+          </div>
           <div class="rule"><span>Bot difficulty</span>
             <div class="levels" role="radiogroup" aria-label="Bot difficulty">
               <label><input type="radio" name="level" value="easy" /><span>Easy</span></label>
@@ -85,8 +95,10 @@
             </div>
           </div>
           <label class="rule"><span>Bots</span><input type="range" name="bots" /><output></output></label>
+          <div class="kinds"><span>Kinds of bots</span><button type="button" class="flip" data-flip="bot-types"></button></div>
+          <div id="bot-types" role="group" aria-label="Kinds of bots"></div>
           <label class="rule"><span>Captures to win</span><input type="range" name="captures" /><output></output></label>
-          <label class="rule"><span>Match length</span><input type="range" name="minutes" /><output></output></label>
+          <label class="rule"><span>Time limit</span><input type="range" name="minutes" /><output></output></label>
         </fieldset>
         <div id="invite" hidden>
           <b id="invite-rules"></b>
@@ -105,6 +117,7 @@
           <div><span><kbd>R</kbd></span>Respawn</div>
           <div><span><kbd>Esc</kbd></span>Settings</div>
           <div><span><kbd>M</kbd></span>Mute</div>
+          <div><span><kbd>N</kbd></span>Mini-map</div>
           <p class="hint">Grab the enemy flag and bring it to your base while your own flag is home. Bots fill empty slots.</p>
         </div>
       </div>
@@ -128,6 +141,8 @@
     <div id="reactions">
       <div id="emotes" role="group" aria-label="Emotes" hidden></div>
       <button id="emote-toggle" aria-expanded="false" aria-controls="emotes"><kbd>Q</kbd> Emotes</button>
+      <div id="enemies" role="group" aria-label="Enemies" hidden></div>
+      <button id="enemy-toggle" aria-expanded="false" aria-controls="enemies" hidden><kbd>E</kbd> Enemies</button>
     </div>
     <div id="announce" role="status"><b></b><span></span></div>
     <div id="objective" class="hidden"></div>
@@ -141,6 +156,7 @@
     </div>
     <div id="respawn" class="hidden"><div>WRECKED</div><span id="respawn-t"></span></div>
     <div id="spectate" class="hidden"><b id="sp-title"></b><span id="sp-keys"></span></div>
+    <div id="cold"></div>
     <div id="dmg"></div>
     <div id="scoreboard" class="hidden">
       <h2 id="sb-title">Scoreboard</h2>
@@ -156,22 +172,20 @@
   <dialog id="settings" aria-labelledby="settings-title">
     <form class="card" method="dialog">
       <h2 id="settings-title">Settings</h2>
-      <label class="row">Volume <input type="range" name="volume" min="0" max="100" step="5" /><output></output></label>
+      <label class="row">Overall volume <input type="range" name="volume" min="0" max="100" step="5" /><output></output></label>
+      <label class="row">Sound effects <input type="range" name="effects" min="0" max="100" step="5" /><output></output></label>
+      <label class="row">Engine sound <input type="range" name="engine" min="0" max="100" step="5" /><output></output></label>
       <fieldset class="row"><legend>Graphics</legend><div class="track">
         <label><input type="radio" name="quality" value="auto" /><span>Auto</span></label>
         <label><input type="radio" name="quality" value="high" /><span>High</span></label>
         <label><input type="radio" name="quality" value="low" /><span>Low</span></label>
-      </div></fieldset>
-      <fieldset class="row"><legend>Frame rate</legend><div class="track">
-        <label><input type="radio" name="fps" value="60" /><span>60</span></label>
-        <label><input type="radio" name="fps" value="max" /><span>Max</span></label>
       </div></fieldset>
       <fieldset class="row"><legend>Chase camera</legend><div class="track">
         <label><input type="radio" name="camera" value="far" /><span>Far</span></label>
         <label><input type="radio" name="camera" value="close" /><span>Close</span></label>
       </div></fieldset>
       <label class="row">Camera shake <input type="checkbox" role="switch" name="shake" /></label>
-      <label class="row">Minimap <input type="checkbox" role="switch" name="minimap" /></label>
+      <label class="row">Mini-map <input type="checkbox" role="switch" name="minimap" /></label>
       <label class="row">Ping and FPS <input type="checkbox" role="switch" name="stats" /></label>
       <button class="primary" autofocus>Resume</button>
       <button type="button" class="copy" id="copy-invite" data-copy hidden>Copy invite link</button>

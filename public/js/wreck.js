@@ -19,9 +19,10 @@ function restingRoll(roll, spin) {
   return (n % 4 === 0 ? n + (Math.sign(spin) || 1) : n) * quarter;
 }
 
-export function newWreck({ x, y, z, yaw, vx = 0, vz = 0 }, seed = 0) {
+// up: how fast it is thrown into the air
+export function newWreck({ x, y, z, yaw, vx = 0, vz = 0, up = 13 }, seed = 0) {
   const side = seed % 2 ? 1 : -1;
-  return { x, y, z, yaw, vx: vx * 0.55, vz: vz * 0.55, vy: 13, roll: 0, spin: side * (4.4 + (seed % 5) * 0.45), turn: side * 1.3,
+  return { x, y, z, yaw, vx: vx * 0.55, vz: vz * 0.55, vy: up, roll: 0, spin: side * (4.4 + (seed % 5) * 0.45), turn: side * 1.3,
     pitch: 0, age: 0, grounded: false };
 }
 

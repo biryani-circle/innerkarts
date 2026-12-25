@@ -56,7 +56,7 @@ export class Prediction {
   advance(kart, input, others) {
     this.before = { ...kart };
     const ev = stepKart(kart, input, STEP);
-    collideKarts(kart, others, STEP);
+    collideKarts(kart, others);
     this.command(input);
     return ev;
   }
@@ -100,7 +100,7 @@ export class Prediction {
     let elapsed = 0;
     const replay = (cmd) => {
       stepKart(corrected, playing && elapsed >= self.frozen ? cmd : neutral, STEP);
-      collideKarts(corrected, others, STEP);
+      collideKarts(corrected, others);
       elapsed += TICK_MS;
     };
     // Repeat a slash at the same command, until the server has done it or clearly refused it

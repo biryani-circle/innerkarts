@@ -3,11 +3,11 @@ import { bindGarage } from './garage.js';
 import { EMOTES, EMOTE_KEYS, EMOTE_MS, cleanLook } from '/shared/garage.js';
 import { Prediction } from './prediction.js';
 import { Shots, fuseProgress } from './shots.js';
-import { World } from './world.js';
+import { World, BLAST } from './world.js';
 import { Sfx } from './audio.js';
 import { bindLobby } from './lobby.js';
 import { icons } from './icons.js';
-import { loadSettings, bindSettings } from './settings.js';
+import { loadSettings, saveSettings, bindSettings } from './settings.js';
 import { Announcer, RANK, flagStatus, flagBanner, objective, mvp } from './ctf-hud.js';
 import { isSuperName as superName } from '/shared/setup.js';
 import { ServerClock } from './clock.js';
@@ -16,7 +16,7 @@ import { FLAG, PHASES, isLive } from '/shared/ctf.js';
 import { newKart, freezeKart, knockKart, punchKart, ramming, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { KART_RADIUS, bodyDist2, bodiesTouch } from '/shared/surfaces.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, MAX_HP, PROJ, STICKY, LETHAL, SEQ, SLASH, slashHits, PUNCH, gloveAt, punchHits, chargePower, shownPower, ARROW, arrowBlocks, lobArrow, volleyPower, chargeFraction, strikeSpot, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, PROJ, STICKY, LETHAL, SEQ, STRIKE, SLASH, slashHits, PUNCH, gloveAt, punchHits, chargePower, shownPower, ARROW, arrowBlocks, lobArrow, volleyPower, chargeFraction, strikeSpot, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
 const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
@@ -92,6 +92,7 @@ function start(watch = false) {
   $('join').classList.add('hidden');
   $('hud').classList.remove('hidden');
   world = new World($('game'));
+  world.onThaw = (x, z) => sfx.play('thaw', volAt(x, z));
   world.spinSound = (at) => sfx.play('spin', volAt(at.x, at.z));
   world.strikeSound = (x, z) => sfx.play('explode', volAt(x, z) * 0.8);
   for (const key of Object.keys(settings)) applySetting(key);
@@ -137,11 +138,14 @@ function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 
 const settings = loadSettings();
 const dialog = $('settings');
-bindSettings(dialog.querySelector('form'), settings, applySetting);
+const showSettings = bindSettings(dialog.querySelector('form'), settings, applySetting);
+// A sound at the new loudness once a slider is let go
+dialog.addEventListener('change', (e) => { if (e.target.name === 'volume' || e.target.name === 'effects') sfx.play('pickup'); });
 
 function applySetting(key) {
   const v = settings[key];
   if (key === 'volume') sfx.setVolume(v / 100);
+  if (key === 'effects' || key === 'engine') sfx.setLevel(key, v / 100);
   if (key === 'quality') world.setQuality(v);
   if (key === 'camera') world.referenceView = v === 'far';
   if (key === 'shake') world.shakeOn = v;
@@ -351,6 +355,13 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyJ') firePress(e.code);
   if (e.code === 'Tab') showBoard = true;
   if (e.code === 'KeyM') announce(sfx.toggleMute() ? 'Sound off' : 'Sound on', '#fff', 900);
+  if (e.code === 'KeyN') {
+    settings.minimap = !settings.minimap;
+    saveSettings(settings);
+    applySetting('minimap');
+    showSettings();
+    announce(settings.minimap ? 'Mini-map on' : 'Mini-map off', '#fff', 900);
+  }
   if (spectating) spectatorKey(e.code);
   if (e.code === 'KeyR' && meAlive) send({ t: 'reset' });
 });
@@ -492,8 +503,14 @@ function throwLob(held) {
   const w = me.weapon, power = chargePower(held, w);
   spentPid = firePid;
   if (w === 'cannon') { volley = { w, power, next: performance.now(), i: 0 }; return; }
-  sfx.play('lob');
-  launch(w, lobLaunch(kart, power, w));
+  sfx.play(SHOOT_SOUND[w]);
+  const s = lobLaunch(kart, power, w);
+  if (w !== 'airstrike') launch(w, s); // called in by radio, so nothing flies
+  // The zone stays marked from the aim on. The server's own mark takes over when it arrives.
+  if (w === 'airstrike') {
+    const [x, , z] = strikeSpot(kart, power);
+    world.markZone({ x, z, tm: world.myTeamIndex, until: serverClock() + s.time * 1000 + STRIKE.delayMs + STRIKE.ms, press: pressSeq });
+  }
 }
 
 // Later rounds leave from wherever the kart has got to by then
@@ -531,7 +548,7 @@ function blast(x, y, z, r, kind) {
   // karts whose middle is in there.
   const d = PROJ[kind === 'cannon' ? 'shell' : kind];
   const ring = kind === 'sticky' ? LETHAL + KART_RADIUS : d?.falloff?.findLast(([, dmg]) => dmg >= 45)[0];
-  if (ring) world.shockwave(x, y, z, ring, 0xff8a1f);
+  if (ring) world.shockwave(x, y, z, ring, BLAST.ring);
   sfx.play(big ? 'boom' : 'explode', volAt(x, z) * (r > 2 ? 1 : 0.4));
 }
 
@@ -600,6 +617,7 @@ function onMsg(m) {
     case 'noroom': announce('No room for an enemy here', '#ffd23f', 1000, { rank: RANK.personal }); break;
     case 'nofire': // someone else will never see this shot, so neither should I
       shots.refuse(m.s);
+      world.unmarkZone(m.s);
       if (m.s !== pressSeq) break;
       volley = null;
       chargeT0 = 0;
@@ -706,7 +724,7 @@ function onClock() {
   if (phase === 'playing' && timeLeft === 60) { announce('ONE MINUTE LEFT', '#fff', 1800, { rank: RANK.objective }); sfx.play('warn'); }
 }
 
-const SHOOT_SOUND = { rocket: 'rocket', heavy: 'heavy', mine: 'mine', decoy: 'mine', sentry: 'lob', airstrike: 'lob', shield: 'shield', frost: 'frost', burst: 'gun', orbit: 'saw', sticky: 'lob', cannon: 'lob', slash: 'slash', powerpunch: 'punch', molotov: 'lob' };
+const SHOOT_SOUND = { rocket: 'rocket', heavy: 'heavy', mine: 'mine', decoy: 'mine', sentry: 'lob', airstrike: 'radio', shield: 'shield', frost: 'frost', burst: 'gun', orbit: 'saw', sticky: 'lob', cannon: 'lob', slash: 'slash', powerpunch: 'punch', molotov: 'lob' };
 const nameOf = (id) => roster.get(id)?.name || '???';
 const teamOf = (id) => roster.get(id)?.team || 'red';
 const teamName = (t) => (t === 'red' ? 'Red' : 'Blue');
@@ -747,7 +765,7 @@ function handleEvent(e) {
       if (e.a && e.o !== myId) shots.trace(e, serverClock());
       else blast(e.x, e.y, e.z, e.r, e.w);
       break;
-    case 'flare': world.addWarning(e); break;
+    case 'zone': world.markZone(e); break; // everyone sees where it comes down, until the last rocket
     case 'strike':
       world.addStrike(e);
       sfx.play('strike', Math.max(0.15, volAt(e.x, e.z)));
@@ -1178,12 +1196,14 @@ function loop(t) {
   }
   // Lob preview: the same launch and gravity as the server, from the kart as it is drawn
   if (chargeT0 && kart && meAlive) {
-    const w = me.weapon, held = (performance.now() - chargeT0) / 1000, power = shownPower(held, w);
-    const from = poses.get(myId), far = w === 'cannon' ? volleyPower(power, 0) : power;
-    // A volley is aimed by its first and furthest ball. Only an Airstrike also marks where it lands,
-    // with a circle that glides along with the throw itself instead of resting on the arrow's stops.
-    const blocks = arrowBlocks(held, w), land = w === 'airstrike' ? strikeSpot(from, chargePower(held, w)) : null;
-    world.setAimArc(lobArrow(from, far, w, blocks * ARROW.block + ARROW.head), land, blocks);
+    const w = me.weapon, held = (performance.now() - chargeT0) / 1000, from = poses.get(myId);
+    // An Airstrike only marks where it lands, with a circle that glides along with the throw itself
+    if (w === 'airstrike') world.setAimArc(null, strikeSpot(from, chargePower(held, w)));
+    else {
+      // A volley is aimed by its first and furthest ball
+      const power = shownPower(held, w), blocks = arrowBlocks(held, w);
+      world.setAimArc(lobArrow(from, w === 'cannon' ? volleyPower(power, 0) : power, w, blocks * ARROW.block + ARROW.head), null, blocks);
+    }
   } else world.setAimArc(null);
 
   const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));

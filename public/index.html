@@ -116,6 +116,7 @@
           <div><span><kbd>R</kbd></span>Respawn</div>
           <div><span><kbd>Esc</kbd></span>Settings</div>
           <div><span><kbd>M</kbd></span>Mute</div>
+          <div><span><kbd>N</kbd></span>Mini-map</div>
           <p class="hint">Grab the enemy flag and bring it to your base while your own flag is home. Bots fill empty slots.</p>
         </div>
       </div>
@@ -168,7 +169,9 @@
   <dialog id="settings" aria-labelledby="settings-title">
     <form class="card" method="dialog">
       <h2 id="settings-title">Settings</h2>
-      <label class="row">Volume <input type="range" name="volume" min="0" max="100" step="5" /><output></output></label>
+      <label class="row">Overall volume <input type="range" name="volume" min="0" max="100" step="5" /><output></output></label>
+      <label class="row">Sound effects <input type="range" name="effects" min="0" max="100" step="5" /><output></output></label>
+      <label class="row">Engine sound <input type="range" name="engine" min="0" max="100" step="5" /><output></output></label>
       <fieldset class="row"><legend>Graphics</legend><div class="track">
         <label><input type="radio" name="quality" value="auto" /><span>Auto</span></label>
         <label><input type="radio" name="quality" value="high" /><span>High</span></label>
@@ -179,7 +182,7 @@
         <label><input type="radio" name="camera" value="close" /><span>Close</span></label>
       </div></fieldset>
       <label class="row">Camera shake <input type="checkbox" role="switch" name="shake" /></label>
-      <label class="row">Minimap <input type="checkbox" role="switch" name="minimap" /></label>
+      <label class="row">Mini-map <input type="checkbox" role="switch" name="minimap" /></label>
       <button class="primary" autofocus>Resume</button>
       <button type="button" class="copy" id="copy-invite" data-copy hidden>Copy invite link</button>
       <div class="pair">

@@ -57,7 +57,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 2px; 
 #w-slot { position:relative; width:clamp(90px,17vh,148px); aspect-ratio:1; display:grid; place-items:center; border-radius:50%;
   background:linear-gradient(#7bb7ffaa,#2450a8bb); border:4px solid #a2daff; box-shadow:0 3px 0 #19367788,inset 0 3px 4px #16447f66; }
 #w-icon { width:92%; height:92%; display:grid; place-items:center; font:900 38px system-ui; filter:drop-shadow(0 4px 1px #16255566); }
-#w-icon img { width:100%; height:100%; }
+#w-icon img { width:100%; height:100%; border-radius:50%; }
 #w-count { position:absolute; left:-7px; bottom:-3px; min-width:38px; padding:0 7px; border-radius:20px; border:2px solid #8eddff;
   background:#0974d9; font:900 17px/34px system-ui; text-align:center; }
 #w-count:empty { display:none; }

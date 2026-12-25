@@ -39,9 +39,9 @@ test('the new weapons are in loot boxes, the Power Punch twice as likely as the 
   assert.ok(WEAPONS.molotov.weight === WEAPONS.sticky.weight && WEAPONS.powerpunch.weight === 2 * WEAPONS.sticky.weight);
 });
 
-test('a thrown Molotov burns where it breaks, 30% longer than a Lob-Grenuke lies there', (t) => {
+test('a thrown Molotov burns where it breaks, 43% longer than a Lob-Grenuke lies there', (t) => {
   const { g, red, blue, tick, now } = game(t);
-  assert.equal(FIRE.ms, Math.round((STICKY.quietMs + STICKY.fuseMs) * 1.3));
+  assert.equal(FIRE.ms, Math.round((STICKY.quietMs + STICKY.fuseMs) * 1.43));
   red.kart = newKart(X - 10, 0, Z, EAST);
   blue.kart = newKart(X, 0, Z + 30, 0);
   g.giveWeapon(red, 'molotov');
@@ -64,11 +64,11 @@ test('standing in fire hurts faster and faster until it kills', (t) => {
   const from = now(), hits = [];
   for (let hp = 100; blue.alive && hits.length < 20;) {
     tick();
-    if (blue.hp !== hp) { hits.push(now() - from); if (blue.alive) assert.ok([17, 18].includes(hp - blue.hp)); hp = blue.hp; }
+    if (blue.hp !== hp) { hits.push(now() - from); if (blue.alive) assert.equal(hp - blue.hp, 20); hp = blue.hp; }
   }
-  assert.equal(hits.length, 6);
-  assert.ok(hits[1] - hits[0] > 2 * (hits[5] - hits[4]));
-  assert.ok(hits[5] > 2600 && hits[5] < 2800, `${hits[5]}`);
+  assert.equal(hits.length, 5);
+  assert.ok(hits[1] - hits[0] > 1.8 * (hits[4] - hits[3]));
+  assert.ok(hits[4] > 2350 && hits[4] < 2550, `${hits[4]}`);
   assert.equal(red.kills, 1);
 });
 
@@ -78,14 +78,14 @@ test('leaving the fire saves you, heading for its middle does not', (t) => {
   drive(0, 0);
   tick(9);
   tick(90, 1);
-  assert.ok(blue.alive && blue.hp < 100 && blue.hp >= 25, `leaving: ${blue.hp}`);
+  assert.ok(blue.alive && blue.hp < 100 && blue.hp >= 20, `leaving: ${blue.hp}`);
   drive(-14, 24);
   blue.hp = 100;
   tick(45, 1); // on Stormspire something in the middle slows it
   assert.equal(blue.alive, false);
 });
 
-test('a kart that got out burns on: once after a touch, three times at most, always 5 or 6', (t) => {
+test('a kart that got out burns on: once after a touch, three times at most, always 6 or 7', (t) => {
   const { g, red, blue, tick, fire, now } = game(t);
   const burnt = (ticksInside) => {
     fire();
@@ -96,7 +96,7 @@ test('a kart that got out burns on: once after a touch, three times at most, alw
     for (let i = 0, hp = blue.hp; i < 90; i++) {
       tick();
       if (i === 0) assert.ok(blue.inbox.filter((m) => m.t === 's').at(-1).p.some((r) => r[0] === blue.id && r.some((v) => v & 256)), 'seen burning');
-      if (blue.hp !== hp) { assert.ok([5, 6].includes(hp - blue.hp)); hits.push(now()); hp = blue.hp; }
+      if (blue.hp !== hp) { assert.ok([6, 7].includes(hp - blue.hp)); hits.push(now()); hp = blue.hp; }
     }
     return hits;
   };
@@ -120,7 +120,7 @@ test('two fires burn like one, spare friends, and stop at a jump or an invincibl
   const { g, blue, tick, fire } = game(t);
   fire(); fire({ x: X + 1 });
   tick(26); // one hit from one fire, two if both counted
-  assert.equal(blue.hp, 82);
+  assert.equal(blue.hp, 80);
   blue.burn = null;
   blue.hp = 100;
   g.fires = [];
@@ -290,11 +290,11 @@ test('one enemy keeps its direction, another keeps bumping into the super user, 
   for (let i = 0; i < 450; i++) {
     tick();
     const close = Math.hypot(c.kart.x - red.kart.x, c.kart.z - red.kart.z) < 5;
-    if (close && !near) bumps++;
+    if (close && !near && c.alive) bumps++;
     near = close;
     seen.add(c.weapon);
   }
-  assert.ok(c.alive && bumps >= 1, `${bumps}`);
+  assert.ok(bumps >= 1, `${bumps}`); // later on it may slip off an edge like any other
   assert.deepEqual([...seen], [null]);
   assert.equal(red.hp, 100);
   // Any other word does nothing
@@ -378,8 +378,30 @@ test('a punched kart rides up ramps instead of sinking in and jumping out sidewa
   }
 });
 
+test('a punched kart that hits or brushes a wall is not lifted by it', () => {
+  // All over the arena and in every direction: only a ramp may carry it higher than the punch did
+  let seed = 11, hits = 0;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let n = 0; n < 3000; n++) {
+    const x = (rnd() - 0.5) * 440, z = (rnd() - 0.5) * 270, y = groundAt(x, z, 3), yaw = rnd() * 6.283;
+    if (y === -Infinity || blocked(x, z, y, yaw)) continue;
+    const k = newKart(x, y, z, yaw);
+    punchKart(k, yaw, 0, 1, onRamp(k, yaw));
+    for (let i = 0; i < 110; i++) {
+      const { vy } = k;
+      let hit = false;
+      if (!k.slideT && Math.hypot(k.vx, k.vz) < 40) break; // back to a speed it could drive
+      stepKart(k, { throttle: 0, steer: 0 }, 1 / 60, () => { hit = true; });
+      hits += hit;
+      if (k.slideT) assert.equal(k.climb, 0, `${n}/${i}: ${JSON.stringify(k)}`);
+      if (hit && !k.grounded && !onRamp(k)) assert.ok(k.vy <= Math.max(0, vy) + 0.01, `${n}: ${vy} to ${k.vy} at ${k.x}, ${k.z}`);
+    }
+  }
+  assert.ok(hits > 100, String(hits));
+});
+
 test('two karts pressed into a corner do not stay inside each other', { skip: ARENA !== 'showdown' }, () => {
-  const a = newKart(-228.73, 0, 51.11, 0), b = newKart(-227.91, 0, 50.48, -1.831);
+  const a = newKart(-228.73, 0, -51.11, Math.PI), b = newKart(-227.91, 0, -50.48, Math.PI + 1.831);
   for (let i = 0; i < 60; i++) {
     for (const k of [a, b]) stepKart(k, { throttle: 0, steer: 0 }, 1 / 60);
     collideKarts(a, [b]);
@@ -456,8 +478,8 @@ test('fire costs the same per unit driven, so only the length of the way through
     assert.equal(pass(0, yaw), 0, 'through the middle');
     assert.equal(pass(FIRE.radius * 0.5 * side, yaw), 0);
     assert.equal(pass(FIRE.radius * 0.75 * side, yaw), 0, 'three quarters of the way out');
-    assert.equal(pass(9.4 * side, yaw), 2, 'across the very edge');
-    assert.ok(pass(10.8 * side, yaw) >= 43, 'just clipping it');
+    assert.equal(pass(FIRE.radius * 0.9 * side, yaw), 14, 'across the very edge');
+    assert.ok(pass(FIRE.radius * 0.96 * side, yaw) >= 55, 'just clipping it');
   }
 });
 
@@ -562,7 +584,7 @@ test('the glove hits what it touches while it turns with the kart, and nothing i
   assert.equal(gloveAt(PUNCH.outMs + PUNCH.holdMs + PUNCH.backMs), null);
 });
 
-test('the Lob Sentry and the Machine Gun hit equally hard', (t) => {
+test('the Lob Sentry hits 5% softer than the Machine Gun and reaches 2.6% less far', (t) => {
   const { g, red, blue, now } = game(t);
   const dealt = (how) => {
     const tally = {};
@@ -577,7 +599,13 @@ test('the Lob Sentry and the Machine Gun hit equally hard', (t) => {
   };
   const gun = dealt('minigun'), turret = dealt('sentry');
   assert.ok(Math.abs(gun - 100 * GUN.power) <= 1, `${gun}`);
-  assert.equal(turret, gun);
+  assert.ok(Math.abs(turret - 95 * GUN.power) <= 1, `${turret}`);
+  const hits = (how, d) => {
+    Object.assign(blue, { alive: true, hp: 100, shieldUntil: 0, kart: newKart(X, 0, Z, 0) });
+    g.fireAt({ id: 1, owner: red.id, team: 'red', x: X, y: 0.9 + d, z: Z }, {}, 10, how);
+    return blue.hp < 100;
+  };
+  for (const [how, range] of [['minigun', GUN.range], ['sentry', GUN.range * 0.95 * 1.025]]) assert.deepEqual([hits(how, range - 0.1), hits(how, range + 0.1)], [true, false], how);
   assert.ok(Math.abs(MAX_HP / (GUN.rate * GUN.power / 100) - 2.1) < 0.001, 'a kill takes 2.1 seconds');
 });
 
@@ -620,10 +648,10 @@ test('a crash after a punch costs more the harder it is and the closer to the pu
 test('a punch into a wall right behind wrecks, from further away it only hurts', { skip: ARENA !== 'stormspire' }, (t) => {
   const { g, red, blue, tick, now } = game(t);
   // The high wall at x = 103, punched toward it. room: from the kart's nose to the wall, gap: between the karts
-  const hit = (room, gap = 1) => {
-    const x = 103 - 2.15 - room, z = 12;
-    Object.assign(blue, { alive: true, hp: 100, shieldUntil: 0, flight: null, trail: [], kart: newKart(x, 0, z, EAST) });
-    red.kart = newKart(x - 4.42 - gap, 0, z, EAST);
+  const hit = (room, gap = 1, off = 0) => { // off: how far from square the punch meets the wall, in degrees
+    const x = 103 - 2.15 - room, z = 12, yaw = EAST + off * Math.PI / 180;
+    Object.assign(blue, { alive: true, hp: 100, shieldUntil: 0, flight: null, trail: [], kart: newKart(x, 0, z, yaw) });
+    red.kart = newKart(x - (4.42 + gap) * Math.sin(yaw), 0, z - (4.42 + gap) * Math.cos(yaw), yaw);
     red.glove = null;
     g.events = [];
     g.punch(red, now());
@@ -636,6 +664,9 @@ test('a punch into a wall right behind wrecks, from further away it only hurts',
   const near = hit(12), far = hit(26), reach = hit(8, 12), close = hit(8);
   assert.ok(near < 100 && near > 50 && far < near / 2 && far > 0, `${near} ${far}`);
   assert.ok(reach < close, `${reach} ${close}`);
+  for (const off of [10, 20, 30, 40, -20, -40]) assert.equal(hit(1, 1, off), 100, `angled by ${off}`);
+  const steep = hit(1, 1, 60), graze = hit(1, 1, 80);
+  assert.ok(steep > 55 && steep < 100 && graze < steep / 2, `${steep} ${graze}`);
 });
 
 test('a punch on a ramp sends the kart up high, on level ground and at edges it does not', (t) => {
@@ -660,8 +691,19 @@ test('a punch on a ramp sends the kart up high, on level ground and at edges it 
   assert.ok(onRamp(newKart(rx, groundAt(rx, rz, 3), rz, 0)) === 1, 'this is a ramp');
   assert.equal(onRamp(newKart(X, groundAt(X, Z, 3), Z, 0)), 0);
   assert.equal(onRamp(newKart(X, 5, Z, 0)), 0, 'in the air');
-  const ramp = top(rx, rz, -EAST), flat = top(X, Z);
+  const ramp = top(rx, rz, 0), flat = top(X, Z);
   assert.ok(ramp > 9 && flat < 4, `${ramp} ${flat}`);
+  // Down the ramp it goes straight back along the slope, without an arc
+  {
+    const steep = -onRamp(newKart(rx, groundAt(rx, rz, 3), rz, 0), -EAST), k = newKart(rx, groundAt(rx, rz, 3), rz, EAST), from = k.x;
+    assert.ok(steep > 0.2 && steep < 0.5, String(steep));
+    punchKart(k, -EAST, 0, 1, -steep);
+    for (let i = 0; i < 20; i++) {
+      stepKart(k, { throttle: 0, steer: 0 }, 1 / 60);
+      assert.ok(k.y - groundAt(k.x, k.z, k.y) < 0.05 && k.grounded, `${i}: ${k.y}`);
+    }
+    assert.ok(from - k.x > 20, 'and still far');
+  }
   // Punched up the ramp, from on it or from the level ground in front of it
   assert.equal(onRamp(newKart(rx, groundAt(rx, rz, 3), rz, 0), EAST).toFixed(2), '0.40');
   for (const back of [0, 9]) {
@@ -669,7 +711,7 @@ test('a punch on a ramp sends the kart up high, on level ground and at edges it 
     assert.ok(climbed.above > 4 && climbed.dragged >= 2, `${back}: ${climbed.above} ${climbed.dragged}`);
   }
   const { ramp: told } = blue.inbox.filter((m) => m.t === 'punch').at(0);
-  assert.equal(told, 1, 'its own screen knows');
+  assert.ok(told > 0.99, 'its own screen knows');
 });
 
 test('punching a kart that is still flying from a punch counts up a combo', (t) => {

@@ -315,12 +315,17 @@ test('a flag carrier drives as fast as everyone else', (t) => {
   tick();
 });
 
-test('a kart that drives into another is held back and does not shove it', () => {
+test('a kart that drives into another shoves it along and is held back', () => {
   const y = groundAt(FIELD.x, FIELD.z, 50), a = newKart(FIELD.x, y, FIELD.z, 0), b = newKart(FIELD.x, y, FIELD.z + 2, 0);
   a.vz = a.speed = 20;
   collideKarts(a, [b]);
-  assert.ok(Math.abs(b.z - a.z - 2.5) < 1e-9 && a.vz < 0 && a.vz > -4.1);
-  assert.deepEqual([b.vx, b.vz, b.z], [0, 0, FIELD.z + 2]);
+  assert.ok(Math.abs(b.z - a.z - 2.5) < 1e-9);
+  assert.deepEqual([b.vx, b.vz, b.z], [0, 0, FIELD.z + 2], 'each kart moves only itself');
+  collideKarts(b, [{ ...a, vx: 0, vz: 20 }]);
+  assert.ok(Math.abs(a.vz - 5) < 1e-9 && Math.abs(b.vz - 15) < 1e-9, `${a.vz} ${b.vz}`);
+  const same = { ...b };
+  collideKarts(b, [{ ...a }]);
+  assert.equal(b.vz, same.vz, 'karts that move apart are left alone');
 });
 
 // ---------- arena ----------

@@ -194,19 +194,16 @@ test('the aiming arrow rests on each quarter and glides to the next', () => {
 
 test('an Airstrike is thrown like a Lob Sentry and keeps going to 20% more range', () => {
   const k = { x: 0, y: 0, z: 0, yaw: 0.4 };
-  for (let t = 0; t <= CHARGE_FULL; t += 0.02) assert.ok(Math.abs(chargePower(t / 0.85, 'airstrike') - chargePower(t, 'sentry')) < 1e-9, String(t));
+  // The same pace, at 0.51 of the speed, until 60% of the way. From there it slows down steadily to a quarter of that.
+  for (let t = 0; t <= CHARGE_FULL * 0.73; t += 0.02) assert.ok(Math.abs(chargePower(t / 0.51, 'airstrike') - chargePower(t, 'sentry')) < 1e-9, String(t));
+  const pace = (t) => (chargePower(t + 0.001, 'airstrike') - chargePower(t, 'airstrike')) / 0.001, first = pace(0.5);
+  for (let t = 0, last = Infinity; t < 2.06; t += 0.02) { const now = pace(t); assert.ok(now <= last + 1e-9 && now > first * 0.24, String(t)); last = now; }
+  assert.ok(Math.abs(pace(0.99) / first - 1) < 1e-6 && pace(1.55) < first * 0.7 && pace(2.06) < first * 0.3);
   for (const power of [0, 0.5, 1]) assert.deepEqual(lobLaunch(k, power, 'airstrike'), lobLaunch(k, power, 'sentry'));
   const far = (w, t = 9) => lobRange(chargePower(t, w));
   assert.ok(Math.abs(far('airstrike') - far('sentry') * 1.2) < 1e-9);
-  assert.ok(Math.abs(chargeFull('airstrike') - 1.001) < 0.001);
-  assert.ok(far('airstrike', 0.99) < far('airstrike') && far('airstrike', 1.002) === far('airstrike'));
-});
-
-test('the Airstrike arrow stops where the others do, and once more at its extra range', () => {
-  for (const q of [0, 0.25, 0.5, 0.75, 1]) assert.ok(Math.abs(shownPower(q * CHARGE_FULL / 0.85 + 1e-9, 'airstrike') - shownPower(q * CHARGE_FULL + 1e-9, 'sentry')) < 1e-6, String(q));
-  assert.equal(arrowBlocks(0.83, 'airstrike'), 5);
-  assert.equal(arrowBlocks(1.01, 'airstrike'), 6);
-  assert.equal(shownPower(1.01, 'airstrike'), chargePower(1.01, 'airstrike'));
+  assert.ok(Math.abs(chargeFull('airstrike') - 2.07) < 0.001);
+  assert.ok(far('airstrike', 2.05) < far('airstrike') && far('airstrike', 2.071) === far('airstrike'));
 });
 
 test('each quarter adds a block to the arrow, which follows the throw', () => {

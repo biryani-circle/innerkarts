@@ -21,7 +21,7 @@ export class Shots {
 
   // Draw a shot before the server knows about it. clock is server time on this screen.
   launch(kind, state, tag, team, clock) {
-    this.live.set(ghost(tag), { ...state, kind, tag, team, own: true, ghost: true, born: clock, t: clock, life: PROJ[kind].through ? state.time : PROJ[kind].life, stuck: 0, off: null });
+    this.live.set(ghost(tag), { ...state, kind, tag, team, own: true, ghost: true, born: clock, t: clock, life: PROJ[kind].life, stuck: 0, off: null });
   }
 
   // The server refused the press with this number, so nobody else will ever see its shots
@@ -73,7 +73,7 @@ export class Shots {
     const hits = [];
     this.tracers = this.tracers.filter((s) => {
       const f = (clock - s.born) / s.ms;
-      if (!(f < 1)) { hits.push({ ...s.b, kind: s.kind, own: false }); return false; }
+      if (!(f < 1)) { hits.push({ ...s.b, kind: s.kind, team: s.team, own: false }); return false; }
       for (const k of ['x', 'y', 'z']) s.draw[k] = s.a[k] + (s.b[k] - s.a[k]) * Math.max(0, f);
       return true;
     });
@@ -108,7 +108,7 @@ export class Shots {
     s.popped = clock;
     this.shown.set(key, clock);
     if (s.own) this.shown.set(ghost(s.tag), clock);
-    hits.push({ ...at, kind: s.kind, own: s.own, victim });
+    hits.push({ ...at, kind: s.kind, team: s.team, own: s.own, victim });
   }
 
   // Sweep the drawn path, so a fast shot cannot skip a kart between frames

@@ -125,6 +125,13 @@ arena('one bank and purple bridge per base, on opposite sides with the unused op
     assert.equal(groundAt(35*s*W, -47*s*W, 100), 3*W);
     assert.equal(groundAt(35*s*W, 47*s*W, 100), -Infinity);
     assert.equal(groundAt(74*s*W, 23*s*W, 100), 0);
+    // The bank reaches the outer rail, with no pocket behind it, and nothing drives off its back
+    for (const z of [18.5, 23, 27.5]) for (const x of [70.5, 80, 84.4]) assert.ok(Math.abs(groundAt(x*s*W, -z*s*W, 100) - DECK_HEIGHT*W*(28-z)/10) < 0.01, `${x} ${z}`);
+    for (const z of [19, 21, 23, 25, 27]) {
+      const k = newKart(80*s*W, groundAt(80*s*W, -z*s*W, 100), -z*s*W, s*Math.PI/2);
+      for (let i=0; i<120; i++) stepKart(k, {throttle:1, steer:0}, 1/60);
+      assert.ok(s*k.x < 85*W && k.y >= 0, JSON.stringify(k));
+    }
     assert.ok(blocked(56*s*W, 34*s*W, 0));
     assert.ok(blocked(-4*s*W, -47*s*W, 3*W));
   }
@@ -160,7 +167,7 @@ arena('glancing hits slide along the diagonal flag wall and head-on hits stop at
   }
   assert.ok(k.x > 58*W && k.vx > 6 && k.vz > 6);
   const nose = newKart(48*W,0,26*W,Math.PI);
-  for (let i=0; i<100; i++) stepKart(nose, {throttle:1,steer:0},1/60);
+  for (let i=0; i<200; i++) stepKart(nose, {throttle:1,steer:0},1/60);
   assert.ok(nose.z > 21.5*W && Math.abs(nose.vz) < 0.1);
 });
 
@@ -216,7 +223,7 @@ arena('floor markings never overlap at the same height', () => {
 
 arena('sliding off either side of a ramp and reversing never puts a kart inside the wall', () => {
   for (const s of [-1, 1]) for (const d of [-1, 1]) {
-    for (const [x,z,yaw] of [[19,13.95,0], [23,13.95,0], [65.05,22,-Math.PI/2], [79.95,24,Math.PI/2]]) {
+    for (const [x,z,yaw] of [[19,13.95,0], [23,13.95,0], [70.05,22,-Math.PI/2]]) {
       if (x > 65 && s === d) continue;
       const k = newKart(s*x*W,groundAt(s*x*W,d*z*W,100),d*z*W,Math.atan2(s*Math.sin(yaw),d*Math.cos(yaw)));
       for (let i=0; i<150; i++) {
@@ -224,6 +231,7 @@ arena('sliding off either side of a ramp and reversing never puts a kart inside 
         assert.ok(!blocked(k.x,k.z,k.y),JSON.stringify(k));
         assert.ok(!solidAt(k.x,k.y+1,k.z));
       }
+      for (let i=0; i<60; i++) stepKart(k,{throttle:0,steer:0},1/60); // back down from the last wall it hit
       assert.equal(k.y,0);
     }
   }
@@ -236,6 +244,7 @@ arena('lower side passages have clearance below the podium and solid ramp flanks
     for (const s of [-1,1]) {
       const k = newKart(s*18*W,0,d*20*W,d>0 ? Math.PI : 0);
       for (let i=0;i<120;i++) stepKart(k,{throttle:1,steer:0},1/60);
+      for (let i=0;i<60;i++) stepKart(k,{throttle:0,steer:0},1/60); // back down from the wall
       assert.ok(d*k.z > 14*W+1.29);
       assert.equal(k.y,0);
     }
@@ -273,10 +282,10 @@ arena('from the lower court, only the small side triangles can be climbed in rev
     for (const d of [-1, 1]) {
       for (const [x, z, X, Z, top] of [
         [38, 14, 46, 14, 0.5],
-        [41.52, 14, 46, 14, 0.5], // From rest against the edge.
+        [40.52, 14, 46, 14, 0.5], // From rest against the edge.
         [53, 11, 49, 15, 0.5], // Diagonal approach.
         [43, 0, 49, 0, 0], // Rounded tip of the flag platform.
-        [48, 25, 48, 18, 0.5],
+        [48, 28, 48, 20, 0.5],
         [55, 12, 55, 5, 0],
       ]) {
         for (const throttle of [-1, 1]) {

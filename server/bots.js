@@ -1,7 +1,7 @@
 // CTF bot brains. TeamPlan hands out jobs (attack, defend, escort, return, hunt, kill, camp) from the
 // state of the match and each driver's personality. BotBrain drives: waypoint navigation, limited sight, fights, dodging and pickup use.
 import { waypoints, wpEdges, groundAt, blocked, solidAt, flagBases, spawns } from '../shared/map.js';
-import { WEAPONS, PROJ, GUN, STRIKE, FIRE, lobRange, lobTime, chargePower, volleyPower, chargeFull, SLASH, slashPath, slashHits, punchHits } from '../shared/weapons.js';
+import { WEAPONS, PROJ, GUN, SENTRY, STRIKE, FIRE, lobRange, lobTime, chargePower, volleyPower, chargeFull, SLASH, slashPath, slashHits, punchHits } from '../shared/weapons.js';
 import { MAX_SPEED } from '../shared/physics.js';
 import { isScoring } from '../shared/ctf.js';
 
@@ -517,7 +517,7 @@ export class BotBrain {
     const foes = this.enemies(now), traps = this.g.mines.filter((m) => m.team !== p.team);
     for (let i = 0; i < N; i++) {
       for (const e of foes) cost[i] += Math.max(0, 24 - gap(e.kart, waypoints[i])) * fear;
-      for (const s of this.g.sentries) if (s.team !== p.team) cost[i] += Math.max(0, GUN.range - gap(s, waypoints[i]));
+      for (const s of this.g.sentries) if (s.team !== p.team) cost[i] += Math.max(0, SENTRY.range - gap(s, waypoints[i]));
       for (const s of this.g.strikes) if (s.team !== p.team && gap(s, waypoints[i]) < STRIKE.radius) cost[i] += 60;
       for (const m of traps) if (gap(m, waypoints[i]) < 5) cost[i] += 30;
       for (const f of this.g.fires) if (f.team !== p.team && gap(f, waypoints[i]) < FIRE.radius + 2) cost[i] += 60;
@@ -708,11 +708,11 @@ export class BotBrain {
       const L = Math.hypot(sx, sz) || 1;
       const t = clamp(((k.x - a.x) * sx + (k.z - a.z) * sz) / (L * L), 0, 1);
       if (t > 1 - 2.5 / L || Math.hypot(b.x - k.x, b.z - k.z) < 3) { this.pi++; continue; }
-      const look = 4.5 + sp * 0.12;
+      const look = 4.5 + sp * 0.14;
       const remain = (1 - t) * L;
       const nb = this.pi + 1 < this.path.length ? waypoints[this.path[this.pi + 1]] : null;
       this.cornerSlow = false;
-      if (nb && remain < 6 + sp * 0.45) {
+      if (nb && remain < 6 + sp * 0.52) {
         const turn = Math.abs(wrap(Math.atan2(nb.x - b.x, nb.z - b.z) - Math.atan2(sx, sz)));
         this.cornerSlow = turn > 0.6 && sp > 11;
       }
@@ -739,7 +739,7 @@ export class BotBrain {
     if (this.cornerSlow) throttle = Math.min(throttle, sp > 15 ? -0.4 : 0.2);
     if (goalDist < 5 && this.goalKey.startsWith('pat')) throttle = 0;
     // A target inside the turning circle can only be orbited. Slow down until the kart turns tightly enough.
-    const near = Math.hypot(tx - k.x, tz - k.z), radius = sp / 2.6;
+    const near = Math.hypot(tx - k.x, tz - k.z), radius = sp / 2.34;
     if (near < 2 * radius && ad > 0.35) {
       const side = near * Math.abs(Math.sin(diff)), ahead = near * Math.cos(diff);
       if (Math.hypot(side - radius, ahead) < radius - 1) throttle = sp > 9 ? -0.4 : Math.min(throttle, 0.28);
@@ -754,7 +754,7 @@ export class BotBrain {
     // Edge safety: brake if the ground ahead disappears
     if (k.grounded) {
       // Reserve room for both tire slip and the motor's stopping distance.
-      const look = 1.5 + sp * .2 + sp * sp / 75;
+      const look = 1.5 + sp * .24 + sp * sp / 62;
       const vx = sp > 1 ? k.vx / sp : Math.sin(k.yaw), vz = sp > 1 ? k.vz / sp : Math.cos(k.yaw);
       let y = k.y, cliff = false;
       for (let i = 1; i <= Math.ceil(look); i++) {

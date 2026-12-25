@@ -13,7 +13,7 @@ export const WEAPONS = {
   burst:   { family: 'seq', count: 9, label: 'Bullets', unit: 'Steer the burst' },
   minigun: { family: 'seq', count: 175, label: 'Machine Gun', unit: 'Auto-targets nearby karts' },
   mine:    { family: 'seq', secret: true, count: 3, label: 'Mines', unit: 'Drop behind you' },
-  orbit:   { family: 'seq', secret: true, count: 6, label: 'Spiky-Go-Round', unit: 'Ram opponents' },
+  orbit:   { family: 'seq', secret: true, count: 5, label: 'Spiky-Go-Round', unit: 'Ram opponents' },
   sticky:  { family: 'lob', count: 1, label: 'Lob-Grenuke', unit: 'Hold for range · sticks and waits' },
   cannon:  { family: 'lob', count: 1, label: 'Cannonballs', unit: 'Hold for range · steer to spread' },
   shield:  { family: 'seq', secret: true, count: 5, label: 'Invincibility', unit: 'Ram opponents' },
@@ -46,7 +46,7 @@ const STICKY_TIME = 0.8, STICKY_GRAVITY = LOB_GRAVITY / STICKY_TIME ** 2;
 export const KART_LENGTH = 4.42;
 // Blasts are measured from the kart's body. Their damage is calculated from the distance: it slides
 // from one [distance, damage] point to the next, without steps. Inside the first point it kills.
-const SHELL_FALLOFF = [[1.67, MAX_HP], [2.87, 81], [5.53, 55], [6.99, 41]];
+const SHELL_FALLOFF = [[1.75, MAX_HP], [2.87, 81], [5.53, 55], [6.99, 41]];
 // The Nuke's height counts half, so it reaches karts on top of the platform whose wall it hits.
 const NUKE_FALLOFF = [[3, MAX_HP], [7.7, 45], [13.02, 10]];
 // The Lob-Grenuke kills up to core. Outside it one formula gives the damage at any distance d:
@@ -60,12 +60,12 @@ export const PROJ = {
   bullet: { speed: 90, grav: 0, life: 1.39, r: 1.5, dmg: 13, blast: 0 },
   rocket: { speed: 55.5, grav: 0, life: 5, r: 1.7, dmg: MAX_HP, splash: [25, 10], blast: 4.5 },
   heavy:  { speed: 40.5, grav: 0, life: 7, r: 2.1, dmg: MAX_HP, blast: 13.02, falloff: NUKE_FALLOFF, tall: 2, fromBody: true, wreck: true },
-  frost:  { speed: 52, grav: 0, life: 1.13, r: 1.9, dmg: 7, blast: 0, freeze: 3000 },
+  frost:  { speed: 52, grav: 0, life: 1.13, r: 1.9, dmg: 7, blast: 0, freeze: 2000 },
   shell:  { grav: BALL_GRAVITY, life: 4, r: 1.94, dmg: MAX_HP, blast: 6.99, falloff: SHELL_FALLOFF, fromBody: true },
   sticky: { grav: STICKY_GRAVITY, life: 4, r: 1.82, dmg: MAX_HP, blast: STICKY_BLAST, fade: STICKY_FADE, fromBody: true, round: true, stick: true, wreck: true }, // r: 3% of leeway on a direct hit
   sentry: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0 },
-  airstrike: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0, through: true }, // the flare. Nothing stops it: rockets come from the sky
-  molotov: { grav: LOB_GRAVITY, life: 4, r: 1.69, dmg: 16, blast: 0 },
+  airstrike: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0, through: true }, // the radio call. Nobody sees it and nothing stops it: rockets come from the sky
+  molotov: { grav: LOB_GRAVITY, life: 4, r: 1.86, dmg: 17.6, blast: 0 },
 };
 // Browsers draw other karts this far in the past, so there is always a later
 // position to move them toward. Shots are judged against what the shooter saw.
@@ -87,14 +87,14 @@ export const WRECK = { dmg: MAX_HP, splash: [MAX_HP, MAX_HP], blast: 4.5, wreck:
 export const STICKY = { quietMs: 3000, fuseMs: 2500, tripMs: 150 };
 export const LETHAL = STICKY_FADE.core;
 export const TRIP = STICKY_BLAST - (STICKY_BLAST - LETHAL) * ((50 - STICKY_FADE.far) / (STICKY_FADE.near - STICKY_FADE.far)) ** (1 / STICKY_FADE.curve); // where it deals 50
-// A Molotov's fire lasts 30% longer than a Lob-Grenuke lies there. Every dmg comes sooner than the one
+// A Molotov's fire lasts 43% longer than a Lob-Grenuke lies there. Every dmg comes sooner than the one
 // before: first after gap seconds, then each wait is quicken times the last, down to min.
 // after: whoever gets out keeps burning at a steady pace, one hit of dmg every gap seconds. Just touching
 // the fire gives one, and every per seconds inside add one more, up to hits.
 // outer: a kart that stays out of the middle three quarters has taken this much after each hit. Whoever
 // survives has more left than further in, and from the sixth hit on it is as deadly as further in.
 // Damage adds up in fractions and is dealt in whole points.
-export const FIRE = { radius: 11.25, ms: Math.round((STICKY.quietMs + STICKY.fuseMs) * 1.3), dmg: 17.74, gap: 0.727, quicken: 0.8, min: 0.1615, tall: 3.2, outer: { from: 0.75, taken: [6, 24, 45, 66, 86] }, after: { hits: 3, dmg: 5.91, gap: 0.5, per: 0.4 } };
+export const FIRE = { radius: 12.375, ms: Math.round((STICKY.quietMs + STICKY.fuseMs) * 1.43), dmg: 20, gap: 0.727, quicken: 0.8, min: 0.1615, tall: 3.2, outer: { from: 0.75, taken: [7, 26, 50, 73, 95] }, after: { hits: 3, dmg: 6.5, gap: 0.5, per: 0.4 } };
 // Is a kart (or a spot at that height) in the fire? Walls keep it out, and a jump clears it.
 export function inFire(f, k) {
   const d = Math.hypot(k.x - f.x, k.z - f.z), y = f.y + 1, rise = k.y + 0.8 - y;
@@ -110,11 +110,11 @@ export function burnRate(f, k, caught = false) {
   return Math.max(1, (leaving ? 2.5 : 4.4) * Math.hypot(k.vx, k.vz) / MAX_SPEED);
 }
 export const TRAP_ARM_MS = 200;
-// The Machine Gun and the sentry are the same gun, which kills in 2.1 seconds of firing. power is damage per hundred rounds,
+// The Machine Gun kills in 2.1 seconds of firing. The sentry is the same gun with 5% less damage and 2.6% less range. power is damage per hundred rounds,
 // carried over between ticks so every hit takes whole health points.
 export const GUN = { rate: 50, range: 33.6, power: 95.24 };
 // Hovers where the ball lands and tracks the nearest visible enemy.
-export const SENTRY = { lifeMs: 10000, startMs: 500, height: 2.6, r: 1.25 };
+export const SENTRY = { lifeMs: 10000, startMs: 500, height: 2.6, r: 1.25, range: GUN.range * 0.95 * 1.025, power: GUN.power * 0.95 };
 // Rockets rain on a circle with twice the area of the marked ring around a flag (radius 9).
 // Three hits wreck a kart.
 // spread: 0.5 covers the circle evenly, more gathers the rockets toward its middle.
@@ -124,29 +124,38 @@ export const PROJ_KINDS = Object.keys(PROJ);
 // Landing distance from the middle of a standing kart. The longest throw carries from the
 // tip of a flag platform to just past the first purple diamond in the middle of Showdown.
 const LOB_NEAR = 8.449, LOB_FAR = 94.941;
-// The Airstrike's flare goes 20% further. Its aim simply keeps going past the others' full range.
+// The Airstrike reaches 20% further. Its aim simply keeps going past the others' full range.
 const STRIKE_POWER = (LOB_FAR * 1.2 - LOB_NEAR) / (LOB_FAR - LOB_NEAR);
 
 // Holding moves the aim out from the moment of the press at an even pace. It reaches full range
-// at CHARGE_FULL. chargeFull has the time for each lob: some aim slower, and the Airstrike further.
+// at CHARGE_FULL. chargeFull has the time for each lob: some aim slower, and the Airstrike goes further and slows down on the way.
 export const CHARGE_FULL = 0.698;
 const topPower = (weapon) => weapon === 'airstrike' ? STRIKE_POWER : 1;
 // How fast the aim moves next to the Cannonballs' and the Lob Sentry's, and the seconds it takes to full range.
-const AIM_PACE = { sticky: 0.9 * 0.85, molotov: 0.85, airstrike: 0.85 };
+const AIM_PACE = { sticky: 0.9 * 0.85, molotov: 0.85, airstrike: 0.85 * 0.6 };
 const sweep = (weapon) => CHARGE_FULL / (AIM_PACE[weapon] ?? 1);
-export const chargeFull = (weapon) => sweep(weapon) * topPower(weapon);
-export const chargeFraction = (heldS, weapon) => Math.min(1, Math.max(0, heldS / chargeFull(weapon)));
-// The arrow's stops: a tap, each quarter of the shared range, and the Airstrike's extra reach. It rests
+// The Airstrike's aim brakes evenly over the last part of its way, from full pace down to a quarter of it.
+const BRAKE = { from: 0.6, end: 0.25 };
+const BRAKE_TIME = (1 - BRAKE.from) / ((1 + BRAKE.end) / 2), BRAKE_RATE = (1 - BRAKE.end) / 2 / BRAKE_TIME;
+const eased = (u) => u <= BRAKE.from ? u : BRAKE.from + (u - BRAKE.from) - BRAKE_RATE * (u - BRAKE.from) ** 2;
+export const chargeFull = (weapon) => sweep(weapon) * topPower(weapon) * (weapon === 'airstrike' ? BRAKE.from + BRAKE_TIME : 1);
+// How much of the way to full range the aim has come
+export function chargeFraction(heldS, weapon) {
+  if (heldS >= chargeFull(weapon)) return 1;
+  const u = Math.max(0, heldS / (sweep(weapon) * topPower(weapon)));
+  return Math.min(1, weapon === 'airstrike' ? eased(u) : u);
+}
+// The arrow's stops: a tap and each quarter of the range. An Airstrike has no arrow, only its circle. It rests
 // on each one and glides to the next in GLIDE seconds, arriving at the moment the aim itself gets there.
-const GLIDE = 0.09, STOPS = [0, 0.25, 0.5, 0.75, 1], STRIKE_STOPS = [...STOPS, STRIKE_POWER];
+const GLIDE = 0.09, STOPS = [0, 0.25, 0.5, 0.75, 1];
 function atStop(heldS, weapon) {
-  const stops = weapon === 'airstrike' ? STRIKE_STOPS : STOPS, time = sweep(weapon);
+  const time = sweep(weapon);
   // The Lob-Grenuke has to land close, so its arrow shows the aim itself and grows without resting
   if (weapon === 'sticky') { const power = chargeFraction(heldS, weapon); return { count: 4 * power, power }; }
-  let i = stops.length - 1;
-  while (i && heldS + GLIDE < time * stops[i] - 1e-6) i--;
-  const u = i ? Math.min(1, Math.max(0, 1 - (time * stops[i] - heldS) / GLIDE)) : 0, ease = u * u * (3 - 2 * u);
-  return i ? { count: i - 1 + ease, power: stops[i - 1] + (stops[i] - stops[i - 1]) * ease } : { count: 0, power: 0 };
+  let i = STOPS.length - 1;
+  while (i && heldS + GLIDE < time * STOPS[i] - 1e-6) i--;
+  const u = i ? Math.min(1, Math.max(0, 1 - (time * STOPS[i] - heldS) / GLIDE)) : 0, ease = u * u * (3 - 2 * u);
+  return i ? { count: i - 1 + ease, power: STOPS[i - 1] + (STOPS[i] - STOPS[i - 1]) * ease } : { count: 0, power: 0 };
 }
 // The Lob-Grenuke has its own range, from a tap to a full hold. At full it stays 5% short of the others.
 const powerAt = (power, weapon) => weapon === 'sticky' ? STICKY_START + (STICKY_END - STICKY_START) * power : power;
@@ -353,6 +362,7 @@ export function slashKart(k) {
   [k.x, k.y, k.z] = path.at(-1);
   // It comes out already lying on the slope there, instead of digging in until it has swung over
   if (k.grounded && k.y - groundAt(k.x, k.z, k.y) < 0.1) Object.assign(k, groundTilt(k.x, k.y, k.z, k.yaw), { pitchV: 0, rollV: 0 });
+  k.climb = k.hop = 0;
   k.hops = (k.hops || 0) + 1;
   return path;
 }

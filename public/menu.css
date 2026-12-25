@@ -191,7 +191,8 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 4px s
 #settings h2 { margin: 0 0 10px; font: 400 36px/1 var(--display); }
 #settings .row { display: flex; align-items: center; gap: 16px; min-height: 54px; margin: 0; padding: 0; border: 0; font-size: 17px; font-weight: 800; }
 #settings legend { float: left; margin-right: auto; padding: 0; }
-#settings label.row { justify-content: space-between; cursor: pointer; }
+#settings label.row { justify-content: space-between; white-space: nowrap; cursor: pointer; }
+#settings input[type='range'] { flex: 0 1 180px; margin-left: auto; }
 #settings output { min-width: 46px; text-align: right; color: var(--gold); }
 #settings input[type='checkbox'] { appearance: none; -webkit-appearance: none; position: relative; width: 56px; height: 32px; margin: 0; border-radius: 16px; background: var(--plum-deep); cursor: pointer; transition: background-color 0.15s; }
 #settings input[type='checkbox']::before { content: ''; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%; background: var(--lilac); transition: transform 0.15s, background-color 0.15s; }

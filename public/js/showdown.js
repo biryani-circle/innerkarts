@@ -528,7 +528,7 @@ function drawGroundPaint(paint, platforms) {
         [
           [62.8, 33.05],
           [64.9, 33.05],
-          [79.2, 29.25],
+          ...(hasApproach(s, d) ? [[82.6, 31.05], [84.1, 29.6]] : [[79.2, 29.25]]),
         ],
         0.28,
       );
@@ -546,7 +546,7 @@ function drawGroundPaint(paint, platforms) {
         );
       // Checker strip along the full top of each home bank.
       if (hasApproach(s, d)) for (let i = 0; i < 15; i++) for (let j = 0; j < 2; j++) {
-        const u = 65 + i, v = 16 + j;
+        const u = 70 + i, v = 16 + j;
         poly([[u,v],[u+1,v],[u+1,v+1],[u,v+1]], deckY, (i+j)%2 ? violet : 0xffffff);
       }
       track([[14.5, 14.65], [25, 14.65]], 0.3);
@@ -578,10 +578,10 @@ function drawGroundPaint(paint, platforms) {
 
       if (!hasApproach(s, d)) continue;
       // Lightning crest, scaled to clear the wing trim and the outer rail
-      const k = 0.85,
+      const k = 0.6,
         cx = 56 * s * W,
-        cz = 27.7 * d * W;
-      const crest = (x, z) => [56 + x * k, 27.7 + z * k];
+        cz = 28.95 * d * W;
+      const crest = (x, z) => [56 + x * k, 28.95 + z * k];
       ring(cx, cz, lift, 6.3 * k * W, 6.55 * k * W, 96, () => gold);
       ring(cx, cz, lift, 5.35 * k * W, 5.6 * k * W, 96, () => gold);
       for (let row = 0; row < 2; row++)

@@ -99,14 +99,17 @@ test('local prediction replays only unacknowledged commands and converges after 
   assert.equal(sent.length, 8);
 });
 
-test('boost, ice, blocked inputs and the three-second thaw are enforced for human drivers', (t) => {
-  const { red, blue, use, tick, snap, input, now } = match(t);
+test('boost, ice, blocked inputs and the two-second thaw are enforced for human drivers', (t) => {
+  const { game, red, blue, use, tick, snap, input, now } = match(t);
   blue.kart.boostT = 1.2; // boost pad
   use(red, 'frost');
   tick(9);
   assert.ok(blue.hp < 100 && blue.hp > 0);
   assert.equal(blue.kart.boostT, 0);
-  assert.ok(snap(blue).frozen > 2800 && snap(blue).frozen <= 3000);
+  assert.ok(snap(blue).frozen > 1800 && snap(blue).frozen <= 2000);
+  const until = blue.frozenUntil;
+  game.freeze(blue, 2000);
+  assert.equal(blue.frozenUntil, until, 'another hit does not make it longer');
   let s = 0;
   while (now() + 1000 / 30 < blue.frozenUntil) {
     input(blue, ++s);
@@ -289,24 +292,24 @@ test('forward and reverse have matching acceleration, top speed and coasting in 
     const forward = newKart(ARENA === 'showdown' ? 81 : 64, 0, ARENA === 'showdown' ? 28 : 0, Math.PI / 2);
     const reverse = { ...forward, yaw: -Math.PI / 2 };
     forward.orbitT = reverse.orbitT = orbitT;
-    for (let i = 0; i < 114; i++) {
-      const throttle = i < 106 ? 1 : 0;
+    for (let i = 0; i < 98; i++) {
+      const throttle = i < 90 ? 1 : 0;
       stepKart(forward, { throttle, steer: 0 }, 1 / 60);
       stepKart(reverse, { throttle: -throttle, steer: 0 }, 1 / 60);
       assert.equal(forward.speed, -reverse.speed);
       assert.equal(forward.x, reverse.x);
-      if (i === 104) assert.equal(forward.speed, MAX_SPEED * (orbitT ? SPIKY_MULTIPLIER : 1));
+      if (i === 88) assert.equal(forward.speed, MAX_SPEED * (orbitT ? SPIKY_MULTIPLIER : 1));
     }
   }
 });
 
-test('Spiky boosts human driving and prediction only during the six-second action', (t) => {
+test('Spiky boosts human driving and prediction only during the five-second action', (t) => {
   const { game, red, blue, use, tick, input, snap } = match(t);
   blue.kart.z += 10;
   use(red, 'orbit');
-  assert.equal(red.kart.orbitT, 6);
+  assert.equal(red.kart.orbitT, 5);
   const predicted = { ...red.kart };
-  for (let i = 1; i <= 53; i++) {
+  for (let i = 1; i <= 44; i++) {
     input(red, i);
     tick();
     for (let j = 0; j < 2; j++) stepKart(predicted, { throttle: 1, steer: 0 }, 1 / 60);
@@ -439,21 +442,21 @@ test('snowballs reach a kart well beyond their old range', (t) => {
   assert.ok(blue.frozenUntil > now());
 });
 
-test('Invincibility is a touch faster than Spiky in prediction and on the server, and ends on time', (t) => {
+test('Invincibility is a touch slower than Spiky in prediction and on the server, and ends on time', (t) => {
   const { game, red, blue, use, tick, input, snap } = match(t);
   blue.kart.z += 10;
   use(red, 'shield');
   const predicted = { ...red.kart };
   assert.equal(predicted.starT, 5);
-  for (let i = 1; i <= 53; i++) {
+  for (let i = 1; i <= 44; i++) {
     input(red, i);
     tick();
     for (let j = 0; j < 2; j++) stepKart(predicted, { throttle: 1, steer: 0 }, 1 / 60);
     assert.deepEqual(snap(red).kart, predicted);
   }
   assert.ok(Math.abs(predicted.speed - MAX_SPEED * STAR_MULTIPLIER) < 1e-9);
-  assert.equal(SPIKY_MULTIPLIER, 1.2);
-  assert.equal(STAR_MULTIPLIER, 1.17);
+  assert.equal(SPIKY_MULTIPLIER, 1.5);
+  assert.equal(STAR_MULTIPLIER, 1.4625);
   tick(120);
   assert.equal(red.kart.starT, 0);
   use(red, 'shield');
@@ -476,7 +479,7 @@ test('stars pass through a Fake Loot Box and snowballs knock Spiky off', (t) => 
   game.spend(blue);
   game.mines = [];
   use(blue, 'orbit');
-  assert.equal(blue.kart.orbitT, 6);
+  assert.equal(blue.kart.orbitT, 5);
   game.freeze(blue, 3000);
   assert.equal(blue.action, null);
   assert.equal(blue.kart.orbitT, 0);
@@ -678,9 +681,9 @@ test('the damage of a Cannonball slides with the distance, a Lob-Grenuke deals a
     return 100 - blue.hp;
   };
   // Cannonballs: every point on the way out does a little less damage than the one before
-  assert.equal(hurt('shell', 1.6), 100);
+  assert.deepEqual([hurt('shell', 1.74), hurt('shell', 1.8) < 100], [100, true]);
   assert.deepEqual([2.87, 4.2, 5.53].map((d) => hurt('shell', d)), [81, 68, 55]);
-  for (let d = 1.7, last = 99; d < 6.95; d += 0.05) {
+  for (let d = 1.8, last = 99; d < 6.95; d += 0.05) {
     const now = hurt('shell', d);
     assert.ok(now <= last && last - now <= 2 && now >= 41, `slides: ${d} ${last} ${now}`);
     last = now;
@@ -919,18 +922,22 @@ test('a Lob-Grenuke goes off exactly where it kills, from every side and height'
   assert.ok(set > 50 && quiet > 50);
 });
 
-test('an Airstrike warns about its zone from the moment the flare is thrown until the last rocket', (t) => {
+test('an Airstrike warns about its zone from the moment it is called in until the last rocket', (t) => {
   const { game, red, tick } = match(t);
   game.giveWeapon(red, 'airstrike');
   red.lag = 0;
   game.press(red);
   game.throwLob(red, 0.3);
-  const flare = game.events.findLast((e) => e.k === 'flare'), seen = [];
-  assert.ok(flare && !game.strikes.length);
+  const zone = game.events.findLast((e) => e.k === 'zone'), seen = [], call = game.callStrike;
+  let strike;
+  game.callStrike = (...a) => { call.apply(game, a); strike = game.events.findLast((e) => e.k === 'strike'); };
+  assert.ok(zone && !game.strikes.length);
+  assert.deepEqual([zone.p, zone.tm], [red.id, 0], 'green for the red team, red for the blue one');
   for (let i = 0; i < 90 && !seen.length; i++) { tick(); seen.push(...game.strikes.slice(0, 1).map((s) => ({ x: s.x, z: s.z, last: Math.max(...s.drops.map((d) => d[3])) }))); }
-  assert.ok(Math.hypot(flare.x - seen[0].x, flare.z - seen[0].z) < 1, JSON.stringify([flare, seen]));
+  assert.ok(Math.hypot(zone.x - seen[0].x, zone.z - seen[0].z) < 1, JSON.stringify([zone, seen]));
+  assert.ok(Math.cos(strike.yaw - red.kart.yaw) > 0.999, 'tells which way it was thrown');
   // The last rockets can miss the island on Stormspire
-  const rest = flare.until - seen[0].last;
+  const rest = zone.until - seen[0].last;
   assert.ok(rest > -80 && rest < (ARENA === 'showdown' ? 80 : 1500), String(rest));
 });
 

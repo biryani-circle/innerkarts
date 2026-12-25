@@ -60,7 +60,8 @@ function aroundEdge(x, y, z, tx, ty, tz, least = STOREY) {
 
 // Which shot an impact belongs to. If it hit before anyone was told about it, also where it
 // came from, so other players still see it fly.
-const shotInfo = (s) => ({ i: s.id, o: s.owner, n: s.tag, ...(s.from ? { a: s.from, ki: PROJ_KINDS.indexOf(s.kind), tm: s.team === 'red' ? 0 : 1 } : {}) });
+const side = (team) => team === 'red' ? 0 : 1; // tm in events, which decides their color on each screen
+const shotInfo = (s) => ({ i: s.id, o: s.owner, n: s.tag, tm: side(s.team), ...(s.from ? { a: s.from, ki: PROJ_KINDS.indexOf(s.kind) } : {}) });
 
 const KART_HEIGHT = 2.2;
 // How far a kart is from a blast at p, along the ground and in height. round: a true sphere around p,
@@ -568,8 +569,8 @@ export class Game {
     }
     this.events.push({ k: 'shoot', w, p: p.id, x: r2(k.x), z: r2(k.z) });
     const s = lobLaunch(k, power, w);
-    // Everyone is warned about the zone while the flare is still in the air
-    if (w === 'airstrike') this.events.push({ k: 'flare', x: r2(s.x + s.vx * s.time), z: r2(s.z + s.vz * s.time), until: Math.round(now - (p.lag || 0) + s.time * 1000) + STRIKE.delayMs + STRIKE.ms });
+    // Everyone is warned about the zone before the first rocket falls
+    if (w === 'airstrike') this.events.push({ k: 'zone', p: p.id, tm: side(p.team), x: r2(s.x + s.vx * s.time), z: r2(s.z + s.vz * s.time), until: Math.round(now - (p.lag || 0) + s.time * 1000) + STRIKE.delayMs + STRIKE.ms });
     this.spend(p);
     this.spawnProj(p, w, s.x, s.y, s.z, s.vx, s.vy, s.vz, null, s.arm, w === 'airstrike' ? s.time : undefined);
   }
@@ -659,7 +660,7 @@ export class Game {
     const y = groundAt(pr.x, pr.z, pr.y + 0.5);
     if (y === -Infinity) return;
     this.fires.push({ id: this.nextId++, owner: pr.owner, team: pr.team, x: pr.x, y, z: pr.z, until: now + FIRE.ms, caught: null });
-    this.events.push({ k: 'ignite', x: r2(pr.x), y: r2(y), z: r2(pr.z) });
+    this.events.push({ k: 'ignite', tm: side(pr.team), x: r2(pr.x), y: r2(y), z: r2(pr.z) });
   }
 
   updateFires(dt, now) {
@@ -846,7 +847,8 @@ export class Game {
 
   // Hits the closest enemy in view of a gun. tally carries the part of a health point left over.
   fireAt(gun, tally, rounds, how) {
-    let best = null, bd = GUN.range;
+    const { range, power } = how === 'sentry' ? SENTRY : GUN;
+    let best = null, bd = range;
     for (const e of this.players.values()) {
       if (!e.alive || e.team === gun.team || e.awayUntil > Date.now()) continue;
       const d = Math.hypot(e.kart.x - gun.x, e.kart.y + 0.9 - gun.y, e.kart.z - gun.z);
@@ -856,7 +858,7 @@ export class Game {
     if (!best) return;
     this.events.push({ k: 'tracer', p: gun.id, v: best.id, a: [r2(gun.x), r2(gun.y), r2(gun.z)],
       b: [r2(best.kart.x), r2(best.kart.y + 0.9), r2(best.kart.z)] });
-    const due = (tally.rest || 0) + rounds * GUN.power;
+    const due = (tally.rest || 0) + rounds * power;
     tally.rest = due % 100;
     if (due >= 100) this.damage(best, Math.floor(due / 100), gun.owner, how);
   }
@@ -885,7 +887,7 @@ export class Game {
     });
   }
 
-  // The flare landed: rockets fall on the ground around it, spread over the whole circle.
+  // The call came through: rockets fall on the ground around it, spread over the whole circle.
   // Browsers get every landing spot and time up front, so they can mark and draw them on time.
   callStrike(pr, now) {
     const { radius, spread, rockets, delayMs, ms } = STRIKE, turn = Math.random() * 6.28;
@@ -902,7 +904,7 @@ export class Game {
     });
     this.strikes.push({ x: pr.x, z: pr.z, owner: pr.owner, team: pr.team, drops });
     const y = groundAt(pr.x, pr.z, 200);
-    this.events.push({ k: 'strike', x: r2(pr.x), y: r2(y > -Infinity ? y : pr.y), z: r2(pr.z), until: now + delayMs + ms, d: drops });
+    this.events.push({ k: 'strike', tm: side(pr.team), yaw: r2(Math.atan2(pr.vx, pr.vz)), x: r2(pr.x), y: r2(y > -Infinity ? y : pr.y), z: r2(pr.z), until: now + delayMs + ms, d: drops });
   }
 
   updateStrikes(now) {
@@ -917,7 +919,8 @@ export class Game {
 
   freeze(t, ms) {
     const now = Date.now();
-    if (!t.alive || t.shieldUntil > now || t.awayUntil > now) return;
+    // Another hit does not freeze it for longer
+    if (!t.alive || t.shieldUntil > now || t.awayUntil > now || t.frozenUntil > now) return;
     t.frozenUntil = now + ms;
     freezeKart(t.kart, ms / 1000);
     t.charge = null;
@@ -1162,7 +1165,7 @@ export class Game {
         if (pr.life >= 1e-8 && pr.y >= KILL_Y) continue;
         // Snowballs break up at the end of their flight
         if (pr.kind === 'frost') ended(pr.x, pr.y, pr.z, 1);
-        if (pr.kind === 'airstrike') { ended(pr.x, pr.y, pr.z, 0); this.callStrike(pr, now); }
+        if (pr.kind === 'airstrike') this.callStrike(pr, now);
         return true;
       }
       if (d.stick && hitWorld) {
@@ -1284,7 +1287,11 @@ export class Game {
       // Measure the incoming ram before collision response removes the impact speed.
       if (playing) { this.updateContacts(now); this.updateFlights(now); }
       const alive = all.filter((p) => p.alive);
-      for (const p of alive) collideKarts(p.kart, alive.filter((o) => o.team === p.team || !(ramming(p.kart) || ramming(o.kart))).map((o) => o.kart));
+      const before = new Map(alive.map((p) => [p, { vx: p.kart.vx, vz: p.kart.vz }]));
+      for (const p of alive) {
+        collideKarts(p.kart, alive.filter((o) => o !== p && (o.team === p.team || !(ramming(p.kart) || ramming(o.kart))))
+          .map((o) => ({ x: o.kart.x, y: o.kart.y, z: o.kart.z, ...before.get(o) })));
+      }
     }
 
     for (const p of all) {
@@ -1358,7 +1365,7 @@ export class Game {
       p: ps,
       f: TEAMS.map((t) => { const f = this.flags[t]; return [FLAG_STATES.indexOf(f.state), r2(f.x), r2(f.y), r2(f.z), f.carrier, this.flags.returnsIn(t, now)]; }),
       b: this.boxes.map((b) => (b.active ? 1 : 0)).join(''),
-      r: this.projectiles.map((r) => [r.id, PROJ_KINDS.indexOf(r.kind), r2(r.x), r2(r.y), r2(r.z), r2(r.vx), r2(r.vy), r2(r.vz), r.stuck ? 1 : 0, r.team === 'red' ? 0 : 1, r.owner, r.tag, r.arm > 0 ? 1 : 0, ...(r.from ? [r.from] : [])]),
+      r: this.projectiles.filter((r) => r.kind !== 'airstrike').map((r) => [r.id, PROJ_KINDS.indexOf(r.kind), r2(r.x), r2(r.y), r2(r.z), r2(r.vx), r2(r.vy), r2(r.vz), r.stuck ? 1 : 0, r.team === 'red' ? 0 : 1, r.owner, r.tag, r.arm > 0 ? 1 : 0, ...(r.from ? [r.from] : [])]),
       m: this.mines.map((m) => [m.id, r2(m.x), r2(m.y), r2(m.z), m.team === 'red' ? 0 : 1, now >= m.armAt ? 1 : 0, m.decoy ? 1 : 0]),
       g: this.sentries.map((s) => [s.id, r2(s.x), r2(s.y), r2(s.z), s.team === 'red' ? 0 : 1]),
       h: this.fires.map((f) => [f.id, r2(f.x), r2(f.y), r2(f.z), f.team === 'red' ? 0 : 1, f.until]),

@@ -1,0 +1,495 @@
+{
+  "net": {
+    "BATCH_MAX": 32,
+    "BOT_STEP": 0.03125,
+    "BOT_THINK_EVERY": 4,
+    "BOT_THINK_HZ": 32,
+    "CATCH_UP_MS": 100,
+    "CATCH_UP_TICKS": 13,
+    "INPUT_HOLD_MS": 250,
+    "INPUT_QUEUE": 26,
+    "INPUT_QUEUE_MS": 200,
+    "LONGEST_FRAME_MS": 250,
+    "OWED_MAX": 34,
+    "OWED_MS": 265,
+    "PENDING_MAX": 192,
+    "PENDING_MS": 1500,
+    "RAM_TRAIL": 15,
+    "RAM_TRAIL_MS": 120,
+    "SLASH_GIVE_UP": 42,
+    "SLASH_GIVE_UP_MS": 330,
+    "SNAPSHOT_EVERY": 2,
+    "SNAPSHOT_MS": 15.625,
+    "STEP": 0.0078125,
+    "TICK_HZ": 128,
+    "TICK_MS": 7.8125
+  },
+  "physics": {
+    "ACCELERATION": 16.941176470588236,
+    "BALANCE": 0.95,
+    "BOOST_SPEED": 36,
+    "GRAVITY": 34,
+    "JUMP_SPEED": 30,
+    "JUMP_VY": 15,
+    "MAX_SPEED": 24,
+    "PUNCH_SPEED": 86.4,
+    "REVERSE_SPEED": 24,
+    "SPIKY_MULTIPLIER": 1.5,
+    "STAR_MULTIPLIER": 1.4625
+  },
+  "surfaces": {
+    "KART_HEIGHT": 1.5,
+    "KART_RADIUS": 1.3,
+    "KART_REACH": 0.85,
+    "STEP": 0.7
+  },
+  "map": {
+    "KILL_Y": -30,
+    "TEAMS": [
+      "red",
+      "blue"
+    ]
+  },
+  "weapons": {
+    "ARROW": {
+      "block": 1.75,
+      "gap": 0.4,
+      "head": 2.3
+    },
+    "CHARGE_FULL": 0.698,
+    "DECOY": {
+      "dmg": 100,
+      "splash": [5,2],
+      "blast": 5
+    },
+    "FIRE": {
+      "radius": 12.375,
+      "ms": 7865,
+      "dmg": 20,
+      "gap": 0.727,
+      "quicken": 0.8,
+      "min": 0.1615,
+      "tall": 3.2,
+      "outer": {"from":0.75,"taken":[7,26,50,73,95]},
+      "after": {"hits":3,"dmg":6.5,"gap":0.5,"per":0.4}
+    },
+    "GUN": {
+      "rate": 50,
+      "range": 33.6,
+      "power": 95.24
+    },
+    "KART_LENGTH": 4.42,
+    "LETHAL": 2.71,
+    "LOB_GRAVITY": 84,
+    "LOB_LIST": [
+      "sticky",
+      "cannon",
+      "sentry",
+      "airstrike",
+      "molotov"
+    ],
+    "MAX_CATCH_UP_MS": 300,
+    "MAX_HP": 100,
+    "MAX_VIEW_DELAY_MS": 200,
+    "MELEE_LIST": [
+      "orbit",
+      "shield",
+      "slash",
+      "powerpunch"
+    ],
+    "MINE": {
+      "dmg": 100,
+      "splash": [40,20],
+      "blast": 5,
+      "r": 0.5
+    },
+    "PROJ": {
+      "bullet": {"speed":90,"grav":0,"life":1.39,"r":1.5,"dmg":13,"blast":0},
+      "rocket": {"speed":55.5,"grav":0,"life":5,"r":1.7,"dmg":100,"splash":[25,10],"blast":4.5},
+      "heavy": {"speed":40.5,"grav":0,"life":7,"r":2.1,"dmg":100,"blast":13.02,"falloff":[[3,100],[7.7,45],[13.02,10]],"tall":2,"fromBody":true,"wreck":true},
+      "frost": {"speed":52,"grav":0,"life":1.13,"r":1.9,"dmg":7,"blast":0,"freeze":2000},
+      "shell": {"grav":102.48,"life":4,"r":1.94,"dmg":100,"blast":6.99,"falloff":[[1.75,100],[2.87,81],[5.53,55],[6.99,41]],"fromBody":true},
+      "sticky": {"grav":131.24999999999997,"life":4,"r":1.82,"dmg":100,"blast":9.66,"fade":{"core":2.71,"near":70,"far":5,"curve":0.75},"fromBody":true,"round":true,"stick":true,"wreck":true},
+      "sentry": {"grav":84,"life":4,"r":0,"dmg":0,"blast":0},
+      "airstrike": {"grav":84,"life":4,"r":0,"dmg":0,"blast":0,"through":true},
+      "molotov": {"grav":84,"life":4,"r":1.86,"dmg":17.6,"blast":0}
+    },
+    "PROJ_KINDS": [
+      "bullet",
+      "rocket",
+      "heavy",
+      "frost",
+      "shell",
+      "sticky",
+      "sentry",
+      "airstrike",
+      "molotov"
+    ],
+    "PUNCH": {
+      "reach": 15.602599999999999,
+      "size": 1.475,
+      "spring": 0.3,
+      "outMs": 70,
+      "holdMs": 90,
+      "backMs": 120
+    },
+    "SENTRY": {
+      "lifeMs": 10000,
+      "startMs": 500,
+      "height": 2.6,
+      "r": 1.25,
+      "range": 32.717999999999996,
+      "power": 90.478
+    },
+    "SEQ": {
+      "burstGap": 200,
+      "minigunStartup": 150,
+      "mineGap": 200,
+      "orbitMs": 5000,
+      "orbitBalls": 5,
+      "orbitRadius": 2.7,
+      "orbitSpin": 4.2,
+      "cannonBalls": 4,
+      "cannonGap": 150
+    },
+    "SLASH": {
+      "range": 17.68,
+      "awayMs": 140,
+      "guardMs": 300,
+      "steps": 40,
+      "half": 1.3650000000000002
+    },
+    "STICKY": {
+      "quietMs": 3000,
+      "fuseMs": 2500,
+      "tripMs": 150
+    },
+    "STRIKE": {
+      "radius": 12.727922061357857,
+      "spread": 0.7,
+      "delayMs": 150,
+      "ms": 1500,
+      "rockets": 30,
+      "fallMs": 350,
+      "dmg": 37,
+      "blast": 4.5,
+      "rings": [[4.5,37]],
+      "fromBody": true,
+      "kick": 4,
+      "silent": true
+    },
+    "TIERS": [
+      {"name":"Common","weight":12,"items":["rocket","burst","minigun"]},
+      {"name":"Uncommon","weight":4,"items":["cannon","sticky","sentry","heavy","frost","mine","orbit","decoy","slash","molotov","powerpunch"]},
+      {"name":"Rare","weight":2.5,"items":["shield","airstrike"]}
+    ],
+    "TRAP_ARM_MS": 200,
+    "TRIP": 5.403522447015084,
+    "VIEW_DELAY_MS": 32,
+    "WEAPONS": {
+      "heavy": {"family":"shot","count":1,"label":"Nuke","unit":"Wide blast","weight":4,"tier":1},
+      "rocket": {"family":"shot","count":1,"label":"Rockets","unit":"Spread out over distance","weight":12,"tier":0},
+      "frost": {"family":"shot","count":1,"label":"Snowball Blaster","unit":"Freeze, then ram","weight":4,"tier":1},
+      "burst": {"family":"seq","count":9,"label":"Bullets","unit":"Steer the burst","weight":12,"tier":0},
+      "minigun": {"family":"seq","count":175,"label":"Machine Gun","unit":"Auto-targets nearby karts","weight":12,"tier":0},
+      "mine": {"family":"seq","secret":true,"count":3,"label":"Mines","unit":"Drop behind you","weight":4,"tier":1},
+      "orbit": {"family":"seq","secret":true,"count":5,"label":"Spiky-Go-Round","unit":"Ram opponents","weight":4,"tier":1},
+      "sticky": {"family":"lob","count":1,"label":"Lob-Grenuke","unit":"Hold for range · sticks and waits","weight":4,"tier":1},
+      "cannon": {"family":"lob","count":1,"label":"Cannonballs","unit":"Hold for range · steer to spread","weight":4,"tier":1},
+      "shield": {"family":"seq","secret":true,"count":5,"label":"Invincibility","unit":"Ram opponents","weight":2.5,"tier":2},
+      "decoy": {"family":"shot","secret":true,"count":1,"label":"Fake Loot Box","unit":"Drop behind you","weight":4,"tier":1},
+      "sentry": {"family":"lob","count":1,"label":"Lob Sentry","unit":"Hold for range · guards the spot","weight":4,"tier":1},
+      "airstrike": {"family":"lob","secret":true,"count":1,"label":"Airstrike","unit":"Hold for range · rockets rain down","weight":2.5,"tier":2},
+      "slash": {"family":"shot","count":1,"label":"Sonic Slash","unit":"Flash forward · kills in a line","weight":4,"tier":1},
+      "molotov": {"family":"lob","count":1,"label":"Molotov","unit":"Hold for range · sets the ground on fire","weight":4,"tier":1},
+      "powerpunch": {"family":"shot","count":1,"label":"Power Punch","unit":"Punch karts into walls and each other","weight":8,"tier":1}
+    },
+    "WEAPON_LIST": [
+      "heavy",
+      "rocket",
+      "frost",
+      "burst",
+      "minigun",
+      "mine",
+      "orbit",
+      "sticky",
+      "cannon",
+      "shield",
+      "decoy",
+      "sentry",
+      "airstrike",
+      "slash",
+      "molotov",
+      "powerpunch"
+    ],
+    "WRECK": {
+      "dmg": 100,
+      "splash": [100,100],
+      "blast": 4.5,
+      "wreck": true
+    }
+  },
+  "mixes": {
+    "BURST_SENTRY_MS": 5000,
+    "FREEZE_BURST": {
+      "radius": 4.5,
+      "dmg": 7
+    },
+    "FREEZE_RAY": {
+      "solidS": 0.8,
+      "biteS": 1.5
+    },
+    "HITS": [
+      "nuke",
+      "lob",
+      "shell",
+      "strike",
+      "fire",
+      "ice",
+      "freeze",
+      "lay",
+      "scatter",
+      "punch",
+      "sentry",
+      "strikes",
+      "sentries",
+      "mines"
+    ],
+    "ICE_POOL": {
+      "ms": 4500,
+      "solidS": 0.6,
+      "biteS": 3
+    },
+    "LOOSE_MINES": {
+      "ms": 15000,
+      "count": 7,
+      "radius": 6.5,
+      "every": 3.4,
+      "most": 8
+    },
+    "MIXES": {
+      "heavy": [{"key":"strike","label":"Airstrike Nuke","unit":"Calls five airstrikes where it hits","hit":"strikes"},{"key":"scatter","label":"Grenuke Burst","unit":"Throws out five Lob-Grenukes","hit":"scatter"}],
+      "rocket": [{"key":"freeze","label":"Freeze Rockets","unit":"Freeze everyone near the hit","hit":"freeze"},{"key":"fire","label":"Fire Rockets","unit":"Set the ground on fire","hit":"fire"}],
+      "frost": [{"key":"fire","label":"Fireball Blaster","unit":"Set the ground on fire","hit":"fire"}],
+      "burst": [{"key":"punch","label":"Flying Punches","unit":"Nine boxing gloves · steer the burst","hit":"punch","single":true},{"key":"freeze","label":"Freeze Bullets","unit":"Freeze everyone near the hit","hit":"freeze"}],
+      "minigun": [{"key":"burn","label":"Flamethrower","unit":"Auto-targets · sets karts on fire","gun":"burn","power":0.6},{"key":"freeze","label":"Freeze Ray","unit":"Auto-targets · frostbite, then ice","gun":"freeze","power":0.4}],
+      "mine": [{"key":"lobs","label":"Lob-Grenuke Mines","unit":"Drop behind you","drop":"lay"},{"key":"boxes","label":"Loot Box Mines","unit":"Drop fake loot boxes behind you","drop":"box"}],
+      "orbit": [{"key":"nukes","label":"Nuke-Go-Round","unit":"Five nukes · ram opponents","touch":"nuke"},{"key":"strikes","label":"Airstrike-Go-Round","unit":"Five airstrikes · ram opponents","touch":"strike"}],
+      "sticky": [{"key":"punch","label":"Boxing Grenuke","unit":"Punches everyone near it away","hit":"punch"},{"key":"sentries","label":"Lob Sentry Grenuke","unit":"Goes off into three Lob Sentries","hit":"sentries"}],
+      "cannon": [{"key":"strike","label":"Airstrike Cannon","unit":"Carpet bombs the line you aim along","carpet":4},{"key":"lay","label":"Grenuke Cannon","unit":"Fires four Lob-Grenukes","fires":"sticky"}],
+      "shield": [{"key":"fire","label":"Burning Star","unit":"Leaves a trail of fire","trail":"fire","gap":400},{"key":"lobs","label":"Grenuke Star","unit":"Leaves Lob-Grenukes behind","trail":"lay","gap":1000}],
+      "decoy": [{"key":"sentry","label":"Lob Sentry Box","unit":"Cracks open when someone is near","open":"sentry"},{"key":"ice","label":"Ice Box","unit":"Cracks open when someone is near","open":"ice"}],
+      "sentry": [{"key":"punch","label":"Boxing Sentry","unit":"Keeps punching karts back","shoot":"bullet","hit":"punch","gap":1400},{"key":"snow","label":"Snow Sentry","unit":"Fires snowballs","shoot":"frost","gap":900}],
+      "airstrike": [{"key":"nukes","label":"Nuke Strike","unit":"Ten nukes fall from the sky","hit":"nuke","rockets":10},{"key":"fire","label":"Firestorm","unit":"Fire falls from the sky","hit":"fire","rockets":8}],
+      "slash": [{"key":"triple","label":"Triple Slash","unit":"Three slashes, one after another","times":3}],
+      "molotov": [{"key":"ice","label":"Frost Molotov","unit":"Frostbite · then frozen solid","hit":"ice"},{"key":"mines","label":"Bottle of Mines","unit":"Scatters seven mines","hit":"mines"}],
+      "powerpunch": [{"key":"mines","label":"Mine Punch","unit":"They drop your mines as they fly","punch":"mines"},{"key":"strike","label":"Airstrike Punch","unit":"Rockets fall where they come to rest","punch":"strike"}]
+    },
+    "MIX_NUKE": {
+      "speed": 40.5,
+      "grav": 0,
+      "life": 7,
+      "r": 2.1,
+      "dmg": 100,
+      "blast": 13.02,
+      "falloff": [[5,100],[7.7,45],[13.02,10]],
+      "tall": 2,
+      "fromBody": true,
+      "wreck": true
+    },
+    "NUKE_CORE": {
+      "speed": 40.5,
+      "grav": 0,
+      "life": 7,
+      "r": 2.1,
+      "dmg": 100,
+      "blast": 5,
+      "falloff": [[5,100]],
+      "tall": 2,
+      "fromBody": true,
+      "wreck": true,
+      "silent": true
+    },
+    "OPENS": 8,
+    "PUNCH_BURST": {
+      "radius": 7,
+      "bullet": 2.5,
+      "keep": 0.3
+    },
+    "SMALL_FIRE": {
+      "size": 0.5,
+      "ms": 4000
+    },
+    "SMALL_STRIKE": {
+      "radius": 6.5,
+      "rockets": 9,
+      "ms": 900
+    }
+  },
+  "ctf": {
+    "FLAG": {
+      "HOME": 0,
+      "CARRIED": 1,
+      "DROPPED": 2,
+      "RETURNING": 3,
+      "RESETTING": 4
+    },
+    "FLAG_MOVES": {
+      "home": ["carried"],
+      "carried": ["dropped","resetting"],
+      "dropped": ["carried","returning","resetting"],
+      "returning": ["home"],
+      "resetting": ["home"]
+    },
+    "FLAG_STATES": [
+      "home",
+      "carried",
+      "dropped",
+      "returning",
+      "resetting"
+    ],
+    "PHASES": [
+      "waiting",
+      "countdown",
+      "playing",
+      "overtime",
+      "ended"
+    ],
+    "PHASE_MOVES": {
+      "waiting": ["countdown","playing"],
+      "countdown": ["playing","waiting"],
+      "playing": ["overtime","ended","waiting"],
+      "overtime": ["ended","waiting"],
+      "ended": ["countdown","playing","waiting"]
+    },
+    "RETURN_MS": 800,
+    "TOUCH_HEIGHT": 2.5,
+    "TOUCH_RADIUS": 3.4
+  },
+  "garage": {
+    "DECAL_SIZE": 48,
+    "EMOTES": [
+      ["💀","Khel khatam!"],
+      ["🤝","It's done bro"],
+      ["🤡","Skill issue"],
+      ["😭","Ro mat bhai"],
+      ["👋","Tata bye bye"],
+      ["🤨","Kya bhai?!"],
+      ["😮‍💨","Bach gaya!"],
+      ["🏃","Jaldi jaldi!"],
+      ["😎","Too easy"],
+      ["😅","Oops, sorry!"],
+      ["🚩","Help!"],
+      ["🏆","GG!"]
+    ],
+    "EMOTE_KEYS": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "0",
+      "-",
+      "="
+    ],
+    "EMOTE_MS": 2500,
+    "PARTS": {
+      "hat": ["None","Crown","Top Hat","Party","Propeller","Chef","Viking","Cowboy","Pirate","Santa","Bunny","Cat","Unicorn","Shark Fin","Mohawk","Halo","Cone","Duck","Cactus","Donut","Plunger","Alien","Mushroom","Burger","Ice Cream","Headphones","Toilet","Poop","Banana","Chai","Chappal","Tinfoil","Cheese","Cheetah"],
+      "face": ["None","Moustache","Shades","Clown","Googly","Beard","Grin","Monocle","Pig","Tongue","Deal With It","Crying","Side Eye","Chad","Cheetah"],
+      "front": ["Classic","Bull Bar","Splitter","Shark","Plow","Horns","Hot Rod","Drill"],
+      "rear": ["None","Wing","Roll Cage","Jets","Shark Tail","Surfboard","Luggage","Wind-up Key"],
+      "sides": ["Pods","Bars","Skirts","Rockets","Angel Wings"],
+      "hood": ["Stripe","Twin","Checkers","Star","Flames","Bolt","Rainbow","Spots","Plain"],
+      "trim": ["Pearl","Black","Gold","Silver","Neon"],
+      "wheels": ["Racer","Off-road","Gold","Whitewall","Donut","Pizza","Smiley","Eyeball","Melon","Spiked","Rainbow","Cheese"],
+      "flag": ["None","Smiley","Cool","Silly","Skull","Heart","Checkered","India","USA","Brazil","Japan","France","Germany","Italy","Nigeria","Sweden","Pride","Progress","Trans","Lesbian","Gay Men","Bi","Pan","Ace","Non-binary","Stonks","Red Flag","Bruh"]
+    },
+    "PRESETS": {
+      "Classic": {},
+      "Rally": {"front":"Bull Bar","rear":"Roll Cage","sides":"Bars","wheels":"Off-road"},
+      "Turbo": {"front":"Splitter","rear":"Wing","sides":"Skirts","hood":"Twin","trim":"Neon"},
+      "Shark": {"hat":"Shark Fin","front":"Shark","rear":"Shark Tail","hood":"Plain","trim":"Silver"},
+      "Hot Rod": {"face":"Shades","front":"Hot Rod","sides":"Bars","hood":"Flames","trim":"Gold","wheels":"Whitewall"},
+      "Royal": {"hat":"Crown","face":"Monocle","front":"Hot Rod","hood":"Star","trim":"Gold","wheels":"Gold"},
+      "Pirate": {"hat":"Pirate","face":"Beard","rear":"Luggage","hood":"Plain","trim":"Black","flag":"Skull"},
+      "Viking": {"hat":"Viking","face":"Beard","front":"Horns","sides":"Bars","hood":"Plain","wheels":"Spiked"},
+      "Rocket": {"hat":"Alien","front":"Splitter","rear":"Jets","sides":"Rockets","hood":"Bolt","trim":"Silver"},
+      "Pizza Night": {"hat":"Chef","face":"Moustache","rear":"Luggage","hood":"Checkers","wheels":"Pizza","flag":"Italy"},
+      "Birthday": {"hat":"Party","face":"Clown","rear":"Wind-up Key","hood":"Star","wheels":"Donut","flag":"Smiley"},
+      "Donut Shop": {"hat":"Donut","face":"Grin","sides":"Skirts","hood":"Twin","wheels":"Donut","flag":"Heart"},
+      "Unicorn": {"hat":"Unicorn","sides":"Angel Wings","hood":"Star","trim":"Neon","wheels":"Whitewall","flag":"Heart"},
+      "Angel": {"hat":"Halo","sides":"Angel Wings","hood":"Plain","trim":"Gold","wheels":"Gold"},
+      "Cowboy": {"hat":"Cowboy","face":"Moustache","front":"Horns","rear":"Luggage","trim":"Black","wheels":"Off-road"},
+      "Beach": {"hat":"Duck","face":"Shades","rear":"Surfboard","hood":"Twin","wheels":"Melon","flag":"Brazil"},
+      "Road Works": {"hat":"Cone","front":"Plow","rear":"Roll Cage","sides":"Bars","hood":"Checkers","wheels":"Off-road"},
+      "Santa": {"hat":"Santa","face":"Beard","front":"Horns","rear":"Luggage","hood":"Plain","trim":"Gold"},
+      "Punk": {"hat":"Mohawk","face":"Tongue","front":"Bull Bar","hood":"Bolt","trim":"Black","wheels":"Spiked","flag":"Skull"},
+      "Driller": {"hat":"Propeller","face":"Googly","front":"Drill","rear":"Jets","sides":"Bars","trim":"Gold","wheels":"Spiked"},
+      "Toy": {"hat":"Propeller","face":"Clown","rear":"Wind-up Key","hood":"Star","wheels":"Smiley","flag":"Silly"},
+      "Mad Eye": {"hat":"Alien","face":"Googly","front":"Shark","rear":"Wing","hood":"Bolt","wheels":"Eyeball"},
+      "Bunny Hop": {"hat":"Bunny","face":"Pig","rear":"Wing","sides":"Skirts","hood":"Twin","wheels":"Melon","flag":"Heart"},
+      "Cool Cat": {"hat":"Cat","face":"Shades","front":"Splitter","rear":"Wing","hood":"Flames","trim":"Black","flag":"Cool"},
+      "Burger": {"hat":"Burger","face":"Grin","front":"Hot Rod","hood":"Checkers","wheels":"Whitewall","flag":"USA"},
+      "Desert": {"hat":"Cactus","face":"Moustache","front":"Bull Bar","rear":"Roll Cage","sides":"Bars","wheels":"Off-road"},
+      "Plumber": {"hat":"Plunger","face":"Moustache","rear":"Jets","trim":"Silver"},
+      "Mushroom": {"hat":"Mushroom","face":"Googly","rear":"Wind-up Key","hood":"Star","wheels":"Smiley"},
+      "Gelato": {"hat":"Ice Cream","face":"Tongue","rear":"Surfboard","hood":"Twin","wheels":"Donut","flag":"Italy"},
+      "DJ": {"hat":"Headphones","face":"Shades","front":"Splitter","rear":"Wing","sides":"Skirts","hood":"Bolt","trim":"Neon","wheels":"Gold"},
+      "Khel Khatam": {"hat":"Chappal","face":"Deal With It","front":"Horns","rear":"Jets","hood":"Flames","trim":"Black","wheels":"Spiked","flag":"Skull"},
+      "Skibidi": {"hat":"Toilet","face":"Grin","front":"Splitter","rear":"Jets","hood":"Twin","trim":"Silver"},
+      "Stonks": {"hat":"Top Hat","face":"Deal With It","front":"Hot Rod","hood":"Star","trim":"Gold","wheels":"Gold","flag":"Stonks"},
+      "Sigma": {"face":"Chad","front":"Hot Rod","rear":"Wing","sides":"Skirts","hood":"Plain","trim":"Black","wheels":"Spiked","flag":"Bruh"},
+      "Red Flag": {"hat":"Party","face":"Clown","rear":"Wind-up Key","hood":"Star","wheels":"Smiley","flag":"Red Flag"},
+      "Emotional Damage": {"hat":"Cone","face":"Crying","front":"Plow","rear":"Luggage","hood":"Bolt","trim":"Black","flag":"Bruh"},
+      "Down Bad": {"hat":"Headphones","face":"Crying","sides":"Angel Wings","wheels":"Donut","flag":"Heart"},
+      "Side Eye": {"hat":"Cat","face":"Side Eye","rear":"Wing","hood":"Twin","wheels":"Eyeball","flag":"Bruh"},
+      "Delulu": {"hat":"Unicorn","face":"Googly","rear":"Wind-up Key","sides":"Angel Wings","hood":"Star","wheels":"Donut","flag":"Heart"},
+      "Bakwaas": {"hat":"Poop","face":"Tongue","front":"Plow","rear":"Jets","hood":"Checkers","wheels":"Pizza","flag":"Silly"},
+      "Chai Break": {"hat":"Chai","face":"Moustache","rear":"Luggage","trim":"Gold","wheels":"Whitewall","flag":"India"},
+      "Jugaad": {"hat":"Plunger","face":"Moustache","front":"Bull Bar","rear":"Wind-up Key","sides":"Rockets","hood":"Checkers","wheels":"Pizza","flag":"India"},
+      "Going Bananas": {"hat":"Banana","face":"Googly","rear":"Surfboard","sides":"Skirts","hood":"Bolt","trim":"Gold","wheels":"Smiley"},
+      "Cheese": {"hat":"Cheese","face":"Grin","front":"Plow","rear":"Wind-up Key","hood":"Twin","trim":"Gold","wheels":"Cheese","flag":"Smiley"},
+      "Cheetah": {"hat":"Cheetah","face":"Cheetah","front":"Splitter","rear":"Jets","sides":"Skirts","hood":"Spots","trim":"Gold","wheels":"Gold"},
+      "Trust No One": {"hat":"Tinfoil","face":"Side Eye","rear":"Roll Cage","sides":"Bars","hood":"Plain","trim":"Silver","wheels":"Eyeball"},
+      "Pride": {"hat":"Crown","face":"Shades","rear":"Wing","hood":"Rainbow","wheels":"Rainbow","flag":"Pride"},
+      "Progress": {"hat":"Mohawk","front":"Splitter","rear":"Jets","hood":"Rainbow","trim":"Black","wheels":"Rainbow","flag":"Progress"},
+      "Trans Pride": {"hat":"Cat","face":"Shades","sides":"Angel Wings","hood":"Star","wheels":"Whitewall","flag":"Trans"},
+      "Rainbow Unicorn": {"hat":"Unicorn","rear":"Shark Tail","sides":"Angel Wings","hood":"Rainbow","wheels":"Rainbow","flag":"Pride"}
+    },
+    "PRESET_GROUPS": {
+      "Memes": {"Khel Khatam":{"hat":"Chappal","face":"Deal With It","front":"Horns","rear":"Jets","hood":"Flames","trim":"Black","wheels":"Spiked","flag":"Skull"},"Skibidi":{"hat":"Toilet","face":"Grin","front":"Splitter","rear":"Jets","hood":"Twin","trim":"Silver"},"Stonks":{"hat":"Top Hat","face":"Deal With It","front":"Hot Rod","hood":"Star","trim":"Gold","wheels":"Gold","flag":"Stonks"},"Sigma":{"face":"Chad","front":"Hot Rod","rear":"Wing","sides":"Skirts","hood":"Plain","trim":"Black","wheels":"Spiked","flag":"Bruh"},"Red Flag":{"hat":"Party","face":"Clown","rear":"Wind-up Key","hood":"Star","wheels":"Smiley","flag":"Red Flag"},"Emotional Damage":{"hat":"Cone","face":"Crying","front":"Plow","rear":"Luggage","hood":"Bolt","trim":"Black","flag":"Bruh"},"Down Bad":{"hat":"Headphones","face":"Crying","sides":"Angel Wings","wheels":"Donut","flag":"Heart"},"Side Eye":{"hat":"Cat","face":"Side Eye","rear":"Wing","hood":"Twin","wheels":"Eyeball","flag":"Bruh"},"Delulu":{"hat":"Unicorn","face":"Googly","rear":"Wind-up Key","sides":"Angel Wings","hood":"Star","wheels":"Donut","flag":"Heart"},"Bakwaas":{"hat":"Poop","face":"Tongue","front":"Plow","rear":"Jets","hood":"Checkers","wheels":"Pizza","flag":"Silly"},"Chai Break":{"hat":"Chai","face":"Moustache","rear":"Luggage","trim":"Gold","wheels":"Whitewall","flag":"India"},"Jugaad":{"hat":"Plunger","face":"Moustache","front":"Bull Bar","rear":"Wind-up Key","sides":"Rockets","hood":"Checkers","wheels":"Pizza","flag":"India"},"Going Bananas":{"hat":"Banana","face":"Googly","rear":"Surfboard","sides":"Skirts","hood":"Bolt","trim":"Gold","wheels":"Smiley"},"Cheese":{"hat":"Cheese","face":"Grin","front":"Plow","rear":"Wind-up Key","hood":"Twin","trim":"Gold","wheels":"Cheese","flag":"Smiley"},"Cheetah":{"hat":"Cheetah","face":"Cheetah","front":"Splitter","rear":"Jets","sides":"Skirts","hood":"Spots","trim":"Gold","wheels":"Gold"},"Trust No One":{"hat":"Tinfoil","face":"Side Eye","rear":"Roll Cage","sides":"Bars","hood":"Plain","trim":"Silver","wheels":"Eyeball"}},
+      "Pride": {"Pride":{"hat":"Crown","face":"Shades","rear":"Wing","hood":"Rainbow","wheels":"Rainbow","flag":"Pride"},"Progress":{"hat":"Mohawk","front":"Splitter","rear":"Jets","hood":"Rainbow","trim":"Black","wheels":"Rainbow","flag":"Progress"},"Trans Pride":{"hat":"Cat","face":"Shades","sides":"Angel Wings","hood":"Star","wheels":"Whitewall","flag":"Trans"},"Rainbow Unicorn":{"hat":"Unicorn","rear":"Shark Tail","sides":"Angel Wings","hood":"Rainbow","wheels":"Rainbow","flag":"Pride"}},
+      "Classics": {"Classic":{},"Rally":{"front":"Bull Bar","rear":"Roll Cage","sides":"Bars","wheels":"Off-road"},"Turbo":{"front":"Splitter","rear":"Wing","sides":"Skirts","hood":"Twin","trim":"Neon"},"Shark":{"hat":"Shark Fin","front":"Shark","rear":"Shark Tail","hood":"Plain","trim":"Silver"},"Hot Rod":{"face":"Shades","front":"Hot Rod","sides":"Bars","hood":"Flames","trim":"Gold","wheels":"Whitewall"},"Royal":{"hat":"Crown","face":"Monocle","front":"Hot Rod","hood":"Star","trim":"Gold","wheels":"Gold"},"Pirate":{"hat":"Pirate","face":"Beard","rear":"Luggage","hood":"Plain","trim":"Black","flag":"Skull"},"Viking":{"hat":"Viking","face":"Beard","front":"Horns","sides":"Bars","hood":"Plain","wheels":"Spiked"},"Rocket":{"hat":"Alien","front":"Splitter","rear":"Jets","sides":"Rockets","hood":"Bolt","trim":"Silver"},"Pizza Night":{"hat":"Chef","face":"Moustache","rear":"Luggage","hood":"Checkers","wheels":"Pizza","flag":"Italy"},"Birthday":{"hat":"Party","face":"Clown","rear":"Wind-up Key","hood":"Star","wheels":"Donut","flag":"Smiley"},"Donut Shop":{"hat":"Donut","face":"Grin","sides":"Skirts","hood":"Twin","wheels":"Donut","flag":"Heart"},"Unicorn":{"hat":"Unicorn","sides":"Angel Wings","hood":"Star","trim":"Neon","wheels":"Whitewall","flag":"Heart"},"Angel":{"hat":"Halo","sides":"Angel Wings","hood":"Plain","trim":"Gold","wheels":"Gold"},"Cowboy":{"hat":"Cowboy","face":"Moustache","front":"Horns","rear":"Luggage","trim":"Black","wheels":"Off-road"},"Beach":{"hat":"Duck","face":"Shades","rear":"Surfboard","hood":"Twin","wheels":"Melon","flag":"Brazil"},"Road Works":{"hat":"Cone","front":"Plow","rear":"Roll Cage","sides":"Bars","hood":"Checkers","wheels":"Off-road"},"Santa":{"hat":"Santa","face":"Beard","front":"Horns","rear":"Luggage","hood":"Plain","trim":"Gold"},"Punk":{"hat":"Mohawk","face":"Tongue","front":"Bull Bar","hood":"Bolt","trim":"Black","wheels":"Spiked","flag":"Skull"},"Driller":{"hat":"Propeller","face":"Googly","front":"Drill","rear":"Jets","sides":"Bars","trim":"Gold","wheels":"Spiked"},"Toy":{"hat":"Propeller","face":"Clown","rear":"Wind-up Key","hood":"Star","wheels":"Smiley","flag":"Silly"},"Mad Eye":{"hat":"Alien","face":"Googly","front":"Shark","rear":"Wing","hood":"Bolt","wheels":"Eyeball"},"Bunny Hop":{"hat":"Bunny","face":"Pig","rear":"Wing","sides":"Skirts","hood":"Twin","wheels":"Melon","flag":"Heart"},"Cool Cat":{"hat":"Cat","face":"Shades","front":"Splitter","rear":"Wing","hood":"Flames","trim":"Black","flag":"Cool"},"Burger":{"hat":"Burger","face":"Grin","front":"Hot Rod","hood":"Checkers","wheels":"Whitewall","flag":"USA"},"Desert":{"hat":"Cactus","face":"Moustache","front":"Bull Bar","rear":"Roll Cage","sides":"Bars","wheels":"Off-road"},"Plumber":{"hat":"Plunger","face":"Moustache","rear":"Jets","trim":"Silver"},"Mushroom":{"hat":"Mushroom","face":"Googly","rear":"Wind-up Key","hood":"Star","wheels":"Smiley"},"Gelato":{"hat":"Ice Cream","face":"Tongue","rear":"Surfboard","hood":"Twin","wheels":"Donut","flag":"Italy"},"DJ":{"hat":"Headphones","face":"Shades","front":"Splitter","rear":"Wing","sides":"Skirts","hood":"Bolt","trim":"Neon","wheels":"Gold"}}
+    }
+  },
+  "setup": {
+    "BOT_TYPES": {
+      "runner": {"label":"Runner","about":"Goes for the flag and avoids fights"},
+      "guard": {"label":"Guard","about":"Protects its own flag and sets traps"},
+      "hunter": {"label":"Hunter","about":"Picks one enemy and keeps after them"},
+      "camper": {"label":"Camper","about":"Hides where you are likely to pass"},
+      "allround": {"label":"All-rounder","about":"Mixes attacking, fighting and defending"}
+    },
+    "LEVELS": [
+      "easy",
+      "normal",
+      "hard"
+    ],
+    "LIMITS": {
+      "bots": {"min":0,"max":30,"start":7},
+      "captures": {"min":1,"max":20,"start":10},
+      "minutes": {"min":0,"max":30,"start":0}
+    },
+    "PICKUPS": [
+      "all",
+      "lobs",
+      "melee",
+      "random",
+      "custom"
+    ]
+  }
+}

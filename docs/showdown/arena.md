@@ -42,9 +42,9 @@ One kart width is 2.72 world units, measured across the outside of the rear tire
 | Outer bridges | Absolute Z from 44 to 51, height 3, one per base |
 | Yellow lane repeat | About 1.33 |
 
-The server advances two 60 Hz movement steps per tick. The client sends sequenced controls, predicts each step and reconciles unacknowledged commands against its own snapshot. The server ignores client position reports. After 250 ms without fresh controls the kart coasts.
+The server ticks 128 times a second and moves every kart by one step per tick. Browsers get an update after every second tick (rates and limits live in `shared/net.js`). The client sends one sequenced command per step, a frame's worth in one message, predicts each step and reconciles unacknowledged commands against its own snapshot. The server ignores client position reports. After 250 ms without fresh controls the kart coasts.
 
-Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and camera fit. In the local model, holding W for 1.25 seconds covers 10.25 units. Coasting for another two seconds brings the total to 33.6. The recordings do not establish the original game's exact acceleration.
+Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and camera fit. In the local model, holding W for 1.25 seconds covers 10.09 units at the game's 128 steps a second. Coasting for another two seconds brings the total to 33.51, with the kart still rolling at 1.4 units/s. The recordings do not establish the original game's exact acceleration.
 
 ## Combat and movement
 
@@ -70,7 +70,7 @@ This test view uses a fixed overhead camera and a scripted W+D input from rest. 
 
 The key log for `kart-scope-1797943326768.webm` records D down at 37.701 seconds and W up at 37.746. D stays down as the kart rolls and turns. A similar left turn starts at 44.077 seconds. At 58.051 seconds the driver releases W and waits 250 ms before pressing D.
 
-Replaying those inputs at full speed on open ground in the local model gives about 217° of rotation on the first two turns and 177° on the delayed turn. Coasting takes about 2 seconds to stop. Steering fades to zero as the kart slows. The log measures screen motion, which includes camera rotation, so these are estimates. The regression tests use the key timings and measure the kart directly.
+Replaying those inputs at full speed on open ground in the local model gives about 217° of rotation on the first two turns and 177° on the delayed turn. Coasting takes about 2.4 seconds to stop. Steering fades to zero as the kart slows. The log measures screen motion, which includes camera rotation, so these are estimates. The regression tests use the key timings and measure the kart directly.
 
 The reverse maneuver at 23.218–25.749 seconds informed the step at the blue pillars. The glancing contact near 55 seconds and the head-on contact near 65 seconds informed wall handling. A glancing hit preserves motion along the wall. A head-on hit stops forward travel.
 

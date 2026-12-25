@@ -1,331 +1,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Game } from '../server/game.js';
 import { ARENA, TEAMS, flagBases, spawns, groundAt, blocked, boxSpots, waypoints, wpEdges } from '../shared/map.js';
-import { FLAG_MOVES, FLAG_STATES, RETURN_MS } from '../shared/ctf.js';
-import { newKart, stepKart, collideKarts, knockKart } from '../shared/physics.js';
+import { newKart, stepKart, collideKarts, collideAll, knockKart } from '../shared/physics.js';
+import { STEP } from '../shared/net.js';
 
-// An empty stretch of ground away from both bases, and one place with nothing below
+// How many steps a kart makes in this many seconds
+const stepsIn = (seconds) => Math.round(seconds / STEP);
+
+// An empty stretch of ground away from both bases
 const FIELD = ARENA === 'showdown' ? { x: 95, z: 35 } : { x: 66, z: 0 };
-const VOID = { x: 0, z: 1000 };
-
-function match(t, options = {}) {
-  let now = 1e9;
-  t.mock.method(Date, 'now', () => now);
-  const log = [];
-  const game = new Game({ bots: false, ...options });
-  game.broadcastSnapshot = () => { log.push(...game.events); game.events = []; };
-  const join = (team, name = team) => {
-    const p = game.addHuman(null, name, team);
-    p.shieldUntil = 0;
-    return p;
-  };
-  const put = (p, at, y = groundAt(at.x, at.z, 50)) => { p.kart = newKart(at.x, y, at.z, 0); };
-  const tick = (n = 1) => { for (let i = 0; i < n; i++) { now += 1000 / 30; game.tick(); } };
-  const flagLog = () => log.filter((e) => e.k === 'flag').map((e) => e.a);
-  const steal = (p) => { put(p, flagBases[p.team === 'red' ? 'blue' : 'red']); tick(); };
-  return { game, join, put, tick, steal, log, flagLog, now: () => now, home: Math.ceil(RETURN_MS / (1000 / 30)) + 1 };
-}
-
-test('flags only make the transitions in the table', (t) => {
-  const { game } = match(t);
-  for (const from of FLAG_STATES) for (const to of FLAG_STATES) {
-    game.flags.red.state = from;
-    assert.equal(game.flags.move('red', to), FLAG_MOVES[from].includes(to), `${from} to ${to}`);
-  }
-});
-
-test('a full steal and capture scores once, sends the flag home and credits the driver', (t) => {
-  const { game, join, put, tick, steal, flagLog, home } = match(t);
-  const red = join('red'), blue = join('blue');
-  put(blue, FIELD);
-  steal(red);
-  assert.equal(game.flags.blue.state, 'carried');
-  put(red, flagBases.red);
-  tick(20);
-  assert.deepEqual(game.score, { red: 1, blue: 0 });
-  assert.equal(red.caps, 1);
-  assert.equal(game.flags.blue.state, 'resetting');
-  tick(home);
-  assert.equal(game.flags.blue.state, 'home');
-  assert.deepEqual(flagLog(), ['taken', 'captured']);
-});
-
-test('of two drivers in reach on the same tick, only the closest gets the flag', (t) => {
-  const { game, join, put, tick, flagLog } = match(t);
-  const far = join('red', 'first'), blue = join('blue'), near = join('red', 'second');
-  put(blue, FIELD);
-  put(far, { x: flagBases.blue.x + 3, z: 0 });
-  put(near, { x: flagBases.blue.x, z: 1 });
-  tick();
-  assert.equal(game.flags.blue.carrier, near.id);
-  assert.equal(far.carrying, null);
-  tick(10);
-  assert.deepEqual(flagLog(), ['taken'], 'a carried flag cannot be taken again');
-});
-
-test('no capture while the own flag is stolen, and the driver is told why without spam', (t) => {
-  const { game, join, put, tick, steal, flagLog, home } = match(t);
-  const red = join('red'), blue = join('blue');
-  steal(blue);
-  steal(red);
-  assert.equal(game.flags.red.state, 'carried');
-  assert.equal(game.flags.blue.state, 'carried', 'both flags can be away');
-  put(red, flagBases.red);
-  put(blue, flagBases.blue);
-  tick(60);
-  assert.deepEqual(game.score, { red: 0, blue: 0 }, 'neither side can score');
-  assert.equal(flagLog().filter((a) => a === 'blocked').length, 2, 'one reminder each');
-  put(blue, FIELD);
-  tick();
-  game.kill(blue, red, 'rocket');
-  tick();
-  assert.equal(game.flags.red.state, 'dropped');
-  assert.equal(game.score.red, 0, 'a dropped flag is not home either');
-  const mate = join('red', 'mate');
-  put(mate, FIELD);
-  tick();
-  assert.equal(game.flags.red.state, 'returning');
-  assert.equal(mate.returns, 1);
-  assert.equal(game.score.red, 0);
-  tick(home);
-  assert.equal(game.score.red, 1, 'counts the moment the flag is home');
-});
-
-test('an eliminated carrier drops the flag where it was wrecked', (t) => {
-  const { game, join, put, tick, steal, log } = match(t);
-  const red = join('red'), blue = join('blue');
-  steal(red);
-  const y = groundAt(FIELD.x, FIELD.z, 50);
-  put(red, FIELD, y + 5);
-  red.kart.grounded = false;
-  game.kill(red, blue, 'rocket');
-  const f = game.flags.blue;
-  assert.deepEqual([f.state, f.x, f.z, f.y], ['dropped', FIELD.x, FIELD.z, y + 5]);
-  let top = f.y;
-  for (let i = 0; i < 45; i++) { tick(); top = Math.max(top, f.y); assert.ok(f.y >= y); }
-  assert.ok(top > y + 5, 'pops up first');
-  assert.equal(f.y, y, 'then rests on the ground');
-  assert.equal(log.find((e) => e.k === 'kill').f, 'blue');
-});
-
-test('a carrier wrecked inside the capture zone does not score', (t) => {
-  const { game, join, put, tick, steal } = match(t);
-  const red = join('red'), blue = join('blue');
-  put(blue, FIELD);
-  steal(red);
-  put(red, flagBases.red);
-  game.kill(red, blue, 'rocket');
-  tick(5);
-  assert.equal(game.score.red, 0);
-  assert.equal(game.flags.blue.state, 'dropped');
-});
-
-test('either team can reach a dropped flag, and left alone it goes home on a timer', (t) => {
-  const { game, join, put, tick, steal, home } = match(t, { flagReturnSeconds: 5 });
-  const red = join('red'), blue = join('blue'), mate = join('red', 'mate');
-  put(blue, { x: FIELD.x, z: FIELD.z + 15 });
-  steal(red);
-  put(red, FIELD);
-  tick();
-  game.flags.drop(red);
-  tick(10);
-  assert.equal(game.flags.blue.state, 'dropped', 'the driver who let go has to wait');
-  put(red, { x: FIELD.x, z: FIELD.z - 15 });
-  put(mate, FIELD);
-  tick();
-  assert.equal(game.flags.blue.carrier, mate.id);
-  game.flags.drop(mate);
-  put(mate, { x: FIELD.x, z: FIELD.z - 15 });
-  assert.equal(game.flags.returnsIn('blue', Date.now()), 5);
-  tick(5 * 30 - 2);
-  assert.equal(game.flags.blue.state, 'dropped');
-  tick(4);
-  assert.equal(game.flags.blue.state, 'resetting');
-  put(mate, flagBases.blue);
-  tick();
-  assert.equal(mate.carrying, null, 'cannot be grabbed on its way home');
-  put(mate, FIELD);
-  tick(home);
-  assert.equal(game.flags.blue.state, 'home');
-});
-
-test('a flag lost off the map, by reset, fall or disconnect, is never lost', (t) => {
-  const { game, join, put, tick, steal, home } = match(t);
-  const red = join('red'), blue = join('blue');
-  put(blue, FIELD);
-  steal(red);
-  put(red, VOID, 0);
-  game.kill(red, null, 'fell');
-  assert.equal(game.flags.blue.state, 'resetting');
-  tick(home);
-  assert.equal(game.flags.blue.state, 'home');
-  const other = join('red', 'other');
-  steal(other);
-  put(other, FIELD);
-  put(blue, { x: FIELD.x, z: FIELD.z + 15 });
-  tick();
-  game.removePlayer(other.id);
-  tick();
-  assert.equal(game.flags.blue.state, 'dropped');
-  assert.equal(game.flags.blue.carrier, 0);
-});
-
-test('spawn protection ends on stealing or shooting, and by itself', (t) => {
-  const { game, join, tick, steal, put, now } = match(t);
-  const red = join('red'), blue = join('blue');
-  game.spawn(red);
-  assert.ok(red.shieldUntil > now());
-  steal(red);
-  assert.equal(red.shieldUntil, 0);
-  game.spawn(blue);
-  put(blue, FIELD);
-  game.giveWeapon(blue, 'rocket');
-  game.press(blue);
-  assert.equal(blue.shieldUntil, 0);
-  game.spawn(blue);
-  game.giveWeapon(blue, 'shield');
-  game.press(blue);
-  assert.ok(blue.shieldUntil > now() + 4000, 'Invincibility itself still protects');
-  game.spawn(blue);
-  tick(80);
-  assert.ok(blue.shieldUntil <= now());
-});
-
-test('a match waits for both teams, counts down, plays, and restarts clean', (t) => {
-  const { game, join, put, tick, steal, log, now } = match(t, { countdownSeconds: 3, capLimit: 1 });
-  const red = join('red');
-  tick(5);
-  assert.equal(game.phase, 'waiting');
-  steal(red);
-  assert.equal(red.carrying, null, 'flags are locked before the start');
-  const blue = join('blue');
-  tick();
-  assert.equal(game.phase, 'countdown');
-  assert.equal(game.match.timeLeft(now()), 3);
-  const at = { ...red.kart };
-  game.onMessage(red, { t: 'input', q: red.spawnSeq, s: 1, throttle: 1, steer: 0 });
-  tick();
-  assert.equal(red.kart.speed, 0, 'nobody gets a head start');
-  assert.equal(red.kart.x, at.x);
-  assert.equal(red.ack, 1);
-  tick(90);
-  assert.equal(game.phase, 'playing');
-  assert.equal(log.filter((e) => e.k === 'start').length, 1);
-  put(blue, FIELD);
-  steal(red);
-  put(red, flagBases.red);
-  tick();
-  assert.equal(game.phase, 'ended');
-  assert.equal(game.match.winner, 'red');
-  tick(30);
-  assert.equal(game.score.red, 1);
-  tick(12 * 30);
-  assert.equal(game.phase, 'countdown');
-  assert.deepEqual(game.score, { red: 0, blue: 0 });
-  assert.deepEqual([red.caps, red.carrying, red.alive, red.team], [0, null, true, 'red']);
-  assert.equal(game.flags.blue.state, 'home');
-  game.removePlayer(blue.id);
-  tick(2);
-  assert.equal(game.phase, 'waiting');
-});
-
-test('a short disconnect does not end the match, an empty team does', (t) => {
-  const { game, join, tick } = match(t, { countdownSeconds: 1 });
-  join('red');
-  let blue = join('blue');
-  tick(40);
-  game.score.red = 1;
-  game.removePlayer(blue.id);
-  tick(150);
-  blue = join('blue');
-  tick(300);
-  assert.deepEqual([game.phase, game.score.red], ['playing', 1]);
-  game.removePlayer(blue.id);
-  tick(310);
-  assert.equal(game.phase, 'waiting');
-});
-
-test('a tie goes to overtime, the next capture wins, and overtime cannot run forever', (t) => {
-  const { game, join, put, tick, steal, log } = match(t, { matchSeconds: 10, overtimeSeconds: 5 });
-  const red = join('red'), blue = join('blue');
-  put(blue, FIELD);
-  tick(301);
-  assert.equal(game.phase, 'overtime');
-  assert.equal(log.filter((e) => e.k === 'overtime').length, 1);
-  steal(red);
-  put(red, flagBases.red);
-  tick();
-  assert.deepEqual([game.phase, game.match.winner], ['ended', 'red']);
-  game.resetMatch();
-  tick(301 + 151);
-  assert.deepEqual([game.phase, game.match.winner], ['ended', 'draw']);
-});
-
-test('a capture on the last tick of the match counts', (t) => {
-  const { game, join, put, tick, steal } = match(t, { matchSeconds: 10 });
-  const red = join('red'), blue = join('blue');
-  put(blue, FIELD);
-  steal(red);
-  put(red, FIELD);
-  while (Date.now() - game.startT < 10000 - 34) tick();
-  put(red, flagBases.red);
-  tick(2);
-  assert.deepEqual([game.phase, game.match.winner, game.score.red], ['ended', 'red', 1]);
-});
-
-test('an idle server starts a fresh clock for its first visitor', (t) => {
-  let now = 1e9;
-  t.mock.method(Date, 'now', () => now);
-  const game = new Game({ matchSeconds: 60 });
-  now += 10 * 60000; // the invite link was opened much later
-  game.addHuman(null, 'A', 'red');
-  assert.equal(game.match.timeLeft(now), 60);
-});
-
-test('without bots nobody can stack a team, and full teams stay full', (t) => {
-  const { game, join } = match(t);
-  for (let i = 0; i < 6; i++) join('red', 'p' + i);
-  const size = (team) => [...game.players.values()].filter((p) => p.team === team).length;
-  assert.deepEqual([size('red'), size('blue')], [3, 3]);
-  const mixed = new Game({ teamSize: 4 });
-  for (let i = 0; i < 4; i++) assert.equal(mixed.addHuman(null, 'p' + i, 'red').team, 'red', 'bots oppose friends');
-  assert.equal(mixed.addHuman(null, 'fifth', 'red').team, 'blue');
-  assert.equal(mixed.players.size, 8);
-});
-
-test('whoever helped wreck a kart gets an assist', (t) => {
-  const { game, join } = match(t);
-  const red = join('red'), blue = join('blue'), mate = join('red', 'mate');
-  game.damage(blue, 40, red.id, 'rocket');
-  game.damage(blue, 60, mate.id, 'rocket');
-  assert.deepEqual([red.kills, red.assists, mate.kills, mate.assists], [0, 1, 1, 0]);
-});
-
-test('a flag carrier drives as fast as everyone else', (t) => {
-  const { join, put, tick, steal } = match(t);
-  const red = join('red');
-  put(join('blue'), FIELD);
-  steal(red);
-  assert.equal(red.carrying, 'blue');
-  const free = newKart(red.kart.x, red.kart.y, red.kart.z, red.kart.yaw), loaded = { ...red.kart };
-  Object.assign(loaded, free);
-  for (let i = 0; i < 60; i++) for (const k of [free, loaded]) stepKart(k, { throttle: 1, steer: i > 30 ? 1 : 0 }, 1 / 60);
-  assert.deepEqual([loaded.speed, loaded.yaw, loaded.x], [free.speed, free.yaw, free.x]);
-  tick();
-});
 
 test('a kart that drives into another shoves it along and is held back', () => {
-  const y = groundAt(FIELD.x, FIELD.z, 50), a = newKart(FIELD.x, y, FIELD.z, 0), b = newKart(FIELD.x, y, FIELD.z + 2, 0);
-  a.vz = a.speed = 20;
-  collideKarts(a, [b]);
-  assert.ok(Math.abs(b.z - a.z - 2.5) < 1e-9);
-  assert.deepEqual([b.vx, b.vz, b.z], [0, 0, FIELD.z + 2], 'each kart moves only itself');
-  collideKarts(b, [{ ...a, vx: 0, vz: 20 }]);
+  const y = groundAt(FIELD.x, FIELD.z, 50), pair = () => [{ ...newKart(FIELD.x, y, FIELD.z, 0), vz: 20, speed: 20 }, newKart(FIELD.x, y, FIELD.z + 2, 0)];
+  const [a, b] = pair();
+  collideAll([a, b], () => true);
+  // Three quarters of the speed go to the kart that was hit
   assert.ok(Math.abs(a.vz - 5) < 1e-9 && Math.abs(b.vz - 15) < 1e-9, `${a.vz} ${b.vz}`);
-  const same = { ...b };
-  collideKarts(b, [{ ...a }]);
-  assert.equal(b.vz, same.vz, 'karts that move apart are left alone');
+  assert.ok(Math.abs(a.speed - 5) < 1e-9 && Math.abs(b.speed - 15) < 1e-9, 'and the wheels go along');
+  // A hit this hard is shared evenly, and so is the way back out: they end exactly apart
+  assert.ok(Math.abs(a.z - (FIELD.z - 0.25)) < 1e-9 && Math.abs(b.z - (FIELD.z + 2.25)) < 1e-9, 'half the overlap each');
+  // The order of the karts makes no difference, and a browser that moves only its own kart agrees
+  const [c, d] = pair();
+  collideAll([d, c], () => true);
+  assert.deepEqual([c, d], [a, b]);
+  const [mine, other] = pair();
+  collideKarts(mine, [{ ...other }]);
+  assert.deepEqual(mine, a);
+  assert.deepEqual(other, pair()[1], 'each kart moves only itself');
+  // Still touching, but already moving apart
+  Object.assign(b, { z: a.z + 2.5 });
+  const same = [{ ...a }, { ...b }];
+  collideAll([a, b], () => true);
+  assert.deepEqual([a, b], same, 'karts that move apart are left alone');
 });
 
 // ---------- arena ----------
@@ -369,10 +75,11 @@ test('reckless driving rarely leaves Showdown and never gets a kart stuck in a w
   for (let run = 0; run < 24; run++) {
     const s = [...spawns.red, ...spawns.blue][run % 18], k = newKart(s.x, s.y, s.z, s.yaw);
     let inp = { throttle: 1, steer: 0 };
-    for (let i = 0; i < 60 * 60; i++) {
-      if (i % 40 === 0) inp = { throttle: rnd() < 0.8 ? 1 : -1, steer: Math.round(rnd() * 2 - 1) };
-      if (i % 700 === 699) knockKart(k, (rnd() - 0.5) * 30, 10, (rnd() - 0.5) * 30);
-      stepKart(k, inp, 1 / 60);
+    // A minute of driving: new controls every two thirds of a second, and a knock now and then
+    for (let i = 0; i < stepsIn(60); i++) {
+      if (i % stepsIn(2 / 3) === 0) inp = { throttle: rnd() < 0.8 ? 1 : -1, steer: Math.round(rnd() * 2 - 1) };
+      if (i % stepsIn(11.7) === stepsIn(11.7) - 1) knockKart(k, (rnd() - 0.5) * 30, 10, (rnd() - 0.5) * 30);
+      stepKart(k, inp, STEP);
       assert.ok([k.x, k.y, k.z, k.vx, k.vz].every(Number.isFinite), `run ${run}`);
       if (k.y < -6) { fell++; break; }
     }
@@ -381,31 +88,3 @@ test('reckless driving rarely leaves Showdown and never gets a kart stuck in a w
   assert.ok(fell <= 2, `${fell} of 24 minutes ended in a fall`);
 });
 
-test('the flag of the winning capture still lands at home behind the results', (t) => {
-  const { game, join, put, tick, steal, home } = match(t, { capLimit: 1 });
-  const red = join('red');
-  put(join('blue'), FIELD);
-  steal(red);
-  put(red, flagBases.red);
-  tick();
-  assert.equal(game.phase, 'ended');
-  assert.equal(game.flags.blue.state, 'resetting');
-  tick(home);
-  assert.equal(game.phase, 'ended');
-  assert.equal(game.flags.blue.state, 'home');
-  assert.deepEqual(game.score, { red: 1, blue: 0 });
-});
-
-test('without a time limit a match runs until one team has ten captures', (t) => {
-  const { game, tick } = match(t);
-  assert.equal(game.capLimit, 10);
-  const start = Date.now();
-  assert.equal(game.match.timeLeft(start), null);
-  game.score.red = game.score.blue = 9;
-  game.match.judge(start + 5 * 3600 * 1000);
-  assert.equal(game.phase, 'playing');
-  game.score.red = 10;
-  game.match.judge(start + 5 * 3600 * 1000);
-  assert.equal(game.phase, 'ended');
-  assert.equal(game.match.winner, 'red');
-});

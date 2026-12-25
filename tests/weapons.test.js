@@ -1,132 +1,6 @@
-import { ARENA } from '../shared/map.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Game } from '../server/game.js';
-import { WEAPONS, SEQ, PROJ, ballLaunch, advanceProjectile, lobLaunch, flyShot, shownPower, ARROW, arrowBlocks, lobArrow, lobRange, chargeFull, LOB_LIST, CHARGE_FULL, chargePower, lobPath } from '../shared/weapons.js';
-
-// Drive the game on a fake clock at 30 Hz.
-function setup() {
-  let now = 1e12;
-  const real = Date.now;
-  Date.now = () => now;
-  const game = new Game({ bots: false, alwaysRun: true, matchSeconds: 9999, capLimit: 99 });
-  const sent = [];
-  const p = game.addHuman({ readyState: 1, send: (m) => sent.push(JSON.parse(m)) }, 'Tester', 'blue');
-  p.shieldUntil = 0;
-  // Clear lane on the blue side, facing the middle
-  Object.assign(p.kart, { x: 90, y: 0, z: ARENA === 'showdown' ? 30 : 0, yaw: -Math.PI / 2, vx: 0, vz: 0 });
-  let seq = 0;
-  const fire = (d, extra = {}) => game.onMessage(p, { t: 'fire', d, s: ++seq, w: p.pickupId, ...extra });
-  const run = (ms) => { for (let t = 0; t < ms; t += 1000 / 30) { now += 1000 / 30; game.tick(); } };
-  const give = (w) => { game.giveWeapon(p, w); now += 300; };
-  const spawned = [];
-  const orig = game.spawnProj.bind(game);
-  game.spawnProj = (...a) => { spawned.push(a[1]); return orig(...a); };
-  return { game, p, fire, run, give, spawned, sent, restore: () => { Date.now = real; }, get now() { return now; } };
-}
-
-test('one tap of the burst gun fires nine volleys of three and spends one pickup', () => {
-  const t = setup();
-  t.give('burst');
-  t.fire(1); t.fire(0);
-  t.run(100);
-  assert.equal(t.p.weapon, 'burst', 'slot stays busy while the sequence runs');
-  t.run(2000);
-  assert.equal(t.spawned.filter((k) => k === 'bullet').length, 27);
-  assert.equal(t.p.weapon, null);
-  t.restore();
-});
-
-test('stale pickup ids and repeated sequence numbers are ignored', () => {
-  const t = setup();
-  t.give('heavy');
-  t.game.onMessage(t.p, { t: 'fire', d: 1, s: 1, w: t.p.pickupId - 1 });
-  assert.equal(t.p.weapon, 'heavy');
-  t.game.onMessage(t.p, { t: 'fire', d: 1, s: 5, w: t.p.pickupId });
-  assert.equal(t.p.weapon, null);
-  t.give('heavy');
-  t.game.onMessage(t.p, { t: 'fire', d: 1, s: 5, w: t.p.pickupId });
-  assert.equal(t.p.weapon, 'heavy', 'sequence 5 was already used');
-  t.restore();
-});
-
-test('lobs charge on press, throw on release, and a late release cannot spend the next item', () => {
-  const t = setup();
-  t.give('sticky');
-  t.fire(1);
-  t.run(500);
-  assert.ok(t.p.charge);
-  t.fire(0);
-  assert.equal(t.p.weapon, null);
-  assert.deepEqual(t.spawned, ['sticky']);
-  t.give('sticky');
-  t.game.onMessage(t.p, { t: 'fire', d: 0, s: 99, w: t.p.pickupId - 1 });
-  assert.equal(t.p.weapon, 'sticky');
-  t.restore();
-});
-
-test('holding at full range waits for release and death cancels aiming', () => {
-  const t = setup();
-  t.give('cannon');
-  t.fire(1);
-  t.run(CHARGE_FULL * 1000 + 1200);
-  assert.ok(t.p.charge);
-  assert.deepEqual(t.spawned, []);
-  t.fire(0, { c: 1 });
-  assert.equal(t.p.charge,null);
-  t.give('sticky');
-  t.fire(1);
-  t.game.kill(t.p, null, 'reset');
-  assert.equal(t.p.charge, null);
-  t.restore();
-});
-
-test('tap fires four cannonballs in sequence with no jitter, steering redirects later balls', () => {
-  const t = setup();
-  t.give('cannon');
-  t.fire(1); t.fire(0);
-  t.run(190);
-  const [first, second] = t.game.projectiles;
-  assert.ok(Math.abs(first.vz) < 1e-9 && Math.abs(second.vz) < 1e-9);
-  assert.ok(Math.abs(second.vx) < Math.abs(first.vx), 'each ball lands closer than the last');
-  t.p.kart.yaw = 0;
-  t.run(305);
-  assert.deepEqual(t.spawned,Array(4).fill('shell'));
-  assert.ok(t.game.projectiles.at(-1).vz > 0);
-  assert.equal(t.p.weapon, null);
-  assert.ok(lobRange(0) < 11 && lobRange(1) > 75);
-  assert.equal(chargePower(9),1);
-  t.restore();
-});
-
-test('Machine Gun counter drains 175 rounds at 50 per second', () => {
-  const t = setup();
-  t.give('minigun');
-  t.fire(1); t.fire(0);
-  t.run(1150);
-  assert.ok(Math.abs(t.p.ammo - 125) <= 2, `ammo ${t.p.ammo}`);
-  t.run(2700);
-  assert.equal(t.p.weapon, null);
-  t.restore();
-});
-
-test('the aim preview ends where the thrown bomb sticks', () => {
-  const t = setup();
-  const k = { ...t.p.kart };
-  t.give('sticky');
-  t.fire(1);
-  t.run(450);
-  const held = (t.now - t.p.charge.t0) / 1000;
-  const preview = lobPath(k, chargePower(held, 'sticky'), 'sticky');
-  t.fire(0);
-  t.run(3000);
-  const stuck = t.game.projectiles.find((pr) => pr.kind === 'sticky' && pr.stuck)
-    || t.sent.flatMap((m) => m.e || []).find((e) => e.k === 'stick');
-  assert.ok(stuck, 'bomb stuck somewhere');
-  const end = preview[preview.length - 1];
-  assert.ok(Math.hypot(stuck.x - end[0], stuck.z - end[2]) < 2.5, `preview ${end} vs ${stuck.x},${stuck.z}`);
-  t.restore();
-});
+import { WEAPONS, SEQ, PROJ, ballLaunch, advanceProjectile, lobLaunch, flyShot, shownPower, ARROW, arrowBlocks, lobArrow, lobRange, volleyPower, chargeFull, CHARGE_FULL, chargePower } from '../shared/weapons.js';
 
 test('every pickup has a family the server handles', () => {
   for (const [name, w] of Object.entries(WEAPONS)) {
@@ -141,20 +15,6 @@ test('all lobs share one full range, and only the Airstrike goes 20% further', (
   // The Lob-Grenuke goes 5% less far at every step
   [0, 0.25, 0.5, 0.75, 1].forEach((q) => assert.ok(Math.abs(lobRange(chargePower(q * chargeFull('sticky'), 'sticky')) - 0.95 * (8.775 + (94.941 - 8.775) * q)) < 1e-9, String(q)));
   assert.ok(Math.abs(far('airstrike') - 94.941 * 1.2) < 1e-9);
-});
-
-test('no lob leaves by itself at full charge', () => {
-  for (const w of LOB_LIST) {
-    const t = setup();
-    t.give(w);
-    t.fire(1);
-    t.run(3000);
-    assert.ok(t.p.charge && t.p.weapon === w, w);
-    t.fire(0);
-    t.run(700);
-    assert.equal(t.p.weapon, null, w);
-    t.restore();
-  }
 });
 
 test('every lob aims out at an even pace, in 0.698 seconds or slower for the Lob-Grenuke, Molotov and Airstrike', () => {
@@ -174,6 +34,7 @@ test('the Lob-Grenuke arrow always shows the aim itself', () => {
     assert.ok(Math.abs(arrowBlocks(t, 'sticky') - (1 + 4 * Math.min(1, t / chargeFull('sticky')))) < 1e-9);
   }
 });
+
 test('the aiming arrow rests on each quarter and glides to the next', () => {
   for (const w of ['cannon', 'sentry', 'molotov']) {
     const start = chargePower(0, w), full = chargePower(9, w), share = (p) => (p - start) / (full - start);
@@ -221,20 +82,6 @@ test('each quarter adds a block to the arrow, which follows the throw', () => {
   }
 });
 
-test('a lob goes as far as the browser says it was held, unless that is far from what the server saw', () => {
-  const t = setup(), held = [];
-  t.game.throwLob = (p, s) => { held.push(s); p.charge = null; };
-  for (const h of [0.55, 5, undefined, 'x']) {
-    t.give('cannon');
-    t.fire(1);
-    t.run(500);
-    t.fire(0, { h });
-  }
-  assert.equal(held[0], 0.55);
-  for (const s of held.slice(1)) assert.ok(Math.abs(s - 0.5) < 0.05, String(held));
-  t.restore();
-});
-
 test('cannonballs rise higher than other lobs but land in the same spot at the same time', () => {
   const fly = (power, weapon, kind) => {
     const s = lobLaunch({ x: 0, y: 0, z: 0, yaw: 0 }, power, weapon);
@@ -263,5 +110,17 @@ test('cannonballs land as far apart from a driving kart as from a standing one',
       assert.ok(Math.abs(all[0] - z - (still[0] - still[i])) < 1e-6, `${speed} ${power} ${i}`);
     });
     assert.ok(lands(24, power)[3] > 24 * 3 * SEQ.cannonGap / 1000 + 4, 'still in front of the kart that threw it');
+  }
+});
+
+// What the server makes of a volley in a match is tested in Rust
+test('the balls of a cannon volley are aimed apart from the outside in, the first at the aimed range', () => {
+  for (const power of [0, 0.2, 0.5, 1]) {
+    const at = [3, 2, 1, 0].map((i) => lobRange(volleyPower(power, i)));
+    for (let i = 1; i < 4; i++) assert.ok(at[i] - at[i - 1] > 2.5, String(at));
+    assert.ok(at[0] >= 14.927 - 1e-9 && at[3] <= 94.941 + 1e-9);
+    // The aim starts further out than other lobs' and ends at the same maximum
+    if (!power) assert.ok(Math.abs(at[0] - 14.927) < 1e-9);
+    if (power >= 0.2) assert.ok(Math.abs(at[3] - (14.927 + (94.941 - 14.927) * power)) < 1e-9);
   }
 });

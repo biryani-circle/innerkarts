@@ -47,8 +47,8 @@ const MAX_LEAN = 0.7;
 // The body swings on a spring, so it rocks past its resting angle and settles.
 const SWAY = 95, SWAY_DRAG = 12;
 
-// Most a kart is moved out of a wall per step after falling or turning into it
-const EASE = 0.2;
+// How fast a kart is moved out of a wall after falling or turning into it, in units per second
+const EASE = 12;
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
@@ -313,6 +313,7 @@ export function stepKart(s, inp, dt, crashed = null) {
   if (cold) s.coldT = Math.max(0, s.coldT - dt);
   const multiplier = (star ? STAR_MULTIPLIER : spiky ? SPIKY_MULTIPLIER : 1) * (cold ? FROSTBITE : 1);
 
+  const speedBefore = Math.abs(s.speed);
   const sliding = s.slideT > 0;
   if (sliding) {
     s.slideT = Math.max(0, s.slideT - dt);
@@ -430,7 +431,8 @@ export function stepKart(s, inp, dt, crashed = null) {
   }
   if (blocked(nx, nz, s.y, s.yaw)) {
     const touch = sliding && touchPoint(s), { vx, vz } = s, speed = Math.hypot(vx, vz) || 1;
-    separateKart(s, true, overlapping ? EASE : Infinity);
+    const pushed = Math.abs(s.speed) - speedBefore; // what the motor added in this step
+    separateKart(s, true, overlapping ? EASE * dt : Infinity, pushed);
     // A punched kart slams into it and drops, or skids along it, also later on while it is still faster than any kart drives
     if (!frozen && !sliding && !s.climb && speed < BOOST_SPEED * 1.1) hitWall(s, vx - s.vx, vz - s.vz, speed);
     if (touch) {
@@ -490,7 +492,7 @@ export function stepKart(s, inp, dt, crashed = null) {
     }
   }
 
-  if (!s.climb && blocked(s.x, s.z, s.y, s.yaw)) separateKart(s, false, EASE);
+  if (!s.climb && blocked(s.x, s.z, s.y, s.yaw)) separateKart(s, false, EASE * dt);
 
   tiltKart(s, dt);
 
@@ -522,13 +524,19 @@ export function stepKart(s, inp, dt, crashed = null) {
 // A kart with spikes or a star runs enemies over instead of bumping into them.
 export const ramming = (k) => k.orbitT > 0 || k.starT > 0;
 
-// Push kart s out of the others (each others[i] has x, y, z and, when it moves, vx and vz). They weigh the
+// Kart s gives way to the others (each others[i] has x, y, z and, when it moves, vx and vz). They weigh the
 // same, so in a bump the speed between them is shared: whoever drives into someone shoves them away and is
 // held back. That takes an impact: below BUMP.soft the other kart is just in the way, and only from BUMP.full on
-// is the speed shared evenly. Each kart works out its own part, with the speeds from before the bump.
+// is the speed shared evenly. Each kart works out its own part, with the speeds from before the bump, and
+// moves back by that part of what is missing between the two. The other kart's part is the rest, so once both
+// have done so the pair is exactly apart, whoever went first. Touching several, s moves by all its parts at
+// once, so the order of the others means nothing. A browser only moves its own kart, and gets the server's
+// answer for it from this alone.
 const BUMP = { soft: 4, full: 16, bounce: 0.5 };
 export function collideKarts(s, others) {
   const min = 2.5, near = min + 0.05; // still a bump when the other kart already made room
+  const { vx, vz } = s;
+  let px = 0, pz = 0, sx = 0, sz = 0;
   for (const o of others) {
     if (o === s) continue;
     if (Math.abs(s.y - o.y) > 1.6) continue;
@@ -537,24 +545,41 @@ export function collideKarts(s, others) {
     if (d2 >= near * near || d2 < 1e-6) continue;
     const d = Math.sqrt(d2);
     const nx = dx / d, nz = dz / d;
-    const vn = (s.vx - (o.vx || 0)) * nx + (s.vz - (o.vz || 0)) * nz;
+    const vn = (vx - (o.vx || 0)) * nx + (vz - (o.vz || 0)) * nz;
     // How hard they meet, and s's part of it: whoever drives into the other takes what is not passed on
     const force = clamp((-vn - BUMP.soft) / (BUMP.full - BUMP.soft), 0, 1);
-    const drives = -(s.vx * nx + s.vz * nz), driven = (o.vx || 0) * nx + (o.vz || 0) * nz;
+    const drives = -(vx * nx + vz * nz), driven = (o.vx || 0) * nx + (o.vz || 0) * nz;
     const part = vn < 0 ? 0.5 + 0.5 * (1 - force) * clamp((drives - driven) / -vn, -1, 1) : 0.5;
-    const push = Math.max(0, min - d) * Math.min(1, 2 * part);
+    const push = Math.max(0, min - d) * part;
+    px += nx * push;
+    pz += nz * push;
+    if (vn < 0) {
+      const shove = -vn * (1 + BUMP.bounce * force) * part;
+      sx += shove * nx;
+      sz += shove * nz;
+    }
+  }
+  if (px || pz) {
     // Straight apart, or along a wall that is in the way
-    for (const [tx, tz] of [[s.x + nx * push, s.z + nz * push], [s.x + nx * push, s.z], [s.x, s.z + nz * push]]) {
+    for (const [tx, tz] of [[s.x + px, s.z + pz], [s.x + px, s.z], [s.x, s.z + pz]]) {
       if (blocked(tx, tz, s.y, s.yaw)) continue;
       s.x = tx;
       s.z = tz;
       break;
     }
-    if (vn < 0) {
-      const shove = -vn * (1 + BUMP.bounce * force) * part;
-      s.vx += shove * nx;
-      s.vz += shove * nz;
-      s.speed += shove * (nx * Math.sin(s.yaw) + nz * Math.cos(s.yaw));
-    }
   }
+  if (sx || sz) {
+    s.vx += sx;
+    s.vz += sz;
+    s.speed += sx * Math.sin(s.yaw) + sz * Math.cos(s.yaw);
+  }
+}
+
+// All karts at once. Each gives way to the others as they stood and moved before anyone was pushed,
+// so the outcome does not depend on the order of the karts, and a browser that only moves its
+// own kart gets the same answer for it as the server.
+// bumps(a, b): do these two karts touch at all? Both ways give the same answer.
+export function collideAll(karts, bumps) {
+  const stood = karts.map(({ x, y, z, vx, vz }) => ({ x, y, z, vx, vz }));
+  karts.forEach((s, i) => collideKarts(s, stood.filter((_, j) => j !== i && bumps(s, karts[j]))));
 }

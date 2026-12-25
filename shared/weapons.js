@@ -5,6 +5,7 @@
 import { groundAt, solidAt, wayOut, blocked } from './map.js';
 import { bodyDist2, KART_RADIUS, KART_REACH, STEP } from './surfaces.js';
 import { groundTilt, MAX_SPEED } from './physics.js';
+import { SNAPSHOT_MS } from './net.js';
 
 export const WEAPONS = {
   heavy:   { family: 'shot', count: 1, label: 'Nuke', unit: 'Wide blast' },
@@ -67,9 +68,9 @@ export const PROJ = {
   airstrike: { grav: LOB_GRAVITY, life: 4, r: 0, dmg: 0, blast: 0, through: true }, // the radio call. Nobody sees it and nothing stops it: rockets come from the sky
   molotov: { grav: LOB_GRAVITY, life: 4, r: 1.86, dmg: 17.6, blast: 0 },
 };
-// Browsers draw other karts this far in the past, so there is always a later
-// position to move them toward. Shots are judged against what the shooter saw.
-export const VIEW_DELAY_MS = 66;
+// Browsers draw other karts this far in the past, two updates' worth, so there is always
+// a later position to move them toward. Shots are judged against what the shooter saw.
+export const VIEW_DELAY_MS = Math.ceil(2 * SNAPSHOT_MS);
 export const MAX_VIEW_DELAY_MS = 200; // on an uneven connection. The browser says how much it uses with each shot.
 // A shot starts in the shooter's browser at once. The server catches it up by the
 // time the message took, up to this limit, so both agree on where it is.

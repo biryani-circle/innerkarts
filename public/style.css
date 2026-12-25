@@ -141,7 +141,13 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 2px; 
 #stats[hidden] { display: none; }
 #stats div { display: flex; justify-content: space-between; }
 #stats b { display: block; font-size: 14px; }
-#stats .good { color: #7ff0a0; } #stats .fair { color: #ffd65c; } #stats .bad { color: #ff8f85; }
+#stats .good, #meter .good { color: #7ff0a0; } #stats .fair, #meter .fair { color: #ffd65c; } #stats .bad, #meter .bad { color: #ff8f85; }
+
+/* The two numbers any player may switch on. They sit where the full panel goes, which shows them too. */
+#meter { position: absolute; top: 96px; left: 30px; display: flex; gap: 10px; padding: 2px 9px; border-radius: 9px; background: var(--panel); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0.85; }
+#meter[hidden], #stats:not([hidden]) + #meter { display: none; }
+#meter b { display: inline-block; min-width: 3ch; text-align: right; } /* room for three digits, so nothing moves */
+@media (max-width: 700px) { #meter { top: 132px; left: 14px; } } /* under the team name, which sits lower here */
 
 /* Emotes */
 #reactions button { border: 0; color: #fff; font: 800 14px 'Nunito', system-ui; min-height: 44px; border-radius: 11px; flex: 1; }

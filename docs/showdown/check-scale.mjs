@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { referenceCamera } from '../../public/js/reference-camera.js';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { newKart, stepKart } from '../../shared/physics.js';
+import { STEP, TICK_HZ } from '../../shared/net.js';
 
 const tireRadius = 0.46, rearZ = -1.1, outsideX = 1.15 + 0.42 / 2;
 function project(name, fov, back, up, pitch) {
@@ -48,9 +49,11 @@ console.table(lane.map(([h,x,z], i) => {
 const kart = ARENA === 'showdown' ? newKart(-108,0,35,Math.PI/2) : newKart(-100,0,0,Math.PI/2);
 const startX = kart.x;
 const rows = [];
-for (let i = 1; i <= 195; i++) {
-  stepKart(kart,{ throttle: i <= 75 ? 1 : 0, steer:0 },1/60);
-  if (i%15===0) rows.push({seconds:i/60, motor:+kart.speed.toFixed(2), forward:+kart.vx.toFixed(2),
+// Hold W for 1.25 seconds, then coast for two, in the steps the game itself takes.
+const steps = (seconds) => Math.round(seconds * TICK_HZ);
+for (let i = 1; i <= steps(3.25); i++) {
+  stepKart(kart,{ throttle: i <= steps(1.25) ? 1 : 0, steer:0 },STEP);
+  if (i%steps(0.25)===0) rows.push({seconds:i/TICK_HZ, motor:+kart.speed.toFixed(2), forward:+kart.vx.toFixed(2),
     distance:+(kart.x-startX).toFixed(2)});
 }
 console.table(rows);

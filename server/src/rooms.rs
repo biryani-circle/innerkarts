@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use innerkarts_sim::arena::Arena;
 use innerkarts_sim::game::{Game, GameConfig};
 use innerkarts_sim::rng::Rng;
-use innerkarts_sim::setup::{GameSetup, clean_setup};
+use innerkarts_sim::setup::{GameSetup, Pickups, clean_setup, pickup_list};
 use serde_json::Value;
 
 use crate::random;
@@ -76,6 +76,10 @@ impl Rooms {
             match_seconds: f64::from(setup.minutes) * 60.0,
             bots: setup.bots > 0,
             bot_count: Some(setup.bots),
+            bot_styles: setup.styles.clone().unwrap_or_default(),
+            // What the boxes hold: the game's own choice, or else the server's.
+            items: pickup_list(&setup).map_or_else(|| self.base.items.clone(), <[_]>::to_vec),
+            random: setup.pickups == Pickups::Random,
             ..self.base.clone()
         }
         .with_bot_level(setup.level);
@@ -173,7 +177,8 @@ mod tests {
 
     use super::*;
     use innerkarts_sim::game::ConnId;
-    use innerkarts_sim::setup::Level;
+    use innerkarts_sim::rules::{Weapon, rules};
+    use innerkarts_sim::setup::{BotKind, Level};
     use innerkarts_sim::team::PerTeam;
 
     const T0: f64 = 1e9;
@@ -223,9 +228,12 @@ mod tests {
             room.setup,
             GameSetup {
                 level: Level::Hard,
-                bots: 11,
+                pickups: Pickups::All,
+                items: None,
+                bots: 30,
                 captures: 5,
-                minutes: 4
+                minutes: 4,
+                styles: None,
             }
         );
         assert_eq!(room.game.cap_limit(), 5);
@@ -235,6 +243,48 @@ mod tests {
             .create(&json!({ "bots": 0 }), T0, Rng::from_seed(1))
             .unwrap();
         assert!(!quiet.game.bots_enabled());
+    }
+
+    #[test]
+    fn a_room_fills_its_boxes_and_picks_its_bots_as_asked() {
+        let base = GameConfig {
+            items: vec![Weapon::Rocket],
+            ..GameConfig::default()
+        };
+        let mut rooms = Rooms::new(8, base, Arena::showdown());
+        let mut pool = |raw: Value| {
+            let room = rooms.create(&raw, T0, Rng::from_seed(1)).unwrap();
+            let random = room.game.random();
+            let code = room.code.clone();
+            let game = rooms.game_mut(&code).unwrap();
+            (game.lab().item_pool().to_vec(), random)
+        };
+        // Left to the server, the boxes hold what `ITEMS` says.
+        assert_eq!(pool(json!({})), (vec![Weapon::Rocket], false));
+        assert_eq!(
+            pool(json!({ "pickups": "lobs" })),
+            (rules().weapons.lob_list.clone(), false)
+        );
+        assert_eq!(
+            pool(json!({ "pickups": "custom", "items": ["mine", "slash"] })).0,
+            [Weapon::Mine, Weapon::Slash]
+        );
+        // The Randomizer draws from what the server allows, and mixes all of it.
+        assert_eq!(
+            pool(json!({ "pickups": "random" })),
+            (vec![Weapon::Rocket], true)
+        );
+
+        let raw = json!({ "bots": 6, "styles": ["camper"] });
+        let room = rooms.create(&raw, T0, Rng::from_seed(1)).unwrap();
+        assert_eq!(room.setup.styles, Some(vec![BotKind::Camper]));
+        let code = room.code.clone();
+        let game = rooms.game_mut(&code).unwrap();
+        let lab = game.lab();
+        let styles: Vec<_> = (lab.drivers().into_iter())
+            .filter_map(|id| lab.brain(id).map(|brain| brain.style().name()))
+            .collect();
+        assert_eq!(styles, ["camper"; 6]);
     }
 
     #[test]
@@ -329,5 +379,127 @@ mod tests {
         assert_eq!(create(&mut rooms, json!({}), T0 + MINUTE), None);
         let new = create(&mut rooms, json!({}), T0 + 11.0 * MINUTE).unwrap();
         assert!(rooms.find(&old).is_none() && rooms.find(&new).is_some());
+    }
+
+    /// Runs a test once in each arena, as `npm test` and `ARENA=stormspire npm test` do.
+    fn in_each_arena(test: impl Fn(&'static Arena)) {
+        for name in Arena::NAMES {
+            test(Arena::named(name).unwrap());
+        }
+    }
+
+    /// `tests/rooms.test.js`, "only the chosen kinds of bots join, and none when no kind
+    /// is chosen".
+    #[test]
+    fn only_the_chosen_kinds_of_bots_join_and_none_when_no_kind_is_chosen() {
+        in_each_arena(|arena| {
+            let mut rooms = Rooms::new(8, GameConfig::default(), arena);
+            // The setup of a room made from this, and the kind of each of its bots once
+            // someone has joined.
+            let mut kinds = |raw: Value| {
+                let room = rooms.create(&raw, T0, Rng::from_seed(1)).unwrap();
+                let (code, setup) = (room.code.clone(), room.setup.clone());
+                let game = rooms.game_mut(&code).unwrap();
+                game.connect(ConnId(1));
+                game.receive(ConnId(1), r#"{"t":"join","name":"A","team":"red"}"#, T0);
+                let lab = game.lab();
+                let styles: Vec<&str> = (lab.drivers().into_iter())
+                    .filter(|id| lab.driver(*id).bot)
+                    .map(|id| lab.brain(id).unwrap().style().name())
+                    .collect();
+                (setup, styles)
+            };
+            let distinct = |mut styles: Vec<&'static str>| {
+                styles.sort_unstable();
+                styles.dedup();
+                styles
+            };
+            let (setup, some) = kinds(json!({ "bots": 6, "styles": ["hunter", "camper", "nope"] }));
+            assert_eq!(some.len(), 6);
+            assert_eq!(distinct(some), ["camper", "hunter"]);
+            let told = innerkarts_sim::setup::describe_setup(&setup);
+            assert!(told.contains("6 normal bots (Hunter, Camper)"), "{told}");
+            assert!(kinds(json!({ "bots": 6, "styles": [] })).1.is_empty());
+            let all = kinds(json!({ "bots": 11 })).1;
+            assert_eq!(distinct(all).len(), 5, "all kinds unless told otherwise");
+            let one = kinds(json!({ "bots": 6, "styles": ["runner"] })).1;
+            assert_eq!(distinct(one).len(), 1);
+        });
+    }
+
+    /// `tests/rooms.test.js`, "lobs, melee and custom games hand out every weapon of
+    /// theirs and nothing else".
+    #[test]
+    fn lobs_melee_and_custom_games_hand_out_every_weapon_of_theirs_and_nothing_else() {
+        in_each_arena(|arena| {
+            let base = GameConfig {
+                items: vec![Weapon::Rocket],
+                ..GameConfig::default()
+            };
+            let mut rooms = Rooms::new(8, base, arena);
+            let games = [
+                (
+                    json!({ "pickups": "lobs" }),
+                    vec!["airstrike", "cannon", "molotov", "sentry", "sticky"],
+                    "Lobs only",
+                ),
+                (
+                    json!({ "pickups": "melee" }),
+                    vec!["orbit", "powerpunch", "shield", "slash"],
+                    "Melee only",
+                ),
+                (
+                    json!({ "pickups": "custom", "items": ["mine", "heavy", "nope"] }),
+                    vec!["heavy", "mine"],
+                    "2 weapons",
+                ),
+                (
+                    json!({ "pickups": "custom", "items": ["slash"] }),
+                    vec!["slash"],
+                    "Sonic Slash only",
+                ),
+            ];
+            for (mut raw, items, title) in games {
+                raw["bots"] = json!(0);
+                let room = rooms.create(&raw, T0, Rng::from_seed(1)).unwrap();
+                let told = innerkarts_sim::setup::describe_setup(&room.setup);
+                assert!(told.starts_with(title), "{told}");
+                let code = room.code.clone();
+                let game = rooms.game_mut(&code).unwrap();
+                game.connect(ConnId(1));
+                game.receive(ConnId(1), r#"{"t":"join","name":"A","team":"red"}"#, T0);
+                let mut lab = game.lab();
+                let p = lab.drivers()[0];
+                let spot = lab.boxes()[0].0;
+                let mut got = std::collections::BTreeSet::new();
+                for _ in 0..400 {
+                    let k = lab.kart_mut(p);
+                    (k.x, k.y, k.z) = (spot.x, spot.y, spot.z);
+                    lab.set_alive(p, true);
+                    lab.spend(p);
+                    // Only this box is there to collect.
+                    lab.set_boxes(&[spot]);
+                    lab.update_boxes(1.0);
+                    let weapon = lab.driver(p).weapon.expect("the box gave something");
+                    got.insert(json!(weapon).as_str().unwrap().to_owned());
+                }
+                assert_eq!(got.into_iter().collect::<Vec<_>>(), items);
+            }
+            let plain = rooms.create(&json!({}), T0, Rng::from_seed(1)).unwrap();
+            let code = plain.code.clone();
+            assert_eq!(
+                rooms.game_mut(&code).unwrap().lab().item_pool(),
+                [Weapon::Rocket],
+                "other games keep the server's pickups"
+            );
+            for raw in [
+                json!({ "pickups": "nukes" }),
+                json!({ "pickups": "custom" }),
+                json!({ "pickups": "custom", "items": [] }),
+                json!({ "pickups": "custom", "items": "slash" }),
+            ] {
+                assert_eq!(clean_setup(&raw).pickups, Pickups::All, "{raw}");
+            }
+        });
     }
 }

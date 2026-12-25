@@ -21,7 +21,7 @@ use innerkarts_sim::kart::Kart;
 use innerkarts_sim::net::net;
 use innerkarts_sim::rules::{ProjKind, Weapon, rules};
 use innerkarts_sim::weapons::{
-    advance_projectile, charge_power, hits_terrain, lob_launch, lob_range,
+    advance_projectile, ball_launch, charge_power, hits_terrain, lob_gravity, lob_launch, lob_range,
 };
 use serde_json::json;
 use support::table::{Seat, Table, in_each_arena};
@@ -127,8 +127,8 @@ impl Bench {
 
 /// The path of a throw until it lands: `lobPath` of `shared/weapons.js`, which only the
 /// browser calls and the crate therefore leaves out.
-fn lob_path(arena: &Arena, k: &Kart, power: f64) -> Vec<[f64; 3]> {
-    let mut s = lob_launch(k, power).flight;
+fn lob_path(arena: &Arena, k: &Kart, power: f64, weapon: Weapon) -> Vec<[f64; 3]> {
+    let mut s = lob_launch(k, power, weapon).flight;
     let mut points = Vec::new();
     for _ in 0..1000 {
         if s.y <= -20.0 {
@@ -136,7 +136,7 @@ fn lob_path(arena: &Arena, k: &Kart, power: f64) -> Vec<[f64; 3]> {
         }
         points.push([s.x, s.y, s.z]);
         let y = s.y;
-        advance_projectile(&mut s, rules().weapons.lob_gravity, 1.0 / 240.0);
+        advance_projectile(&mut s, lob_gravity(weapon), 1.0 / 240.0);
         if hits_terrain(arena, &s, y) {
             break;
         }
@@ -234,8 +234,8 @@ fn tap_fires_four_cannonballs_in_sequence_with_no_jitter_steering_redirects_late
         let (first, second) = (t.shots()[0].flight, t.shots()[1].flight);
         assert!(first.vz.abs() < 1e-9 && second.vz.abs() < 1e-9);
         assert!(
-            second.vx.abs() > first.vx.abs(),
-            "each ball goes further than the last"
+            second.vx.abs() < first.vx.abs(),
+            "each ball lands closer than the last"
         );
         t.table.lab().kart_mut(t.p.id).yaw = 0.0;
         t.run(305.0);
@@ -273,7 +273,8 @@ fn the_aim_preview_ends_where_the_thrown_bomb_sticks() {
         t.run(450.0);
         let since = t.table.lab().charge_since(t.p.id).expect("aiming");
         let held = (t.table.now - since) / 1000.0;
-        let preview = lob_path(arena, &k, charge_power(held, Weapon::Sticky));
+        let power = charge_power(held, Weapon::Sticky);
+        let preview = lob_path(arena, &k, power, Weapon::Sticky);
         t.release();
         t.run(3000.0);
         let in_flight = t.shots().into_iter().find_map(|shot| {
@@ -296,16 +297,52 @@ fn the_aim_preview_ends_where_the_thrown_bomb_sticks() {
 }
 
 #[test]
-fn the_lob_grenuke_auto_launches_once_at_full_charge() {
+fn no_lob_leaves_by_itself_at_full_charge() {
     in_each_arena(|arena| {
-        let mut t = Bench::new(arena);
-        t.give(Weapon::Sticky);
-        t.press();
-        t.run(800.0);
-        assert!(t.driver().charging);
-        t.run(400.0);
-        assert_eq!(t.driver().weapon, None);
-        t.release();
-        assert_eq!(t.spawned(), [ProjKind::Sticky]);
+        for &w in &rules().weapons.lob_list {
+            let mut t = Bench::new(arena);
+            t.give(w);
+            t.press();
+            t.run(3000.0);
+            let p = t.driver();
+            assert!(p.charging && p.weapon == Some(w), "{w:?}");
+            t.release();
+            t.run(700.0);
+            assert_eq!(t.driver().weapon, None, "{w:?}");
+        }
+    });
+}
+
+/// The JavaScript test listens in on `throwLob`. Here the first cannonball tells: it
+/// leaves as the throw of that many seconds does.
+#[test]
+fn a_lob_goes_as_far_as_the_browser_says_it_was_held_unless_that_is_far_from_what_the_server_saw() {
+    in_each_arena(|arena| {
+        let mut held = Vec::new();
+        for h in [json!(0.55), json!(5), json!(null), json!("x")] {
+            let mut t = Bench::new(arena);
+            t.give(Weapon::Cannon);
+            t.press();
+            t.run(500.0);
+            let k = t.table.lab().kart(t.p.id).clone();
+            let mut release = json!({ "d": 0 });
+            if !h.is_null() {
+                release["h"] = h;
+            }
+            t.fire(release);
+            t.run(net().tick_ms);
+            let ball = t.shots()[0].flight;
+            // The hold that throws the first ball this fast, to a millisecond.
+            let fits = |ms: &u32| {
+                let power = charge_power(f64::from(*ms) / 1000.0, Weapon::Cannon);
+                (ball_launch(&k, power, 0, Weapon::Cannon).flight.vx - ball.vx).abs()
+            };
+            let best = (0..=700).min_by(|a, b| fits(a).total_cmp(&fits(b)));
+            held.push(f64::from(best.expect("a hold")) / 1000.0);
+        }
+        assert!((held[0] - 0.55).abs() < 0.0006, "{held:?}");
+        for s in &held[1..] {
+            assert!((s - 0.5).abs() < 0.05, "{held:?}");
+        }
     });
 }

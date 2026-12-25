@@ -6,7 +6,8 @@
 //   args  [steps, [[throttle, steer] for each kart], what happens first or null]
 //   want  every kart after those steps, as rows (see karts.mjs)
 // The first row makes no steps, so its answer is the karts as they start. What happens
-// first is { knock: [kart, vx, vy, vz] } or { freeze: [kart, seconds] }.
+// first is { knock: [kart, vx, vy, vz] }, { freeze: [kart, seconds] }, { cold: [kart, seconds] }
+// or { punch: [kart, yaw, spin, power] }, which asks onRamp how much of a ramp the kart is on.
 // A step is the server's: every kart moves, then collideAll, with the teams of physics.mjs.
 import * as map from '../../../shared/map.js';
 import * as physics from '../../../shared/physics.js';
@@ -42,6 +43,13 @@ function find(pieces, spot) {
 const atWall = () => find(solids, (p, [dx, dz, heading]) => {
   const x = (p.x0 + p.x1) / 2 - dx * ((p.x1 - p.x0) / 2 + 7), z = (p.z0 + p.z1) / 2 - dz * ((p.z1 - p.z0) / 2 + 7);
   return free(x, z, heading) && top(p) - groundBelow(x, z) > 2 && map.blocked(x + dx * 6, z + dz * 6, groundBelow(x, z)) && parked(x, z, heading + 0.6);
+});
+// The same across level ground, with a side ahead that no kart drives up or around: this
+// far off square to it.
+const facingWall = (angle) => find(solids, (p, [dx, dz, heading]) => {
+  const x = (p.x0 + p.x1) / 2 - dx * ((p.x1 - p.x0) / 2 + 7), z = (p.z0 + p.z1) / 2 - dz * ((p.z1 - p.z0) / 2 + 7), y = groundBelow(x, z);
+  const wide = (dz ? p.x1 - p.x0 : p.z1 - p.z0) > 8, level = [1, 2.5, 4].every((d) => groundBelow(x + dx * d, z + dz * d) === y && free(x + dx * d, z + dz * d, heading));
+  return free(x, z, heading) && wide && level && top(p) - y > 2.4 && (p.bottom ?? p.y0) <= y && !p.ramp && map.blocked(x + dx * 7, z + dz * 7, y) && parked(x, z, heading + angle);
 });
 // At the foot of a slope, looking up it.
 const atSlope = () => find(slopes, (p, [dx, dz, heading]) => {
@@ -93,6 +101,22 @@ function drives() {
     'three karts in a heap': [[start(), facing(start(), 20, 0.8), beside(start(), 10, -0.6)], [1.5, [GO, GO, COAST]], [1.5, [RIGHT, LEFT, BACK]]],
     // The first has a star: it passes through the enemy ahead and bumps its teammate.
     'ramming through': [[start({ starT: 5 }), beside(start(), 9, 0.4), beside(start(), 18, -0.4)], [2.5, [GO, COAST, COAST]]],
+    // Changing direction: the wheels brake first, and the steering comes back as the kart gets going.
+    'brake and turn': [[start()], [1.25, [GO]], [1, [[-1, 1]]], [1, [[1, -1]]], [0.5, [[-1, -1]]]],
+    // Square into a wall: the nose rides up it and the kart rolls back. Then held against it.
+    'head on into a wall': [[facingWall(0)], [2, [GO]], [0.75, [BACK]], [0.75, [[1, 0.5]]]],
+    'boosted into a wall': [[{ ...facingWall(0.25), boostT: 3, speed: 30 }], [2.5, [GO]]],
+    'spiky over a slope': [[{ ...atSlope(), orbitT: 6 }], [3, [GO]]],
+    frostbite: [[start()], [1, [GO]], [1.5, [RIGHT], { cold: [0, 1] }], [1, [GO]]],
+    // Punches: across open ground, into a wall, up a slope and into another kart.
+    'punched across the floor': [[start()], [0.5, [GO]], [1.5, [RIGHT], { punch: [0, spawn.yaw + 0.3, 3.5, 1] }], [1.5, [GO]]],
+    'punched into a wall': [[facingWall(0.6)], [2, [GO], { punch: [0, facingWall(0.2).yaw, -3, 1] }], [1, [BACK]]],
+    'punched along a wall': [[facingWall(-0.4)], [2, [COAST], { punch: [0, facingWall(1.1).yaw, 4.5, 0.7] }], [1, [GO]]],
+    'punched up a slope': [[atSlope()], [0.25, [GO]], [2.5, [COAST], { punch: [0, atSlope().yaw, 2, 1] }], [0.75, [GO]]],
+    'punched into another kart': [[start(), beside(start(), 9, 0.5), beside(start(), 14, -1)], [0.25, [COAST, GO, BACK]], [2.5, [GO, GO, COAST], { punch: [0, spawn.yaw, 0, 1] }]],
+    // Bumps between karts that both move: from behind, and side by side into each other.
+    'rear ended': [[start(), beside(start(), 8, 0.3)], [1, [GO, COAST]], [1.5, [GO, GO]], [0.75, [BACK, GO]]],
+    'side by side': [[start(), beside(start(), 0, 3.4)], [2.5, [[1, 0.25], [1, -0.25]]], [1, [[1, -0.4], [1, 0.4]]]],
   };
   for (const type of ['boost', 'jump']) {
     if (map.pads.some((p) => p.type === type)) all[`${type} pad`] = [[beforePad(type)], [0.75, [GO]], [2, [BACK]]];
@@ -103,6 +127,9 @@ function drives() {
 const ACTS = {
   knock: (karts, [i, vx, vy, vz]) => physics.knockKart(karts[i], vx, vy, vz),
   freeze: (karts, [i, seconds]) => physics.freezeKart(karts[i], seconds),
+  // Frostbite is only a timer on the kart.
+  cold: (karts, [i, seconds]) => { karts[i].coldT = seconds; },
+  punch: (karts, [i, yaw, spin, power]) => physics.punchKart(karts[i], yaw, spin, power, physics.onRamp(karts[i], yaw)),
 };
 
 export default function drive(arena) {
@@ -116,7 +143,7 @@ export default function drive(arena) {
       if (first) for (const [act, how] of Object.entries(first)) ACTS[act](karts, how);
       for (let s = 0; s < steps; s++) {
         karts.forEach((k, i) => physics.stepKart(k, { throttle: held[i][0], steer: held[i][1] }, STEP));
-        physics.collideAll(karts, bumps(karts), STEP);
+        physics.collideAll(karts, bumps(karts));
       }
       return karts.map(toRow);
     });

@@ -51,16 +51,20 @@
 //! * `combat`: the use button, weapons that take time, damage, wrecks and ramming.
 //! * `shots`: everything in flight. `traps`: mines, sentries and airstrikes. `blast`:
 //!   explosions. `sight`: lines of sight. `lagcomp`: where a shooter saw their target.
+//! * `fires`: burning ground and pools of ice. `punch`: the Power Punch and the karts it
+//!   sends flying. `mixed`: what the weapons of the Randomizer do instead.
 //! * `flags`, `phase`: the two flags, and the life of a match.
 //! * `boxes`: loot.
 //! * `snapshot`, `events`, `wire`: what goes out.
 //! * `bots`: how many bots there are, what they see of the match and when they think.
 //!
 //! Drivers are kept in the order they joined and named by their **slot**, their place in
-//! that order. A slot stays good for as long as nobody joins or leaves, which never
-//! happens in the middle of a tick or of handling a message, so everything inside those
-//! passes slots around. Whatever outlives them (the owner of a shot, the carrier of a flag,
-//! who hurt whom) is an id.
+//! that order. A slot stays good for as long as nobody leaves, and a newcomer joins at the
+//! end. Nothing that fights removes a driver, so everything inside a tick or the handling
+//! of a message passes slots around. The few places where someone does leave in the
+//! middle (a super user's dummy that was wrecked, the bots a super user kicks) look their
+//! slots up again afterwards. Whatever outlives a pass (the owner of a shot, the carrier
+//! of a flag, who hurt whom) is an id.
 
 mod blast;
 mod bots;
@@ -68,14 +72,17 @@ mod boxes;
 mod combat;
 mod config;
 mod events;
+mod fires;
 mod flags;
 mod input;
 pub mod lab;
 mod lagcomp;
 mod messages;
+mod mixed;
 mod outbox;
 mod phase;
 mod player;
+mod punch;
 mod roster;
 mod seats;
 mod shots;
@@ -99,9 +106,10 @@ use crate::rng::Rng;
 use crate::rules::{Weapon, rules};
 use crate::team::{PerTeam, Team};
 use boxes::LootBox;
+use fires::Blaze;
 use flags::Flags;
 use phase::MatchClock;
-use player::Player;
+use player::{Player, Punched};
 use seats::Seat;
 use shots::{Shot, Volley};
 use traps::{Barrage, Trap, Turret};
@@ -171,6 +179,13 @@ pub struct Game {
     turrets: Vec<Turret>,
     /// Airstrikes whose rockets are still falling.
     barrages: Vec<Barrage>,
+    /// Burning ground and pools of ice, oldest first.
+    fires: Vec<Blaze>,
+    /// The punches that karts are flying from, and who each has thrown.
+    flights: Vec<Punched>,
+    next_flight: u32,
+    /// The id of the super user who sent the bots away, or 0 (`botsKicked`).
+    bots_kicked: u32,
     /// What each cannon volley in the air has already done to whom.
     volleys: Vec<Volley>,
     next_volley: u32,
@@ -190,12 +205,14 @@ impl Game {
     ///
     /// `rng` is the match's only source of chance, and `now_ms` the time of its creation.
     pub fn new(config: GameConfig, arena: &'static Arena, rng: Rng, now_ms: f64) -> Self {
-        // An empty list of items, or one without a single weapon, means all of them.
-        let item_pool = if config.items.is_empty() {
-            rules().weapons.weapon_list.clone()
-        } else {
-            config.items.clone()
-        };
+        // An empty list of items, or one without a single weapon the loot boxes know,
+        // means all of them.
+        let known = &rules().weapons.weapon_list;
+        let mut item_pool = config.items.clone();
+        item_pool.retain(|weapon| known.contains(weapon));
+        if item_pool.is_empty() {
+            item_pool = known.clone();
+        }
         let mut game = Game {
             flags: Flags::new(arena, config.flag_return_seconds * 1000.0),
             phase: MatchClock::new(&config, now_ms),
@@ -220,6 +237,10 @@ impl Game {
             traps: Vec::new(),
             turrets: Vec::new(),
             barrages: Vec::new(),
+            fires: Vec::new(),
+            flights: Vec::new(),
+            next_flight: 1,
+            bots_kicked: 0,
             volleys: Vec::new(),
             next_volley: 0,
             wire: Wire::with_capacity(4096),
@@ -246,6 +267,11 @@ impl Game {
     /// Captures that win (`capLimit`).
     pub fn cap_limit(&self) -> u32 {
         self.config.cap_limit
+    }
+
+    /// Whether the Randomizer is on: every pickup gets a mix (`random`).
+    pub fn random(&self) -> bool {
+        self.config.random
     }
 
     /// Whether anyone is here to play for: a human driver or a spectator. A socket that
@@ -322,6 +348,12 @@ impl Game {
     /// Starts the match over: `resetMatch`. The shell calls it for a private room that has
     /// emptied, so the next visitor gets a fresh one.
     pub fn reset_match(&mut self, now_ms: f64) {
+        // The enemies a super user spawned do not see the next match.
+        let dummy = |p: &&Player| p.dummy.is_some();
+        let dummies: Vec<u32> = self.players.iter().filter(dummy).map(|p| p.id).collect();
+        for id in dummies {
+            self.remove_player(id, true, now_ms);
+        }
         self.score = PerTeam { red: 0, blue: 0 };
         self.reset_flags();
         let staffed = self.staffed();
@@ -364,9 +396,17 @@ impl Game {
         }
 
         self.move_karts(now, playing);
-        for slot in 0..self.players.len() {
+        let mut slot = 0;
+        while slot < self.players.len() {
             let p = &self.players[slot];
             if !p.alive && playing && now >= p.respawn_at {
+                // A wrecked dummy is not replaced. The next driver moves into its slot.
+                if p.dummy.is_some() {
+                    let id = p.id;
+                    self.remove_player(id, true, now);
+                    self.send_roster(now);
+                    continue;
+                }
                 self.spawn(slot, now);
             }
             if self.players[slot].alive && self.players[slot].kart.y < kill_y() {
@@ -377,12 +417,17 @@ impl Game {
             if p.alive && k.y < -3.0 && self.arena.surfaces.blocked(k.x, k.z, k.y, None) {
                 self.kill(slot, None, Cause::Fell, now);
             }
+            slot += 1;
         }
         self.remember_karts();
 
         if playing {
-            for slot in 0..self.players.len() {
-                if !self.players[slot].fires.is_empty() {
+            // By id: a super user's new dummy can make an older one leave, which moves
+            // the drivers behind it up a slot.
+            let waiting = |p: &&Player| !p.fires.is_empty();
+            let pressed: Vec<u32> = self.players.iter().filter(waiting).map(|p| p.id).collect();
+            for id in pressed {
+                if let Some(slot) = self.slot_of(id) {
                     self.flush_fires(slot, now);
                 }
             }
@@ -391,6 +436,7 @@ impl Game {
             self.update_traps(now);
             self.update_turrets(dt, now);
             self.update_barrages(now);
+            self.update_fires(dt, now);
             if self.phase.scoring() {
                 self.update_flags(now, dt);
             }
@@ -474,6 +520,7 @@ impl Game {
         self.traps.clear();
         self.turrets.clear();
         self.barrages.clear();
+        self.fires.clear();
         self.volleys.clear();
     }
 }

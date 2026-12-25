@@ -1,6 +1,14 @@
-//! `innerkarts_sim::bots` against `server/bots.js`, in both arenas: everything that needs
-//! no match. Its tables, its straight lines, its road map, its hideouts, and how a team
-//! shares out the work. `tests/bots_brain.rs` follows whole matches.
+//! `innerkarts_sim::bots` against the bots of the Node server (`server/bots.js`), in both
+//! arenas: everything that needs no match. Its tables, its straight lines, its road map,
+//! its hideouts, and how a team shares out the work. `tests/bots_brain.rs` follows whole
+//! matches.
+//!
+//! The Node server is no longer in this tree. `tools/export/retired/record.mjs` takes its
+//! last version out of git, asks it these questions on the `shared/` of this tree and
+//! writes `tests/golden/bots-<arena>.json` (`npm run reference`, and
+//! `tools/export/retired/README.md` for when that stops being possible). The one question
+//! that `shared/` and the Node tests can still answer by themselves, whether a line can be
+//! driven, is also recorded by `npm run golden` (`lines-<arena>.json`).
 //!
 //! Lines and roads are sums, products and comparisons, and are held to the JavaScript
 //! exactly. A hideout is placed with a sine and a cosine and compared within 1e-9.
@@ -96,11 +104,18 @@ fn styles_are_picked_alike() {
 
 #[test]
 fn the_same_lines_can_be_driven() {
+    type Line = (f64, f64, f64, f64, f64);
     in_each_arena(|arena, golden| {
-        golden.replay(
-            "lineClear",
-            |(x0, y0, z0, x1, z1): (f64, f64, f64, f64, f64)| line_clear(arena, x0, y0, z0, x1, z1),
-        );
+        golden.replay("lineClear", |(x0, y0, z0, x1, z1): Line| {
+            line_clear(arena, x0, y0, z0, x1, z1)
+        });
+    });
+    // And as `tests/support/line-clear.js` answers, which the Node tests check the map with.
+    support::in_each_arena("lines", |arena, golden| {
+        assert_eq!(golden.cases(), ["lineClear"]);
+        golden.replay("lineClear", |(x0, y0, z0, x1, z1): Line| {
+            line_clear(arena, x0, y0, z0, x1, z1)
+        });
     });
 }
 

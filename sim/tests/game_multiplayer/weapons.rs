@@ -33,7 +33,7 @@ fn invincibility_blocks_damage_and_knockback_for_five_seconds_then_a_direct_nuke
 }
 
 #[test]
-fn machine_gun_tracks_behind_respects_range_and_cover_and_deals_84_3_damage_per_hundred_rounds_in_whole_points()
+fn machine_gun_tracks_behind_respects_range_and_cover_and_deals_95_24_damage_per_hundred_rounds_in_whole_points()
  {
     in_each_arena(|arena| {
         let mut d = Duel::new(arena);
@@ -42,7 +42,7 @@ fn machine_gun_tracks_behind_respects_range_and_cover_and_deals_84_3_damage_per_
         d.use_weapon(red, Weapon::Minigun);
         d.wait(500.0);
         let fired = f64::from(175 - d.driver(red).ammo);
-        assert_eq!(100.0 - d.hp(blue), (fired * 0.843).floor());
+        assert_eq!(100.0 - d.hp(blue), (fired * 0.9524).floor());
         assert!(d.hp(blue) < 100.0);
         let hp = d.hp(blue);
         d.nudge(blue, |k| k.x += 30.0);
@@ -116,7 +116,7 @@ fn a_tapped_cannon_wrecks_a_stationary_kart_in_front() {
         let mut d = Duel::new(arena);
         let (red, blue) = (d.red, d.blue);
         d.use_weapon(red, Weapon::Cannon);
-        d.wait(230.0);
+        d.wait(167.0);
         d.release(red);
         d.wait(1430.0);
         assert!(!d.alive(blue));
@@ -209,21 +209,26 @@ fn a_fake_loot_box_ignores_its_own_team_and_wrecks_an_enemy_who_tries_to_collect
 }
 
 #[test]
-fn the_balls_of_a_cannon_volley_land_apart_the_last_at_the_aimed_range_even_after_a_kill() {
+fn the_balls_of_a_cannon_volley_land_apart_from_the_outside_in_the_first_at_the_aimed_range_even_after_a_kill()
+ {
     for power in [0.0, 0.2, 0.5, 1.0] {
-        let at = [0.0, 1.0, 2.0, 3.0].map(|i| lob_range(volley_power(power, i)));
+        let at = [3.0, 2.0, 1.0, 0.0].map(|i| lob_range(volley_power(power, i)));
         for i in 1..4 {
             assert!(at[i] - at[i - 1] > 2.5, "{at:?}");
         }
-        assert!(at[0] >= 8.0 - 1e-9 && at[3] <= 100.0 + 1e-9);
+        assert!(at[0] >= 14.927 - 1e-9 && at[3] <= 94.941 + 1e-9);
+        // The aim starts further out than other lobs' and ends at the same maximum.
+        if power == 0.0 {
+            assert!((at[0] - 14.927).abs() < 1e-9);
+        }
         if power >= 0.2 {
-            assert!((at[3] - lob_range(power)).abs() < 1e-9);
+            assert!((at[3] - (14.927 + (94.941 - 14.927) * power)).abs() < 1e-9);
         }
     }
     in_each_arena(|arena| {
         let mut d = Duel::new(arena);
         let (red, blue) = (d.red, d.blue);
-        let x = d.kart(red).x + 9.0;
+        let x = d.kart(red).x + 11.0;
         d.nudge(blue, |k| k.x = x);
         d.use_weapon(red, Weapon::Cannon);
         d.release(red);
@@ -235,12 +240,27 @@ fn the_balls_of_a_cannon_volley_land_apart_the_last_at_the_aimed_range_even_afte
             .heard(red, "explode")
             .iter()
             .filter(|e| e["w"] == "cannon" && e.get("i").is_some())
-            .map(|e| e["x"].as_f64().expect("a place"))
+            .map(|e| (e["x"].as_f64().expect("a place"), e["y"].as_f64()))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(x, y)| if y < Some(1.0) { x } else { -x })
             .collect();
         assert_eq!(booms.len(), 4);
-        let far = booms.iter().copied().fold(f64::MIN, f64::max);
-        let near = booms.iter().copied().fold(f64::MAX, f64::min);
+        // Below zero here: the ball that went off on the kart itself, in the air.
+        let landed: Vec<f64> = booms.iter().copied().filter(|x| *x > 0.0).collect();
+        let far = booms.iter().map(|x| x.abs()).fold(f64::MIN, f64::max);
+        let near = booms.iter().map(|x| x.abs()).fold(f64::MAX, f64::min);
         assert!(far - near > 5.0, "{booms:?}");
+        // The JavaScript test also holds the ball that hits the kart to this order. On
+        // its 30 ticks that ball and the one before it go off in the same tick, the
+        // older first. At 128 ticks the hit is seen to come 20 ms before the landing.
+        assert!(landed.len() >= 3, "{booms:?}");
+        for i in 1..landed.len() {
+            assert!(
+                landed[i] < landed[i - 1],
+                "outer balls land first: {booms:?}"
+            );
+        }
     });
 }
 
@@ -279,7 +299,7 @@ fn stars_pass_through_a_fake_loot_box_and_snowballs_knock_spiky_off() {
         lab.spend(blue.id);
         lab.clear_traps();
         d.use_weapon(blue, Weapon::Orbit);
-        assert_eq!(d.kart(blue).orbit_t, 6.0);
+        assert_eq!(d.kart(blue).orbit_t, 5.0);
         d.freeze(blue, 3000.0);
         assert_eq!(d.driver(blue).acting, None);
         assert_eq!(d.kart(blue).orbit_t, 0.0);
@@ -359,13 +379,14 @@ fn claiming_a_ram_needs_the_weapon_and_an_enemy_close_by() {
     });
 }
 
-/// `w + ': a tap kills from 1.5 kart lengths but not the kart right in front'`.
-fn a_tap_kills_from_one_and_a_half_kart_lengths_but_not_the_kart_right_in_front(weapon: Weapon) {
+/// `w + ': a tap kills from ' + near + ' kart lengths'`, and for the cannon also
+/// `' but not the kart right in front'`.
+fn a_tap_kills_from_kart_lengths(weapon: Weapon, near: f64) {
     in_each_arena(|arena| {
         let mut d = Duel::new(arena);
         let (red, blue) = (d.red, d.blue);
-        // The least health blue is left with, or 0 if it is wrecked
-        let mut tap = |gap: f64| {
+        // The least health blue is left with in so many ms, or 0 if it is wrecked
+        let mut tap = |gap: f64, ms: f64| {
             d.heal(blue);
             let me = d.kart(red);
             d.put(red, Kart::new(me.x, 0.0, me.z, PI / 2.0));
@@ -374,7 +395,7 @@ fn a_tap_kills_from_one_and_a_half_kart_lengths_but_not_the_kart_right_in_front(
             d.use_weapon(red, weapon);
             d.release(red);
             let mut low: f64 = 100.0;
-            for _ in 0..net().ticks_in(6000.0) {
+            for _ in 0..net().ticks_in(ms) {
                 d.tick(1);
                 if !d.alive(blue) {
                     return 0.0;
@@ -383,20 +404,31 @@ fn a_tap_kills_from_one_and_a_half_kart_lengths_but_not_the_kart_right_in_front(
             }
             low
         };
-        assert_eq!(tap(1.5 * 4.42), 0.0);
-        assert!(tap(4.4) > 0.0, "survives nose to tail");
-        assert!(tap(4.4) < 100.0, "but is hurt");
+        assert_eq!(tap(near * 4.42, 6000.0), 0.0);
+        if weapon != Weapon::Cannon {
+            return;
+        }
+        assert_eq!(
+            tap(4.4, 5000.0),
+            100.0,
+            "the throw passes over a kart nose to tail"
+        );
+        assert_eq!(
+            tap(1.2 * 4.42, 6000.0),
+            100.0,
+            "the volley starts further out"
+        );
     });
 }
 
 #[test]
-fn cannon_a_tap_kills_from_one_and_a_half_kart_lengths_but_not_the_kart_right_in_front() {
-    a_tap_kills_from_one_and_a_half_kart_lengths_but_not_the_kart_right_in_front(Weapon::Cannon);
+fn cannon_a_tap_kills_from_2_2_kart_lengths_but_not_the_kart_right_in_front() {
+    a_tap_kills_from_kart_lengths(Weapon::Cannon, 2.2);
 }
 
 #[test]
-fn sticky_a_tap_kills_from_one_and_a_half_kart_lengths_but_not_the_kart_right_in_front() {
-    a_tap_kills_from_one_and_a_half_kart_lengths_but_not_the_kart_right_in_front(Weapon::Sticky);
+fn sticky_a_tap_kills_from_1_5_kart_lengths() {
+    a_tap_kills_from_kart_lengths(Weapon::Sticky, 1.5);
 }
 
 #[test]

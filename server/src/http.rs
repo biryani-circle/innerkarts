@@ -49,6 +49,9 @@ pub struct App {
     pub statics: Statics,
     /// What the super user has to enter.
     pub super_password: String,
+    /// Whether there is a super user at all (`DEBUG_TOOLS`). Without, `/api/super` is
+    /// not there.
+    pub debug_tools: bool,
 }
 
 /// The reason a request gets no answer at all: the connection is simply closed.
@@ -108,7 +111,7 @@ async fn handle(app: Arc<App>, request: Request<Incoming>) -> Result<Reply, Hang
     if path == "/health" {
         return Ok(plain(StatusCode::OK, "ok"));
     }
-    if path == "/api/super" && request.method() == Method::POST {
+    if app.debug_tools && path == "/api/super" && request.method() == Method::POST {
         return super_user(&app, request).await;
     }
     if let Some(code) = room_route(&path) {

@@ -48,7 +48,8 @@ impl Game {
             let taker = self.players.iter().position(|p| {
                 let (dx, dz) = (p.kart.x - b.at.x, p.kart.z - b.at.z);
                 let far = dx * dx + dz * dz > REACH * REACH || (p.kart.y - b.at.y).abs() > REACH_UP;
-                p.alive && p.weapon.is_none() && p.carrying.is_none() && !far
+                let free = p.weapon.is_none() && p.carrying.is_none() && p.dummy.is_none();
+                p.alive && free && !far
             });
             let Some(taker) = taker else {
                 continue;
@@ -69,7 +70,7 @@ impl Game {
                     break;
                 }
             }
-            self.give_weapon(taker, weapon, now);
+            self.give_loot(taker, weapon, now);
             self.boxes[i].active = false;
             self.boxes[i].back_at = now + BOX_RESPAWN_MS;
             let player = self.players[taker].id;

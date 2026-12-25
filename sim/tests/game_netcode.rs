@@ -101,7 +101,7 @@ fn every_tick_moves_a_kart_by_one_step_and_one_command_is_used_up_for_it() {
         for s in 1..=20 {
             t.input(f64::from(s));
             t.tick(1);
-            step_kart(arena, &mut mirror, AHEAD, net().step);
+            step_kart(arena, &mut mirror, AHEAD, net().step, None);
             assert_eq!(t.driver().ack, f64::from(s));
             assert_eq!(t.kart(), mirror);
         }
@@ -119,7 +119,7 @@ fn one_message_carries_the_commands_of_a_whole_frame() {
         assert_eq!(t.waiting(), [1.0, 2.0, 3.0]);
         t.tick(3);
         for _ in 0..3 {
-            step_kart(arena, &mut mirror, AHEAD, net().step);
+            step_kart(arena, &mut mirror, AHEAD, net().step, None);
         }
         assert_eq!(t.driver().ack, 3.0);
         assert_eq!(t.driver().owed, 0);
@@ -187,7 +187,9 @@ fn late_commands_are_covered_by_repeating_the_last_one_for_a_quarter_of_a_second
         assert_eq!(t.snapshots().last().expect("an update")["self"]["owed"], 1);
         t.tick(net().ticks_in(200.0));
         assert_eq!(t.driver().owed, net().ticks_in(200.0) + 1);
-        assert!(t.kart().speed > 4.0, "still driving");
+        // It has had its foot down for all of that time.
+        let driven = rules().physics.acceleration * 0.2;
+        assert!(t.kart().speed > driven, "still driving");
         // A trickle of commands keeps the kart going, but the debt stops growing
         for s in 2..6 {
             t.input(f64::from(s));
@@ -204,7 +206,7 @@ fn late_commands_are_covered_by_repeating_the_last_one_for_a_quarter_of_a_second
         );
         t.tick(net().ticks_in(400.0));
         assert_eq!(t.driver().owed, 0, "given up");
-        t.tick(net().ticks_in(1500.0));
+        t.tick(net().ticks_in(4000.0));
         assert_eq!(t.kart().speed, 0.0, "and rolled to a stop");
     });
 }

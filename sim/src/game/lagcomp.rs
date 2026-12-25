@@ -64,6 +64,12 @@ impl Poses {
     pub fn any(self, test: impl Fn(At) -> bool) -> bool {
         test(self.now) || self.seen.is_some_and(test)
     }
+
+    /// Where the attacker saw the kart, or where it is if that is the same: the last of
+    /// the JavaScript's list.
+    pub fn last(self) -> At {
+        self.seen.unwrap_or(self.now)
+    }
 }
 
 /// Positions kept for judging shots: the longest catch-up plus the longest view delay, in

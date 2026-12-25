@@ -1,7 +1,7 @@
 //! Choices offered when creating a game, and the name that asks for the debugging login:
 //! the functions of `shared/setup.js`.
 //!
-//! Both read what a browser sent, which can be anything. They take it as the JSON it
+//! `cleanSetup` and `isSuperName` read what a browser sent, which can be anything. They take it as the JSON it
 //! arrived as and are exactly as lenient as the JavaScript: `tests/rules.rs` replays what
 //! it makes of a list of hostile inputs.
 
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::js;
-use crate::rules::{Limit, rules};
+use crate::rules::{Limit, Weapon, rules};
 
 /// How well the bots of a game drive: `LEVELS`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -46,24 +46,139 @@ impl Level {
     }
 }
 
-/// How a game was set up. Written as JSON it is the object `cleanSetup` returns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What the loot boxes of a game hold: `PICKUPS`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pickups {
+    /// Every weapon, by its weight.
+    #[default]
+    All,
+    /// Only what is thrown: `LOB_LIST`.
+    Lobs,
+    /// Only what works up close: `MELEE_LIST`.
+    Melee,
+    /// The Randomizer: every weapon, and each does something else (see [`crate::mixes`]).
+    Random,
+    /// The weapons listed in [`GameSetup::items`].
+    Custom,
+}
+
+impl Pickups {
+    /// All of them, in the order of `PICKUPS`.
+    pub const ALL: [Pickups; 5] = [
+        Pickups::All,
+        Pickups::Lobs,
+        Pickups::Melee,
+        Pickups::Random,
+        Pickups::Custom,
+    ];
+
+    /// The name the browser knows it by.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Pickups::All => "all",
+            Pickups::Lobs => "lobs",
+            Pickups::Melee => "melee",
+            Pickups::Random => "random",
+            Pickups::Custom => "custom",
+        }
+    }
+
+    /// The choice with this name. Nothing for any other value, whatever its type.
+    fn named(name: &Value) -> Option<Pickups> {
+        let name = name.as_str()?;
+        Pickups::ALL
+            .into_iter()
+            .find(|choice| choice.name() == name)
+    }
+}
+
+/// A kind of bot a game can ask for: the keys of `BOT_TYPES`, in their order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BotKind {
+    /// Goes for the flag and avoids fights.
+    Runner,
+    /// Protects its own flag and sets traps.
+    Guard,
+    /// Picks one enemy and keeps after them.
+    Hunter,
+    /// Hides where you are likely to pass.
+    Camper,
+    /// Mixes attacking, fighting and defending.
+    Allround,
+}
+
+impl BotKind {
+    /// All of them, in the order of `BOT_TYPES`.
+    pub const ALL: [BotKind; 5] = [
+        BotKind::Runner,
+        BotKind::Guard,
+        BotKind::Hunter,
+        BotKind::Camper,
+        BotKind::Allround,
+    ];
+
+    /// The name the browser knows it by.
+    pub const fn name(self) -> &'static str {
+        match self {
+            BotKind::Runner => "runner",
+            BotKind::Guard => "guard",
+            BotKind::Hunter => "hunter",
+            BotKind::Camper => "camper",
+            BotKind::Allround => "allround",
+        }
+    }
+
+    /// What the menu calls it: `BOT_TYPES[kind].label`.
+    pub fn label(self) -> &'static str {
+        rules()
+            .setup
+            .bot_types
+            .get(&self.name().to_string())
+            .map_or("", |kind| kind.label.as_str())
+    }
+}
+
+/// How a game was set up. Written as JSON it is the object `cleanSetup` returns, with its
+/// keys in the same order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameSetup {
     /// How well the bots drive.
     pub level: Level,
+    /// What the loot boxes hold.
+    pub pickups: Pickups,
+    /// The weapons of [`Pickups::Custom`], in the order of `WEAPON_LIST`: at least one and
+    /// not all of them. Nothing for any other choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<Weapon>>,
     /// How many bots play along.
     pub bots: u32,
     /// The captures that win the match.
     pub captures: u32,
-    /// How long the match lasts at most.
+    /// How long the match lasts at most. Zero is no time limit.
     pub minutes: u32,
+    /// The kinds of bots that join, in the order of `BOT_TYPES`, when the game has bots
+    /// and asked for some kinds but not all. Nothing means every kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub styles: Option<Vec<BotKind>>,
+}
+
+/// Whether a list a browser sent has this text in it: `Array.isArray(list) &&
+/// list.includes(name)`. Only a string that is exactly the name counts.
+fn lists(list: Option<&Value>, name: &str) -> bool {
+    list.and_then(Value::as_array)
+        .is_some_and(|list| list.iter().any(|entry| entry.as_str() == Some(name)))
 }
 
 /// What a browser asked for, brought inside the limits: `cleanSetup`.
 ///
-/// A level that is not one of the three is `normal`. A count that is a number is rounded
-/// and clamped, and anything else, also a number written as text, is that limit's `start`.
+/// A level that is not one of the three is `normal`, and boxes that are not one of the
+/// choices hold everything. Custom boxes keep the weapons that were named, and hold
+/// everything when that is none or all of them. A count that is a number is rounded and
+/// clamped, and anything else, also a number written as text, is that limit's `start`.
+/// A list of bot kinds that names none of them means no bots.
 pub fn clean_setup(raw: &Value) -> GameSetup {
     let limits = &rules().setup.limits;
     let count = |key: &str, limit: Limit| -> u32 {
@@ -75,12 +190,93 @@ pub fn clean_setup(raw: &Value) -> GameSetup {
                 js::max(limit.min, js::min(limit.max, js::round(v)))
             }) as u32
     };
-    GameSetup {
+    let mut setup = GameSetup {
         level: raw.get("level").and_then(Level::named).unwrap_or_default(),
+        pickups: raw
+            .get("pickups")
+            .and_then(Pickups::named)
+            .unwrap_or_default(),
+        items: None,
         bots: count("bots", limits.bots),
         captures: count("captures", limits.captures),
         minutes: count("minutes", limits.minutes),
+        styles: None,
+    };
+    if setup.pickups == Pickups::Custom {
+        let all = &rules().weapons.weapon_list;
+        let named = |w: &&Weapon| lists(raw.get("items"), w.name());
+        let items: Vec<Weapon> = all.iter().filter(named).copied().collect();
+        if !items.is_empty() && items.len() < all.len() {
+            setup.items = Some(items);
+        } else {
+            // Boxes always hold something.
+            setup.pickups = Pickups::All;
+        }
     }
+    // Which kinds of bots join. No kind at all means no bots.
+    if raw.get("styles").is_some_and(Value::is_array) {
+        let named = |kind: &BotKind| lists(raw.get("styles"), kind.name());
+        let styles: Vec<BotKind> = BotKind::ALL.into_iter().filter(named).collect();
+        if styles.is_empty() {
+            setup.bots = 0;
+        } else if setup.bots != 0 && styles.len() < BotKind::ALL.len() {
+            setup.styles = Some(styles);
+        }
+    }
+    setup
+}
+
+/// What the boxes of a game hold: `pickupList`. Nothing leaves it to the server, which
+/// then draws from every weapon.
+pub fn pickup_list(setup: &GameSetup) -> Option<&[Weapon]> {
+    let weapons = &rules().weapons;
+    match setup.pickups {
+        Pickups::Lobs => Some(&weapons.lob_list),
+        Pickups::Melee => Some(&weapons.melee_list),
+        Pickups::Custom => setup.items.as_deref(),
+        Pickups::All | Pickups::Random => None,
+    }
+}
+
+/// A game in one line, for the list of games: `describeSetup`.
+pub fn describe_setup(setup: &GameSetup) -> String {
+    let GameSetup {
+        level,
+        pickups,
+        items,
+        bots,
+        captures,
+        minutes,
+        styles,
+    } = setup;
+    let crew = if *bots == 0 {
+        "No bots".to_string()
+    } else {
+        let kinds = styles.as_ref().map_or(String::new(), |styles| {
+            let labels: Vec<_> = styles.iter().map(|kind| kind.label()).collect();
+            format!(" ({})", labels.join(", "))
+        });
+        let plural = if *bots == 1 { "" } else { "s" };
+        format!("{bots} {} bot{plural}{kinds}", level.name())
+    };
+    let boxes = match pickups {
+        Pickups::All => String::new(),
+        Pickups::Lobs => "Lobs only · ".to_string(),
+        Pickups::Melee => "Melee only · ".to_string(),
+        Pickups::Random => "Randomizer · ".to_string(),
+        Pickups::Custom => match items.as_deref() {
+            Some([only]) => format!("{} only · ", rules().weapons.spec(*only).label),
+            // `${items?.length} weapons`, which reads "undefined weapons" without a list.
+            Some(items) => format!("{} weapons · ", items.len()),
+            None => "undefined weapons · ".to_string(),
+        },
+    };
+    let time = if *minutes == 0 {
+        "No time limit".to_string()
+    } else {
+        format!("{minutes} min")
+    };
+    format!("{boxes}{crew} · First to {captures} · {time}")
 }
 
 /// What `String.prototype.trim` takes off both ends: JavaScript's white space and line
@@ -153,13 +349,26 @@ mod tests {
     }
 
     #[test]
+    fn the_choices_are_those_of_setup_js() {
+        let setup = &rules().setup;
+        assert_eq!(setup.pickups, Pickups::ALL.map(Pickups::name));
+        let kinds: Vec<_> = setup.bot_types.keys().map(String::as_str).collect();
+        assert_eq!(kinds, BotKind::ALL.map(BotKind::name));
+        for &w in &rules().weapons.weapon_list {
+            assert_eq!(serde_json::to_value(w).unwrap(), w.name());
+        }
+    }
+
+    #[test]
     fn nothing_asked_for_is_the_starting_game() {
         let limits = &rules().setup.limits;
         let setup = clean_setup(&Value::Null);
         assert_eq!(setup.level, Level::Normal);
+        assert_eq!(setup.pickups, Pickups::All);
         assert_eq!(f64::from(setup.bots), limits.bots.start);
         assert_eq!(f64::from(setup.captures), limits.captures.start);
         assert_eq!(f64::from(setup.minutes), limits.minutes.start);
+        assert_eq!(pickup_list(&setup), None);
     }
 
     #[test]
@@ -170,7 +379,33 @@ mod tests {
         assert_eq!((setup.captures, setup.minutes), (1, 30));
         assert_eq!(
             serde_json::to_string(&setup).unwrap(),
-            r#"{"level":"hard","bots":3,"captures":1,"minutes":30}"#
+            r#"{"level":"hard","pickups":"all","bots":3,"captures":1,"minutes":30}"#
+        );
+    }
+
+    #[test]
+    fn custom_boxes_and_bot_kinds_are_kept_in_their_own_order() {
+        let setup = clean_setup(&json!({
+            "pickups": "custom", "items": ["slash", "nope", "heavy"], "bots": 2, "styles": ["guard", "runner"]
+        }));
+        assert_eq!(setup.items, Some(vec![Weapon::Heavy, Weapon::Slash]));
+        assert_eq!(setup.styles, Some(vec![BotKind::Runner, BotKind::Guard]));
+        assert_eq!(
+            pickup_list(&setup),
+            Some(&[Weapon::Heavy, Weapon::Slash][..])
+        );
+        assert_eq!(
+            describe_setup(&setup),
+            "2 weapons · 2 normal bots (Runner, Guard) · First to 10 · No time limit"
+        );
+        let none = clean_setup(&json!({ "pickups": "custom", "items": [], "styles": [] }));
+        assert_eq!(
+            (none.pickups, none.bots, &none.styles),
+            (Pickups::All, 0, &None)
+        );
+        assert_eq!(
+            describe_setup(&none),
+            "No bots · First to 10 · No time limit"
         );
     }
 

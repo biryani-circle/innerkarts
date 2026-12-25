@@ -187,6 +187,11 @@ fn nothing_hits_a_kart_in_the_middle_of_a_sonic_slash_and_everything_does_once_i
                 d.table.lab().plant_mine(blue.id, [end, 0.0, z], now);
             }
             Threat::Ram => {
+                // Back on its wheels with nothing running: the blade may have cut it.
+                let mut lab = d.table.lab();
+                lab.set_alive(blue.id, true);
+                lab.set_hp(blue.id, 100.0);
+                lab.cancel_actions(blue.id);
                 d.nudge(blue, |k| (k.x, k.z) = (end + 1.0, z));
                 d.give_at(blue, Weapon::Orbit, d.now() - 300.0);
                 d.press(blue);
@@ -209,7 +214,12 @@ fn nothing_hits_a_kart_in_the_middle_of_a_sonic_slash_and_everything_does_once_i
                 "{threat:?} while away"
             );
             assert!(d.kart(red).grounded, "{threat:?} does not throw it");
-            while d.now() < d.driver(red).away_until {
+            // The blade beats spikes a moment longer.
+            let back = |p: &innerkarts_sim::game::lab::Driver| match threat {
+                Threat::Ram => p.blade_until,
+                _ => p.away_until,
+            };
+            while d.now() < back(&d.driver(red)) {
                 d.tick(1);
             }
             d.nudge(red, |k| (k.x, k.z, k.vx, k.vz) = (end, z, 0.0, 0.0));

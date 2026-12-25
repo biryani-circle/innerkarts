@@ -174,7 +174,7 @@ impl Match {
     fn use_weapon(&mut self, p: Seat, weapon: Weapon) {
         let now = self.now;
         self.lab().give_weapon(p.id, weapon, now);
-        self.lab().press(p.id, 0.0, false, now);
+        self.lab().press(p.id, 0.0, now);
     }
 
     fn flag_state(&mut self, team: Team) -> FlagState {
@@ -498,7 +498,7 @@ fn a_match_waits_for_both_teams_counts_down_plays_and_restarts_clean() {
         m.tick(1);
         assert_eq!(m.phase(), Phase::Countdown);
         let now = m.now;
-        assert_eq!(m.lab().time_left(now), 3.0);
+        assert_eq!(m.lab().time_left(now), Some(3.0));
         let at = m.lab().kart(red.id).clone();
         let life = m.driver(red).spawn_seq;
         m.send(
@@ -627,7 +627,7 @@ fn an_idle_server_starts_a_fresh_clock_for_its_first_visitor() {
         table.now += 10.0 * 60000.0; // the invite link was opened much later
         table.join_with(json!({ "t": "join", "name": "A", "team": "red" }));
         let now = table.now;
-        assert_eq!(table.lab().time_left(now), 60.0);
+        assert_eq!(table.lab().time_left(now), Some(60.0));
     });
 }
 
@@ -724,7 +724,7 @@ fn a_flag_carrier_drives_as_fast_as_everyone_else() {
                 throttle: 1.0,
                 steer,
             };
-            step_kart(arena, &mut free, input, net().step);
+            step_kart(arena, &mut free, input, net().step, None);
         }
         assert_eq!(m.driver(red).carrying, Some(Team::Blue));
         let loaded = m.lab().kart(red.id).clone();
@@ -757,5 +757,23 @@ fn the_flag_of_the_winning_capture_still_lands_at_home_behind_the_results() {
         assert_eq!(m.phase(), Phase::Ended);
         assert_eq!(m.flag_state(Team::Blue), FlagState::Home);
         assert_eq!(m.lab().score(), score(1, 0));
+    });
+}
+
+#[test]
+fn without_a_time_limit_a_match_runs_until_one_team_has_ten_captures() {
+    in_each_arena(|arena| {
+        let mut m = Match::new(arena);
+        assert_eq!(m.game.cap_limit(), 10);
+        let start = m.now;
+        assert_eq!(m.lab().time_left(start), None);
+        let later = start + 5.0 * 3600.0 * 1000.0;
+        m.lab().set_score(score(9, 9));
+        m.lab().judge(later);
+        assert_eq!(m.phase(), Phase::Playing);
+        m.lab().set_score(score(10, 9));
+        m.lab().judge(later);
+        assert_eq!(m.phase(), Phase::Ended);
+        assert_eq!(m.lab().winner(), Some(Winner::Team(Team::Red)));
     });
 }

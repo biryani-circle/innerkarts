@@ -9,6 +9,8 @@
     "simtest": "cargo run -j 3 -p innerkarts-server --bin simtest --",
     "icons": "node tools/render-icons.mjs",
     "golden": "node tools/export-rules.mjs && node tools/export-golden.mjs",
+    "bless": "BLESS=1 cargo test -j 3 -p innerkarts-sim --test transcript -- --nocapture",
+    "reference": "node tools/export/retired/record.mjs",
     "test": "npm run build && node --test tests/*.test.js",
     "test:rust": "cargo test -j 3",
     "test:all": "npm test && npm run test:rust"

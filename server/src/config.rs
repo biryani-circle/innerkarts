@@ -3,6 +3,7 @@
 //! The variables, their names and their defaults are those of `server/index.js`, so a
 //! deployment that set them for the Node server gets the same game from this one. Three
 //! are new: `STATIC_DIR`, and the pair `MANUAL_CLOCK` and `SEED` that tests use.
+//! `DEBUG_TOOLS` and `RENDER` are those of `server/super.js`.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -39,6 +40,11 @@ pub struct Config {
     pub manual_clock: bool,
     /// `SEED`: with the manual clock, the seed of every match's dice.
     pub seed: Option<u32>,
+    /// `DEBUG_TOOLS`: whether there is a super user, who may take any weapon, put
+    /// enemies on the track and send the bots away. `1` turns the tools on and anything
+    /// else off. Left out, they are on, except on Render (`RENDER` set), where everyone
+    /// plays.
+    pub debug_tools: bool,
 }
 
 /// A setting the server cannot start with.
@@ -65,9 +71,6 @@ impl Config {
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let var = |name: &str| lookup(name).filter(|value| !value.is_empty());
         let number = |name: &str| var(name).map_or(f64::NAN, |value| js_number(&value));
-        // `Number(x) || fallback`: zero and what is not a number give the fallback.
-        let positive =
-            |name: &str, fallback: f64| Some(number(name)).filter(|v| *v > 0.0).unwrap_or(fallback);
         // A count of something. JavaScript would take 2.5 karts a side or -1 captures and
         // play a strange match. Here anything but a whole positive number is the fallback.
         let count = |name: &str, fallback: u32| {
@@ -75,13 +78,19 @@ impl Config {
             let whole = value >= 1.0 && value <= f64::from(u32::MAX) && value.fract() == 0.0;
             if whole { value as u32 } else { fallback }
         };
-        // `seconds()` of server/index.js: zero is a real choice here, such as no overtime.
+        // `seconds()` of server/index.js: zero is a real choice here, such as no overtime
+        // or no time limit.
         let seconds = |name: &str, fallback: f64| {
             Some(number(name)).filter(|v| *v >= 0.0).unwrap_or(fallback)
         };
 
         // PRESET=showdown: long 20-capture matches with bots off unless BOTS=1.
         let showdown = var("PRESET").as_deref() == Some("showdown");
+        // Never on Render, where everyone plays. DEBUG_TOOLS=1 or 0 overrides that.
+        let debug_tools = match var("DEBUG_TOOLS") {
+            Some(value) => value == "1",
+            None => var("RENDER").is_none(),
+        };
         let room = GameConfig {
             items: var("ITEMS").map(|list| weapons(&list)).unwrap_or_default(),
             countdown_seconds: seconds("COUNTDOWN_SECONDS", 3.0),
@@ -89,12 +98,14 @@ impl Config {
             flag_return_seconds: seconds("FLAG_RETURN_SECONDS", 20.0),
             super_password: var("SUPER_PASSWORD")
                 .unwrap_or_else(|| GameConfig::DEFAULT_SUPER_PASSWORD.to_owned()),
+            debug_tools,
             ..GameConfig::default()
         };
         let quick = GameConfig {
             team_size: count("TEAM_SIZE", 4),
-            cap_limit: count("CAPTURE_LIMIT", if showdown { 20 } else { 3 }),
-            match_seconds: positive("MATCH_SECONDS", if showdown { 900.0 } else { 480.0 }),
+            cap_limit: count("CAPTURE_LIMIT", if showdown { 20 } else { 10 }),
+            // 0 is no time limit.
+            match_seconds: seconds("MATCH_SECONDS", if showdown { 900.0 } else { 0.0 }),
             bots: var("BOTS").map_or(!showdown, |value| value != "0"),
             ..room.clone()
         }
@@ -122,6 +133,7 @@ impl Config {
             room,
             manual_clock,
             seed,
+            debug_tools,
         })
     }
 }
@@ -220,9 +232,11 @@ mod tests {
         let quick = &config.quick;
         assert_eq!(
             (quick.team_size, quick.cap_limit, quick.match_seconds),
-            (4, 3, 480.0)
+            (4, 10, 0.0)
         );
         assert!(quick.bots && quick.bot_count.is_none() && quick.items.is_empty());
+        assert!(!quick.random && quick.bot_styles.is_empty());
+        assert!(config.debug_tools && quick.debug_tools && config.room.debug_tools);
         assert_eq!(quick.bot_level.red, Level::Normal);
         assert_eq!(
             (
@@ -287,10 +301,15 @@ mod tests {
             .quick;
             assert_eq!(
                 (quick.team_size, quick.cap_limit, quick.match_seconds),
-                (4, 3, 480.0),
+                (4, 10, 0.0),
                 "{bad}"
             );
         }
+        let timed = config(&[("MATCH_SECONDS", "300")]).quick;
+        assert_eq!(timed.match_seconds, 300.0);
+        let unlimited = config(&[("PRESET", "showdown"), ("MATCH_SECONDS", "0")]).quick;
+        assert_eq!(unlimited.match_seconds, 0.0, "0 is no time limit");
+        assert_eq!(config(&[("MATCH_SECONDS", "-5")]).quick.match_seconds, 0.0);
         assert_eq!(config(&[("TEAM_SIZE", " 6 ")]).quick.team_size, 6);
     }
 
@@ -316,6 +335,23 @@ mod tests {
         let unknown = super::tests::config(&[("BOT_LEVEL", "godlike")]);
         assert_eq!(unknown.quick.bot_level.red, Level::Normal);
         assert_eq!(config.room.super_password, "s3cret");
+    }
+
+    #[test]
+    fn the_debug_tools_are_off_on_render_unless_asked_for() {
+        assert!(config(&[]).debug_tools);
+        let render = config(&[("RENDER", "true")]);
+        assert!(!render.debug_tools && !render.quick.debug_tools && !render.room.debug_tools);
+        assert!(config(&[("RENDER", "true"), ("DEBUG_TOOLS", "1")]).debug_tools);
+        assert!(!config(&[("DEBUG_TOOLS", "0")]).debug_tools);
+        assert!(
+            !config(&[("DEBUG_TOOLS", "yes")]).debug_tools,
+            "only 1 is on"
+        );
+        assert!(
+            config(&[("DEBUG_TOOLS", "")]).debug_tools,
+            "empty is not set"
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // A match as bots see it, written down: what server/bots.js reads of a Game, as plain rows.
 // brains.mjs records a real match this way and bots.mjs stages frozen ones.
-// sim/tests/support/stage.rs reads the same rows.
+// sim/tests/bots_stage/mod.rs reads the same rows.
 //
 //   d  drivers that are new or changed, each
 //      [id, team, alive, hp, weapon, running, charging, carrying, cdUntil, shieldUntil,
@@ -10,10 +10,12 @@
 //   s  the score            m  [phase, matchMs, startT]
 //   b  the loot boxes, a 1 for each that is active
 //   x  shots in flight, each [id, team, stuck, x, z, vx, vz]
-//   n, g, a  mines, sentries and airstrikes, each [team, x, z]
+//   n, g  mines and sentries, each [team, x, z]
+//   a, h  airstrikes, and burning ground and pools of ice, each [team, x, z, radius]
 // Teams are 0 for red and 1 for blue. Nobody is 0 and nothing is null.
 import { newKart } from '../../../shared/physics.js';
 import { boxSpots } from '../../../shared/map.js';
+import { fireRadius } from '../../../shared/weapons.js';
 
 const TEAMS = ['red', 'blue'];
 const bit = (v) => (v ? 1 : 0);
@@ -32,7 +34,9 @@ export function worldRows(game) {
     m: [game.phase, game.matchMs, game.startT],
     b: game.boxes.map((b) => bit(b.active)).join(''),
     x: game.projectiles.map((r) => [r.id, TEAMS.indexOf(r.team), bit(r.stuck), r.x, r.z, r.vx, r.vz]),
-    n: hazards(game.mines), g: hazards(game.sentries), a: hazards(game.strikes),
+    n: hazards(game.mines), g: hazards(game.sentries),
+    a: game.strikes.map((s) => [TEAMS.indexOf(s.team), s.x, s.z, s.radius]),
+    h: game.fires.map((f) => [TEAMS.indexOf(f.team), f.x, f.z, fireRadius(f)]),
   };
 }
 
@@ -52,7 +56,7 @@ export function withChance(seed, fn) {
 // Something server/bots.js takes for a Game: the rows of a situation, with a brain for
 // every bot hired in the order of the rows, as Game.balanceBots hires them.
 export function staged(scene, { BotBrain, TeamPlan, pickStyle }, level) {
-  const game = { players: new Map(), flags: {}, score: {}, plans: {}, projectiles: [], mines: [], sentries: [], strikes: [],
+  const game = { players: new Map(), flags: {}, score: {}, plans: {}, projectiles: [], mines: [], sentries: [], strikes: [], fires: [],
     boxes: boxSpots.map((b) => ({ ...b, active: true })), phase: scene.m[0], matchMs: scene.m[1], startT: scene.m[2] };
   TEAMS.forEach((t, i) => {
     const [state, carrier, x, y, z] = scene.f[i];

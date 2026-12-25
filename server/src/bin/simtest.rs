@@ -6,9 +6,10 @@
 //! ```
 //!
 //! `RED` and `BLUE` set each team's bot level, `ARENA` the arena, and `SEED` the dice and
-//! the clock: the same seed plays the same match every time, and for its first minutes the
-//! match `SEED=<seed> node server/simtest.js` played on the JavaScript server. How long a
-//! tick took to work out goes to standard error, so the report itself stays comparable.
+//! the clock: the same seed plays the same match every time. `RANDOMIZER=1` turns the
+//! Randomizer on, so every pickup is a mix, and `ITEMS` names the weapons the loot boxes
+//! hold, between commas. How long a tick took to work out goes to standard error, so the
+//! report itself stays comparable.
 
 use std::env;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -17,6 +18,7 @@ use innerkarts_sim::arena::Arena;
 use innerkarts_sim::game::{ConnId, Game, GameConfig};
 use innerkarts_sim::net::net;
 use innerkarts_sim::rng::Rng;
+use innerkarts_sim::rules::{Weapon, rules};
 use innerkarts_sim::setup::Level;
 use innerkarts_sim::team::PerTeam;
 use serde_json::Value;
@@ -71,6 +73,16 @@ fn level(variable: &str) -> Level {
         .unwrap_or_default()
 }
 
+/// `ITEMS`: the weapons the loot boxes hold, by name. Names nobody knows are left out,
+/// and none at all means every weapon.
+fn items(list: &str) -> Vec<Weapon> {
+    let known = &rules().weapons.weapon_list;
+    list.split(',')
+        .filter_map(|name| known.iter().find(|weapon| weapon.name() == name.trim()))
+        .copied()
+        .collect()
+}
+
 fn main() {
     let seconds = env::args()
         .nth(1)
@@ -100,6 +112,8 @@ fn main() {
         cap_limit: 99,
         match_seconds: 99999.0,
         always_run: true,
+        random: env::var("RANDOMIZER").is_ok_and(|value| value == "1"),
+        items: items(&env::var("ITEMS").unwrap_or_default()),
         bot_level: PerTeam {
             red: level("RED"),
             blue: level("BLUE"),
@@ -133,7 +147,8 @@ fn main() {
                     "kill" => kills.count(name("how")),
                     "flag" => flags.count(name("a")),
                     "shoot" => shots.count(name("w")),
-                    effect @ ("freeze" | "shatter" | "stick") => effects.count(effect),
+                    effect @ ("freeze" | "shatter" | "stick" | "ignite" | "slam" | "cold"
+                    | "trip" | "strike" | "deploy" | "punch" | "slash") => effects.count(effect),
                     _ => {}
                 }
             }
@@ -143,7 +158,8 @@ fn main() {
 
     let lab = game.lab();
     let score = lab.score();
-    println!("Simulated {seconds}s of 4v4 bots on {}", arena.name);
+    let mixed = if lab.random() { ", Randomizer on" } else { "" };
+    println!("Simulated {seconds}s of 4v4 bots on {}{mixed}", arena.name);
     println!(
         "Score {}",
         object([

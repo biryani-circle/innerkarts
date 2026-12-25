@@ -11,6 +11,8 @@
 
 use serde_json::{Map, Value};
 
+use super::player::{DummyKind, MixAsked};
+use crate::mixes::mix_of;
 use crate::rules::Weapon;
 use crate::setup::{is_js_space, is_super_name, is_super_name_json, js_string};
 use crate::team::Team;
@@ -50,9 +52,20 @@ pub(super) enum Inbound {
     Give {
         /// The weapon, if it names one.
         weapon: Option<Weapon>,
+        /// The mix asked for with it (`x`).
+        mix: MixAsked,
         /// The last drive command sent before it.
         after: Option<f64>,
     },
+    /// `dummy`: the super user puts an enemy in front of their kart.
+    Dummy {
+        /// Its kind (`k`): `still` when left out, nothing for a name that is no kind.
+        kind: Option<DummyKind>,
+        /// The last drive command sent before it.
+        after: Option<f64>,
+    },
+    /// `bots`: the super user sends every bot away, or lets them back in.
+    Bots,
     /// `reset`: put me back on the track.
     Reset,
 }
@@ -104,6 +117,9 @@ pub(super) struct Fire {
     pub seen: Option<f64>,
     /// How far behind the sender draws the other karts, in milliseconds (`b`).
     pub view: Option<f64>,
+    /// With a release: how long the sender's own browser says the button was held, in
+    /// seconds (`h`).
+    pub held: Option<f64>,
 }
 
 /// Reads one message. Nothing for text that is not JSON, JSON that is not an object, or a
@@ -131,6 +147,7 @@ pub(super) fn parse(text: &str) -> Option<Inbound> {
             after: safe_integer(&m, "i"),
             seen: number(&m, "v"),
             view: number(&m, "b"),
+            held: number(&m, "h"),
         }),
         "ping" => Inbound::Ping { c: number(&m, "c") },
         "ram" => Inbound::Ram {
@@ -141,13 +158,40 @@ pub(super) fn parse(text: &str) -> Option<Inbound> {
                 .filter(|i| i.fract() == 0.0 && *i >= 0.0 && *i < usize::MAX as f64)
                 .map(|i| i as usize),
         },
-        "give" => Inbound::Give {
-            weapon: m
+        "give" => {
+            let weapon: Option<Weapon> = m
                 .get("w")
                 .filter(|w| w.is_string())
-                .and_then(|w| serde_json::from_value(w.clone()).ok()),
+                .and_then(|w| serde_json::from_value(w.clone()).ok());
+            // `x === undefined ? undefined : mixOf(w, x)`: anything sent, `null` too, asks
+            // for that mix or for none.
+            let mix = match m.get("x") {
+                None => MixAsked::Loot,
+                Some(key) => MixAsked::This(
+                    weapon
+                        .zip(key.as_str())
+                        .and_then(|(weapon, key)| mix_of(weapon, key)),
+                ),
+            };
+            Inbound::Give {
+                weapon,
+                mix,
+                after: safe_integer(&m, "i"),
+            }
+        }
+        "dummy" => Inbound::Dummy {
+            kind: match m.get("k") {
+                None => Some(DummyKind::Still),
+                Some(kind) => match kind.as_str() {
+                    Some("still") => Some(DummyKind::Still),
+                    Some("drive") => Some(DummyKind::Drive),
+                    Some("chase") => Some(DummyKind::Chase),
+                    _ => None,
+                },
+            },
             after: safe_integer(&m, "i"),
         },
+        "bots" => Inbound::Bots,
         "reset" => Inbound::Reset,
         _ => return None,
     })
@@ -310,9 +354,37 @@ mod tests {
             parse(r#"{"t":"give","w":"nuke","i":3}"#),
             Some(Inbound::Give {
                 weapon: None,
+                mix: MixAsked::Loot,
                 after: Some(3.0)
             })
         );
+        let Some(Inbound::Give { weapon, mix, .. }) =
+            parse(r#"{"t":"give","w":"heavy","x":"scatter"}"#)
+        else {
+            panic!("a give");
+        };
+        assert_eq!(weapon, Some(Weapon::Heavy));
+        assert_eq!(mix, MixAsked::This(mix_of(Weapon::Heavy, "scatter")));
+        assert!(mix != MixAsked::This(None));
+        let Some(Inbound::Give { mix, .. }) = parse(r#"{"t":"give","w":"heavy","x":null}"#) else {
+            panic!("a give");
+        };
+        assert_eq!(mix, MixAsked::This(None));
+        assert_eq!(
+            parse(r#"{"t":"dummy","i":2}"#),
+            Some(Inbound::Dummy {
+                kind: Some(DummyKind::Still),
+                after: Some(2.0)
+            })
+        );
+        assert_eq!(
+            parse(r#"{"t":"dummy","k":"toString"}"#),
+            Some(Inbound::Dummy {
+                kind: None,
+                after: None
+            })
+        );
+        assert_eq!(parse(r#"{"t":"bots"}"#), Some(Inbound::Bots));
     }
 
     #[test]

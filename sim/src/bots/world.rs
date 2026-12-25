@@ -148,7 +148,21 @@ pub struct Hazard {
     pub z: f64,
 }
 
-placed!(Flag => Point, LootBox => Point, Shot, Hazard);
+/// Ground to keep off: the circle an Airstrike falls in (an entry of `game.strikes`), or
+/// burning ground and a pool of ice (an entry of `game.fires`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zone {
+    /// `.team`: the side that made it.
+    pub team: Team,
+    /// `.x`.
+    pub x: f64,
+    /// `.z`.
+    pub z: f64,
+    /// How far it reaches from its middle: `strike.radius`, or `fireRadius(fire)`.
+    pub radius: f64,
+}
+
+placed!(Flag => Point, LootBox => Point, Shot, Hazard, Zone);
 
 /// The match, as far as bots look at it. The game implements this and hands it to
 /// [`super::Bots`].
@@ -195,6 +209,32 @@ pub trait World {
 
     /// `game.strikes`: the Airstrikes that are marked or falling.
     fn strikes(&self) -> impl Iterator<Item = Hazard>;
+
+    /// `game.strikes` again, each with its own reach. The Randomizer calls small ones.
+    /// A world that does not say has them all at full size.
+    fn strike_zones(&self) -> impl Iterator<Item = Zone> {
+        let radius = crate::rules::rules().weapons.strike.radius;
+        self.strikes().map(move |strike| Zone {
+            team: strike.team,
+            x: strike.x,
+            z: strike.z,
+            radius,
+        })
+    }
+
+    /// `game.fires`: burning ground and pools of ice. None in a world that has no word
+    /// for them.
+    fn fires(&self) -> impl Iterator<Item = Zone> {
+        std::iter::empty()
+    }
+
+    /// `p.dummy`: whether a driver is an enemy that a super user put on the track to try
+    /// things on. It takes no part in a team's plans. Nobody is, in a world that does not
+    /// say.
+    fn is_dummy(&self, id: DriverId) -> bool {
+        let _ = id;
+        false
+    }
 }
 
 /// What a bot asks the game to do. The game does it at once, before the next bot thinks.

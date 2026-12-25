@@ -1,5 +1,5 @@
-//! Whole matches: `innerkarts_sim::bots` plays again what the bots of `server/bots.js`
-//! did in a recorded JavaScript match, call by call, in both arenas.
+//! Whole matches: `innerkarts_sim::bots` plays again what the bots of the Node server
+//! (`server/bots.js`) did in a recorded match, call by call, in both arenas.
 //!
 //! The recording (`tools/export/retired/brains.mjs`) is a log of every call the game made
 //! into its bots: each brain that was created, each respawn, each team plan and each
@@ -7,6 +7,14 @@
 //! a [`Stage`] stands in for the game. It shows the bots the recorded match, and a
 //! [`Bots`] is asked the same things in the same order with the same dice. Brains carry
 //! what they know from think to think, so one wrong decision shows in everything after it.
+//!
+//! The Node server is no longer in this tree: the recorder takes its last version out of
+//! git and plays it on the `shared/` of this tree (`npm run reference`). That server ticks
+//! 30 times a second and its bots think on every tick, where the Rust game ticks 128 times
+//! and lets them think on every fourth. A brain is told the time and how much of it has
+//! passed, so the match is replayed at the rate it was played at, which the recording
+//! names. `tools/export/retired/README.md` says what to do when the bots here are meant
+//! to part from that server's.
 //!
 //! Held to the JavaScript **exactly**: every random number drawn (how many, and so which),
 //! every job and lane, every purpose down to the numbers in it, whom a bot chases, and
@@ -31,7 +39,6 @@ use std::time::{Duration, Instant};
 use bots_stage::{Changes, KartRow, Stage};
 use innerkarts_sim::arena::Arena;
 use innerkarts_sim::bots::{Act, Bots, Nav, World};
-use innerkarts_sim::net::net;
 use innerkarts_sim::rng::Rng;
 use innerkarts_sim::setup::Level;
 use innerkarts_sim::team::{PerTeam, Team};
@@ -57,10 +64,18 @@ enum What {
     Think,
 }
 
-/// `[what, who, tick, draws, world, karts]`
-type Call = (What, u32, u32, u64, Option<Changes>, Vec<KartRow>);
-/// `[t0, seed, red level, blue level]`
-type Started = (f64, u32, Level, Level);
+/// `[what, who, tick, draws, world, karts, dt]`
+type Call = (
+    What,
+    u32,
+    u32,
+    u64,
+    Option<Changes>,
+    Vec<KartRow>,
+    Option<f64>,
+);
+/// `[t0, seed, red level, blue level, tick in milliseconds]`
+type Started = (f64, u32, Level, Level, f64);
 /// `[style, lane, nerve]`
 type Enlisted = (String, Option<String>, f64);
 /// `[draws after, [[bot, job, lane], ...]]`
@@ -97,6 +112,8 @@ struct Replay<'a> {
     /// The random numbers drawn so far, by the bots or by the game around them.
     drawn: u64,
     t0: f64,
+    /// The length of a tick of the server that was recorded, which is not this one's.
+    tick_ms: f64,
     /// The last tick each team has planned on.
     planned: PerTeam<u32>,
     covered: Covered,
@@ -106,7 +123,7 @@ struct Replay<'a> {
 
 impl Replay<'_> {
     fn now(&self, tick: u32) -> f64 {
-        self.t0 + f64::from(tick) * net().tick_ms
+        self.t0 + f64::from(tick) * self.tick_ms
     }
 
     fn lane_name(&self, id: u32) -> Option<String> {
@@ -210,9 +227,9 @@ impl Replay<'_> {
         self.covered.plans += 1;
     }
 
-    fn think(&mut self, id: u32, tick: u32, label: &str, want: &Value) {
+    fn think(&mut self, id: u32, tick: u32, dt: f64, label: &str, want: &Value) {
         let (draws, throttle, steer, act, job, purpose, chase): Thought = read(want);
-        let (now, dt) = (self.now(tick), net().bot_step);
+        let now = self.now(tick);
         let held = self.stage.driver(id).and_then(|me| me.weapon);
         let began = Instant::now();
         let thought = self.drawing(|replay| {
@@ -277,7 +294,7 @@ fn replay(arena: &Arena, golden: &Golden) -> Covered {
     let log = golden.rows::<Call, Value>("match");
     let ((what, ..), started) = &log[0];
     assert_eq!(*what, What::Start, "the log begins with the start");
-    let (t0, seed, red, blue): Started = read(started);
+    let (t0, seed, red, blue, tick_ms): Started = read(started);
     let mut replay = Replay {
         arena,
         nav: Nav::of(arena),
@@ -286,11 +303,13 @@ fn replay(arena: &Arena, golden: &Golden) -> Covered {
         rng: Rng::from_seed(seed),
         drawn: 0,
         t0,
+        tick_ms,
         planned: PerTeam { red: 0, blue: 0 },
         covered: Covered::default(),
         different: Vec::new(),
     };
-    for (row, ((what, who, tick, draws, world, karts), want)) in log.iter().enumerate().skip(1) {
+    for (row, ((what, who, tick, draws, world, karts, dt), want)) in log.iter().enumerate().skip(1)
+    {
         let label = format!("row {row}, tick {tick}, {what:?} {who}");
         // Red plans before blue and both before anyone thinks, each seeing the match as it
         // was then: before what this row says has changed.
@@ -312,7 +331,10 @@ fn replay(arena: &Arena, golden: &Golden) -> Covered {
             What::Enlist => replay.enlist(*who, &label, want),
             What::Reset => replay.reset(*who, &label, want),
             What::Plan => replay.plan(Team::ALL[*who as usize], *tick, &label, want),
-            What::Think => replay.think(*who, *tick, &label, want),
+            What::Think => {
+                let dt = dt.expect("a think says how long it is since the last");
+                replay.think(*who, *tick, dt, &label, want);
+            }
         }
         // What follows a wrong decision is wrong too: the first few say what happened.
         if replay.different.len() >= 6 {
@@ -354,7 +376,9 @@ fn the_bots_play_the_recorded_matches_again() {
         let covered = replay(arena, golden);
         report(arena, &covered);
         assert!(covered.thinks > 1000 && covered.plans > 10);
-        assert!(!covered.acts.is_empty(), "nobody fired");
+        let fired = covered.acts.keys().any(|act| act != "giveup");
+        assert!(fired, "nobody fired");
+        assert!(covered.jobs.len() >= 3, "the bots all do the same");
     });
 }
 

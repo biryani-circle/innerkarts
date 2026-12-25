@@ -7,6 +7,7 @@
 //! * `driving`: commands, queues, the clock, who is in the match, flags and loot.
 //! * `weapons`: each weapon against a kart, and running karts over.
 //! * `blasts`: explosions, Lob-Grenukes, the Airstrike and where throws land.
+//! * `lobs`: the Lob Sentry's bounce, the Lob-Grenuke's two circles and the Airstrike's zone.
 //! * `slash`: the Sonic Slash.
 //! * `shared`: the short tests of `shared/*.js` alone whose functions the server has too.
 //!
@@ -33,6 +34,10 @@ mod support;
 mod blasts;
 #[path = "game_multiplayer/driving.rs"]
 mod driving;
+#[path = "game_multiplayer/lobs.rs"]
+mod lobs;
+#[path = "game_multiplayer/newrules.rs"]
+mod newrules;
 #[path = "game_multiplayer/shared.rs"]
 mod shared;
 #[path = "game_multiplayer/slash.rs"]
@@ -93,7 +98,7 @@ fn places(arena: &Arena, count: usize) -> Vec<Kart> {
         }
         let mut k = Kart::new(x, y, z, yaw);
         for _ in 0..steps_in(0.5) {
-            step_kart(arena, &mut k, Input::STILL, net().step);
+            step_kart(arena, &mut k, Input::STILL, net().step, None);
         }
         if k.y < -5.0 || !k.grounded {
             continue;
@@ -274,7 +279,7 @@ impl Duel {
     /// `game.press(p)`.
     fn press(&mut self, seat: Seat) {
         let now = self.now();
-        self.table.lab().press(seat.id, 0.0, false, now);
+        self.table.lab().press(seat.id, 0.0, now);
         self.table.pump();
     }
 

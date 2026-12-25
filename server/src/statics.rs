@@ -52,12 +52,23 @@ pub struct Statics {
     arena: String,
     /// Whether bots play in the quick match.
     bots_enabled: bool,
+    /// Whether the super user's tools are on. The page is told with `data-debug`.
+    debug_tools: bool,
 }
 
 impl Statics {
     /// Serves from the directory that holds `public/`, `shared/` and
     /// `node_modules/three/build/`.
-    pub fn new(root: &Path, build: String, arena: &str, bots_enabled: bool) -> Self {
+    ///
+    /// `debug_tools` marks the page for the super user's tools, as the `data-debug`
+    /// attribute of its `<html>`.
+    pub fn new(
+        root: &Path,
+        build: String,
+        arena: &str,
+        bots_enabled: bool,
+        debug_tools: bool,
+    ) -> Self {
         Statics {
             mounts: [
                 ("/shared/", root.join("shared")),
@@ -68,6 +79,7 @@ impl Statics {
             build,
             arena: arena.to_owned(),
             bots_enabled,
+            debug_tools,
         }
     }
 
@@ -126,6 +138,9 @@ impl Statics {
     fn rewrite_index(&self, html: &str) -> String {
         let build = read_build(&self.shared).unwrap_or_else(|_| self.build.clone());
         let mut html = html.replacen("data-build=\"\"", &format!("data-build=\"{build}\""), 1);
+        if self.debug_tools {
+            html = html.replacen("<html ", "<html data-debug ", 1);
+        }
         if self.arena == "stormspire" {
             html = html
                 .replacen("data-arena=\"showdown\"", "data-arena=\"stormspire\"", 1)
@@ -264,7 +279,13 @@ mod tests {
         dir.write("node_modules/three/build/three.module.js", "three");
         dir.write("secret.txt", "outside every mount");
         dir.write("public-old/main.js", "next to public");
-        let statics = Statics::new(dir.path(), "startup00000".to_owned(), "showdown", true);
+        let statics = Statics::new(
+            dir.path(),
+            "startup00000".to_owned(),
+            "showdown",
+            true,
+            false,
+        );
         (dir, statics)
     }
 
@@ -420,14 +441,30 @@ mod tests {
     #[test]
     fn the_page_names_the_arena_and_says_when_bots_are_off() {
         let (dir, _) = site();
-        let page =
-            body(Statics::new(dir.path(), String::new(), "stormspire", false).find("/", None));
+        let page = body(
+            Statics::new(dir.path(), String::new(), "stormspire", false, true).find("/", None),
+        );
+        assert!(
+            page.starts_with("<html data-debug data-build="),
+            "marked for the super user's tools"
+        );
         assert!(page.contains("data-arena=\"stormspire\""));
         assert!(page.contains("<p>Stormspire Isles arena</p><p>Bots are off.</p>"));
 
         fs::remove_dir_all(dir.path().join("shared")).unwrap();
         let page = body(
-            Statics::new(dir.path(), "startup00000".to_owned(), "showdown", true).find("/", None),
+            Statics::new(
+                dir.path(),
+                "startup00000".to_owned(),
+                "showdown",
+                true,
+                false,
+            )
+            .find("/", None),
+        );
+        assert!(
+            !page.contains("data-debug"),
+            "no tools where everyone plays"
         );
         assert!(
             page.contains("data-build=\"startup00000\""),

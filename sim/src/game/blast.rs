@@ -2,12 +2,13 @@
 
 use super::Game;
 use super::events::{Cause, Event};
+use super::lagcomp::At;
 use super::shots::Shot;
-use super::sight::{around_edge, los};
+use super::sight::{STOREY, around_edge, los, stuck_sees};
 use crate::js;
 use crate::rules::{Blast, rules};
 use crate::solid::KART_RADIUS;
-use crate::surfaces::{Pose, body_dist2};
+use crate::surfaces::body_dist2;
 use crate::team::Team;
 use crate::weapons::blast_damage;
 
@@ -15,16 +16,39 @@ use crate::weapons::blast_damage;
 /// half at the edge.
 const FULL_KICK: f64 = 2.5;
 
+/// How tall a kart is for a blast that is a true sphere, from its wheels to the driver's
+/// head (`KART_HEIGHT` of `server/game.js`).
+const KART_HEIGHT: f64 = 2.2;
+
 /// `v || 1`: a length to divide by, never zero.
 fn or_one(v: f64) -> f64 {
     if v == 0.0 || v.is_nan() { 1.0 } else { v }
 }
 
+/// How far a kart at `k` is from a blast at `p`, along the ground and in height:
+/// `blastReach`. A round blast is a true sphere around `p`, measured to the nearest point
+/// of the whole kart, from its wheels to the driver's head.
+pub(super) fn blast_reach(spec: &Blast, [x, y, z]: [f64; 3], k: At) -> [f64; 2] {
+    let up = y - k.y;
+    let gap = if spec.from_body {
+        js::max(0.0, body_dist2(k.pose(), x, z).sqrt() - KART_RADIUS)
+    } else {
+        js::hypot(k.x - x, k.z - z)
+    };
+    let rise = if spec.round {
+        js::max(0.0, js::max(-up, up - KART_HEIGHT))
+    } else {
+        (up - 0.6).abs()
+    };
+    [gap, rise / spec.tall.map_or(1.0, or_one)]
+}
+
 impl Game {
     /// A blast of `spec` at `at`, by the driver with id `owner` of `team`: `explode`.
     ///
-    /// `target` is the slot of a kart that was hit directly, and takes the full damage
-    /// whatever is in the way. `shot` is the projectile that went off, so browsers that
+    /// `targets` are the slots of the karts that were hit directly, and take the full
+    /// damage whatever is in the way: one for most shots, and everyone a Lob-Grenuke
+    /// landed next to. `shot` is the projectile that went off, so browsers that
     /// already drew the blast skip it. A blast that wrecks (`spec.wreck`) sets off the
     /// wrecks it leaves, and those can set off more.
     #[allow(clippy::too_many_arguments)]
@@ -35,11 +59,11 @@ impl Game {
         team: Team,
         spec: &Blast,
         how: Cause,
-        target: Option<usize>,
+        targets: &[usize],
         shot: Option<&Shot>,
         now: f64,
     ) {
-        let [x, y, z] = at;
+        let [x, _, z] = at;
         let radius = spec.blast;
         if !spec.silent {
             self.events.push(Event::Explode {
@@ -56,20 +80,22 @@ impl Game {
             }
             let (id, k) = (victim.id, &victim.kart);
             let (ex, ey, ez) = (k.x, k.y + 0.6, k.z);
-            let (dx, dy, dz) = (ex - x, ey - y, ez - z);
-            let gap = if spec.from_body {
-                js::max(0.0, body_dist2(Pose::from(k), x, z).sqrt() - KART_RADIUS)
-            } else {
-                js::hypot(dx, dz)
-            };
-            let rise = dy.abs() / spec.tall.map_or(1.0, or_one);
+            let (dx, dz) = (ex - x, ez - z);
+            let [gap, rise] = blast_reach(spec, at, At::from(k));
             let mut d = js::hypot(gap, rise);
-            let direct = target == Some(e);
-            if !direct && d <= radius && !los(self.arena, at, [ex, ey, ez]) {
+            let direct = targets.contains(&e);
+            let sees = || {
+                if spec.round {
+                    stuck_sees(self.arena, at, [k.x, k.y, k.z])
+                } else {
+                    los(self.arena, at, [ex, ey, ez])
+                }
+            };
+            if !direct && d <= radius && !sees() {
                 // A tall blast climbs the wall it hit and spills over the edge, or down
                 // it. The bend costs reach.
                 if spec.tall.is_none_or(|tall| tall == 0.0)
-                    || !around_edge(self.arena, at, [ex, ey, ez])
+                    || !around_edge(self.arena, at, [ex, ey, ez], STOREY)
                 {
                     continue;
                 }
@@ -104,7 +130,7 @@ impl Game {
                 let k = &wreck.kart;
                 let at = [k.x, k.y + 0.6, k.z];
                 let chain = &rules().weapons.wreck;
-                self.explode(at, owner, team, chain, how, None, None, now);
+                self.explode(at, owner, team, chain, how, &[], None, now);
             }
         }
     }

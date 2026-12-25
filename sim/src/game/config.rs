@@ -1,7 +1,7 @@
 //! The choices a match is created with.
 
 use crate::rules::Weapon;
-use crate::setup::Level;
+use crate::setup::{BotKind, Level};
 use crate::team::PerTeam;
 
 /// What `new Game({...})` takes in `server/game.js`, and two things the JavaScript reads
@@ -15,7 +15,8 @@ pub struct GameConfig {
     pub team_size: u32,
     /// Captures that win the match (`capLimit`).
     pub cap_limit: u32,
-    /// Length of a match before overtime (`matchSeconds`).
+    /// Length of a match before overtime, or 0 for a match without a time limit
+    /// (`matchSeconds`).
     pub match_seconds: f64,
     /// Whether bots play at all (`bots`).
     pub bots: bool,
@@ -26,8 +27,12 @@ pub struct GameConfig {
     /// both teams or one per team). Whoever reads a name from outside turns one it does
     /// not know into [`Level::Normal`], as `BOT_LEVELS[name] || BOT_LEVELS.normal` does.
     pub bot_level: PerTeam<Level>,
+    /// The kinds of bots that may join. Empty means all of them (`botStyles`).
+    pub bot_styles: Vec<BotKind>,
     /// The weapons loot boxes may hold. Empty means all of them (`items`).
     pub items: Vec<Weapon>,
+    /// The Randomizer: every pickup gets a mix (`random`).
+    pub random: bool,
     /// Seconds between the first driver arriving and the start (`countdownSeconds`).
     pub countdown_seconds: f64,
     /// Longest overtime. Zero means none (`overtimeSeconds`).
@@ -41,6 +46,9 @@ pub struct GameConfig {
     pub build: String,
     /// What the super user has to enter (`SUPER_PASSWORD`, see `server/super.js`).
     pub super_password: String,
+    /// Whether anyone can be the super user at all (`DEBUG_TOOLS` of `server/super.js`).
+    /// Off where everyone plays.
+    pub debug_tools: bool,
 }
 
 impl GameConfig {
@@ -61,21 +69,24 @@ impl Default for GameConfig {
     fn default() -> Self {
         GameConfig {
             team_size: 4,
-            cap_limit: 3,
-            match_seconds: 480.0,
+            cap_limit: 10,
+            match_seconds: 0.0,
             bots: true,
             bot_count: None,
             bot_level: PerTeam {
                 red: Level::Normal,
                 blue: Level::Normal,
             },
+            bot_styles: Vec::new(),
             items: Vec::new(),
+            random: false,
             countdown_seconds: 0.0,
             overtime_seconds: 120.0,
             flag_return_seconds: 20.0,
             always_run: false,
             build: String::new(),
             super_password: Self::DEFAULT_SUPER_PASSWORD.to_owned(),
+            debug_tools: true,
         }
     }
 }

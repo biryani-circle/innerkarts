@@ -7,24 +7,44 @@
 
 use super::Game;
 use super::events::{Cause, Event};
+use super::lagcomp::At;
 use super::messages::Fire;
-use super::player::{Action, Charge, Ram};
+use super::mixed::Unleashed;
+use super::player::{Action, By, Charge, MixAsked, Ram};
 use super::roster::RESPAWN_MS;
+use super::shots::shake_off;
 use super::sight::los;
+use super::traps::{StrikeCall, StrikeOver};
 use crate::arena::kill_y;
 use crate::js;
+use crate::mixes::{Hit, Mix, MixTrail, roll_mix};
 use crate::net::net;
 use crate::physics::{freeze_kart, knock_kart};
 use crate::rules::{Family, ProjKind, Weapon, rules};
+use crate::solid::KART_RADIUS;
 use crate::surfaces::{Pose, bodies_touch, body_dist2};
 use crate::team::Team;
-use crate::weapons::{charge_power, lob_launch, orbit_ball, slash_hits, slash_kart, volley_power};
+use crate::weapons::{
+    ball_launch, charge_power, lob_launch, orbit_ball, slash_hits, slash_kart, volley_power,
+};
 
 /// Damage this recent earns credit for a wreck (`ASSIST_MS`).
 const ASSIST_MS: f64 = 6000.0;
 /// A claim of having run someone over counts if the star or the spikes were active this
 /// recently.
 const RAM_CLAIM_MS: f64 = 350.0;
+/// The driver's own word on how long a throw was held is taken unless it is further than
+/// this from what the server measured, in seconds. The time between two messages wobbles.
+const HELD_TRUST: f64 = 0.2;
+/// A katana driver who comes out this soon after a Spiky drove onto the exit dies with it,
+/// in ms.
+const EXIT_MS: f64 = 50.0;
+/// The first of a carpet of airstrikes falls after this long, and each further one this
+/// much later, in ms.
+const CARPET_DELAY_MS: f64 = 500.0;
+const CARPET_GAP_MS: f64 = 300.0;
+/// What a star or a Spiky leaves behind lies this far behind the middle of the kart.
+const TRAIL_BEHIND: f64 = 3.0;
 
 /// A gun that picks its own target: a Machine Gun on a kart, or a Lob Sentry.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,15 +86,15 @@ impl Game {
             js::max(0.0, js::min(weapons.max_catch_up_ms, now - v))
         });
         if m.press {
-            self.press(slot, m.seq, m.seen.is_some(), now);
+            self.press(slot, m.seq, now);
         } else {
-            self.release(slot, m.cancel, now);
+            self.release(slot, m.cancel, m.held, now);
         }
     }
 
     /// The super user takes a weapon: `give`. Counted even when nothing is given, so the
-    /// browser knows its request was dealt with.
-    pub(super) fn give(&mut self, slot: usize, weapon: Option<Weapon>, now: f64) {
+    /// browser knows its request was dealt with. `mix` is the mix asked for with it.
+    pub(super) fn give(&mut self, slot: usize, weapon: Option<Weapon>, mix: MixAsked, now: f64) {
         let p = &mut self.players[slot];
         p.gives += 1;
         let able = p.alive && p.carrying.is_none() && p.frozen_until <= now;
@@ -82,16 +102,37 @@ impl Game {
             return;
         };
         self.cancel_actions(slot);
-        self.give_weapon(slot, weapon, now);
+        match mix {
+            MixAsked::Loot => self.give_loot(slot, weapon, now),
+            MixAsked::This(mix) => self.give_weapon(slot, weapon, mix, now),
+        }
     }
 
-    /// Hands a kart a pickup: `giveWeapon`.
-    pub(super) fn give_weapon(&mut self, slot: usize, weapon: Weapon, now: f64) {
+    /// Hands a kart a pickup as a loot box does: with a mix drawn for it when the
+    /// Randomizer is on. `giveWeapon` without a mix named.
+    pub(super) fn give_loot(&mut self, slot: usize, weapon: Weapon, now: f64) {
+        let mix = (self.config.random).then(|| roll_mix(weapon, &mut self.rng));
+        self.give_weapon(slot, weapon, mix, now);
+    }
+
+    /// Hands a kart a pickup, with this mix or none: `giveWeapon`.
+    pub(super) fn give_weapon(
+        &mut self,
+        slot: usize,
+        weapon: Weapon,
+        mix: Option<&'static Mix>,
+        now: f64,
+    ) {
         let p = &mut self.players[slot];
         p.kart.orbit_t = 0.0;
         p.kart.star_t = 0.0;
         p.weapon = Some(weapon);
+        p.mix = mix;
         p.ammo = rules().weapons.spec(weapon).count;
+        if let Some(times) = mix.and_then(|mix| mix.times).filter(|times| *times != 0) {
+            p.ammo = times;
+        }
+        p.cuts = 0;
         p.pickup_id += 1;
         p.charge = None;
         p.action = None;
@@ -104,6 +145,7 @@ impl Game {
         p.kart.orbit_t = 0.0;
         p.kart.star_t = 0.0;
         p.weapon = None;
+        p.mix = None;
         p.ammo = 0;
         p.charge = None;
         p.action = None;
@@ -112,6 +154,7 @@ impl Game {
     /// Whatever the kart was doing stops, and it thaws: `cancelActions`.
     pub(super) fn cancel_actions(&mut self, slot: usize) {
         let p = &mut self.players[slot];
+        p.glove = None;
         p.kart.orbit_t = 0.0;
         p.kart.star_t = 0.0;
         p.charge = None;
@@ -130,7 +173,7 @@ impl Game {
         }
     }
 
-    fn can_use(&self, slot: usize, now: f64) -> bool {
+    pub(super) fn can_use(&self, slot: usize, now: f64) -> bool {
         let p = &self.players[slot];
         p.alive
             && p.carrying.is_none()
@@ -153,9 +196,8 @@ impl Game {
     }
 
     /// The button went down: `press`. `seq` tags the projectiles, so the shooter's
-    /// browser can match them to the ones it drew. `timed`: the browser also releases a
-    /// throw at full charge by itself.
-    pub(super) fn press(&mut self, slot: usize, seq: f64, timed: bool, now: f64) {
+    /// browser can match them to the ones it drew.
+    pub(super) fn press(&mut self, slot: usize, seq: f64, now: f64) {
         if !self.can_use(slot, now) {
             self.refuse(slot, Some(seq));
             return;
@@ -168,13 +210,13 @@ impl Game {
         let Some(weapon) = p.weapon else {
             return;
         };
+        // The mix of what it fires, also once the weapon is spent.
+        let mix = p.mix;
+        p.using = mix;
         let spec = rules().weapons.spec(weapon);
         match spec.family {
             Family::Lob => {
-                p.charge = Some(Charge {
-                    t0: now - p.lag,
-                    timed,
-                });
+                p.charge = Some(Charge { t0: now - p.lag });
                 let player = p.id;
                 self.events.push(Event::Charge { player });
             }
@@ -185,7 +227,8 @@ impl Game {
                 } else {
                     now
                 };
-                p.action = Some(Action::new(weapon, t0, now));
+                p.action = Some(Action::new(weapon, t0, now, mix));
+                p.met.clear();
                 if weapon == Weapon::Shield {
                     p.shield_until = now + f64::from(spec.count) * 1000.0;
                     p.kart.star_t = f64::from(spec.count);
@@ -197,12 +240,27 @@ impl Game {
             }
             Family::Shot => match weapon {
                 Weapon::Decoy => {
-                    self.drop_trap(slot, now, true);
+                    let open = mix.and_then(|mix| mix.open);
+                    self.drop_trap(slot, now, true, None, open, now);
                     self.spend(slot);
                 }
+                Weapon::Powerpunch => {
+                    self.spend(slot);
+                    self.punch(slot, now);
+                }
                 Weapon::Slash => {
+                    let cuts = p.cuts + 1;
                     self.spend(slot);
                     self.slash(slot, now);
+                    let times = mix.and_then(|mix| mix.times).unwrap_or(1);
+                    if times > cuts && self.players[slot].alive {
+                        // A new pickup as far as the browser is concerned.
+                        self.give_weapon(slot, weapon, mix, now);
+                        let p = &mut self.players[slot];
+                        p.cuts = cuts;
+                        p.ammo = times - cuts;
+                        p.cd_until = p.away_until;
+                    }
                 }
                 _ => {
                     self.shoot_event(slot, weapon);
@@ -212,14 +270,16 @@ impl Game {
                         Weapon::Frost => ProjKind::Frost,
                         _ => ProjKind::Rocket,
                     };
-                    self.spawn_shots(slot, kind, now);
+                    self.spawn_shots(slot, kind, false, now);
                 }
             },
         }
     }
 
-    /// The button came up: `release`.
-    pub(super) fn release(&mut self, slot: usize, cancel: bool, now: f64) {
+    /// The button came up: `release`. `held` is how long the driver's own browser says
+    /// it was down, in seconds. It is used unless it is far off, since the time between
+    /// two messages wobbles.
+    pub(super) fn release(&mut self, slot: usize, cancel: bool, held: Option<f64>, now: f64) {
         let p = &mut self.players[slot];
         let Some(charge) = p.charge else {
             // Ice or a flag ended the aiming first.
@@ -233,8 +293,9 @@ impl Game {
             p.charge = None;
             return;
         }
-        let held_s = js::max(0.0, now - p.lag - charge.t0) / 1000.0;
-        self.throw_lob(slot, held_s, now);
+        let own = js::max(0.0, now - p.lag - charge.t0) / 1000.0;
+        let held = held.filter(|held| (held - own).abs() < HELD_TRUST);
+        self.throw_lob(slot, held.unwrap_or(own), now);
     }
 
     /// Throws what was being aimed, after `held_s` seconds of holding: `throwLob`.
@@ -245,23 +306,67 @@ impl Game {
             return;
         };
         let power = charge_power(held_s, weapon);
+        let using = p.using;
+        if let Some(carpet) = using.and_then(|mix| mix.carpet).filter(|n| *n != 0) {
+            // A carpet of airstrikes along the aimed line, from the near end to the far
+            // one, without anything being thrown.
+            self.shoot_event(slot, Weapon::Airstrike);
+            self.spend(slot);
+            for i in 0..carpet {
+                let p = &self.players[slot];
+                let ball = f64::from(carpet - 1 - i);
+                let s = lob_launch(&p.kart, volley_power(power, ball), Weapon::Cannon);
+                let call = StrikeCall {
+                    at: [
+                        s.flight.x + s.flight.vx * s.time,
+                        p.kart.y,
+                        s.flight.z + s.flight.vz * s.time,
+                    ],
+                    vx: s.flight.vx,
+                    vz: s.flight.vz,
+                    owner: p.id,
+                    team: p.team,
+                    fx: None,
+                };
+                let over = StrikeOver {
+                    delay_ms: Some(CARPET_DELAY_MS + f64::from(i) * CARPET_GAP_MS),
+                    ..StrikeOver::small()
+                };
+                self.call_strike(call, over, now);
+            }
+            return;
+        }
         if weapon == Weapon::Cannon {
             let volley = self.next_volley;
             self.next_volley += 1;
             self.players[slot].action = Some(Action {
                 power,
                 volley: Some(volley),
-                ..Action::new(weapon, now, now)
+                ..Action::new(weapon, now, now, using)
             });
             return;
         }
         self.shoot_event(slot, weapon);
-        let lob = lob_launch(&self.players[slot].kart, power);
+        let p = &self.players[slot];
+        let lob = lob_launch(&p.kart, power, weapon);
+        if weapon == Weapon::Airstrike {
+            // Everyone is warned about the zone before the first rocket falls.
+            let strike = &rules().weapons.strike;
+            let lands = js::round(now - p.lag + lob.time * 1000.0);
+            self.events.push(Event::Zone {
+                player: p.id,
+                team: p.team,
+                x: lob.flight.x + lob.flight.vx * lob.time,
+                z: lob.flight.z + lob.flight.vz * lob.time,
+                until: lands + strike.delay_ms + strike.ms,
+            });
+        }
         self.spend(slot);
         let (kind, life) = match weapon {
             Weapon::Sentry => (ProjKind::Sentry, None),
-            // The flare is gone when it is back at the height it was thrown from.
+            // The call is through when it is back at the height it was made from.
             Weapon::Airstrike => (ProjKind::Airstrike, Some(lob.time)),
+            Weapon::Molotov => (ProjKind::Molotov, None),
             _ => (ProjKind::Sticky, None),
         };
         self.spawn_shot(slot, kind, lob.flight, None, lob.arm, life, now);
@@ -274,6 +379,8 @@ impl Game {
         let p = &mut self.players[slot];
         let path = slash_kart(self.arena, &mut p.kart);
         p.away_until = now + weapons.slash.away_ms; // nothing touches it until it is back
+        // And spikes lose to the blade for a moment longer.
+        p.blade_until = p.away_until + weapons.slash.guard_ms;
         let (id, team) = (p.id, p.team);
         let last = path.points.len() - 1;
         let sketch = path.points.iter().enumerate();
@@ -289,13 +396,31 @@ impl Game {
             if !victim.alive || victim.team == team {
                 continue;
             }
-            let cut = self
-                .poses(e, slot, now)
-                .any(|o| slash_hits(self.arena, &path, o.pose(), o.y));
-            if cut {
+            let spiky = victim.acts(Weapon::Orbit);
+            let poses = self.poses(e, slot, now);
+            if poses.any(|o| slash_hits(self.arena, &path, o.pose(), o.y)) {
                 self.damage(e, weapons.max_hp, id, Cause::Slash, now);
             }
+            // As the driver saw it: whoever comes out on top of a Spiky dies with it.
+            let (p, victim) = (&self.players[slot], &self.players[e]);
+            if spiky && !victim.alive && p.alive && on_top(At::from(&p.kart), poses.last()) {
+                self.impale(slot, e, now);
+            }
         }
+        // Shots that were already on their way have lost the kart.
+        let p = &self.players[slot];
+        for shot in &mut self.shots {
+            shake_off(p, shot, now);
+        }
+    }
+
+    /// Whoever comes out on top of a Spiky dies with it: `impale`.
+    fn impale(&mut self, slot: usize, spiky: usize, now: f64) {
+        let p = &mut self.players[slot];
+        p.away_until = 0.0;
+        p.blade_until = 0.0;
+        let by = self.players[spiky].id;
+        self.damage(slot, rules().weapons.max_hp, by, Cause::Orbit, now);
     }
 
     // ---------- weapons that take time ----------
@@ -305,31 +430,28 @@ impl Game {
         let weapons = &rules().weapons;
         let seq = &weapons.seq;
         for slot in 0..self.players.len() {
-            let p = &self.players[slot];
-            // A throw at full charge leaves by itself. A browser that times its own
-            // release is given the longest catch-up to do so first.
-            let cap = p.weapon.and_then(|w| weapons.spec(w).auto_at);
-            if let (Some(charge), Some(cap)) = (p.charge, cap.filter(|cap| *cap != 0.0)) {
-                let grace = if charge.timed {
-                    weapons.max_catch_up_ms + 100.0
-                } else {
-                    0.0
-                };
-                if now - charge.t0 >= cap * 1000.0 + grace {
-                    self.throw_lob(slot, cap, now);
-                }
+            if self.players[slot].glove.is_some() {
+                self.update_glove(slot, now);
             }
             let Some(action) = self.players[slot].action else {
                 continue;
             };
+            let mix = action.mix;
             let count = weapons.spec(action.weapon).count;
             match action.weapon {
                 Weapon::Burst => {
                     // Heading is sampled for each volley, so turning while it runs sprays
                     // the shots.
+                    // A mix fires only the middle shot of each volley, as boxing gloves.
+                    let single = mix.is_some_and(|mix| mix.single);
+                    let named = if single {
+                        Weapon::Powerpunch
+                    } else {
+                        Weapon::Burst
+                    };
                     while self.round_due(slot, count, seq.burst_gap, now).is_some() {
-                        self.spawn_shots(slot, ProjKind::Bullet, now);
-                        self.shoot_event(slot, Weapon::Burst);
+                        self.spawn_shots(slot, ProjKind::Bullet, single, now);
+                        self.shoot_event(slot, named);
                     }
                     self.count_down(slot, count);
                 }
@@ -351,7 +473,9 @@ impl Game {
                             at: [k.x, k.y + 1.7, k.z],
                         };
                         let fired = f64::from(rounds - action.done);
-                        let rest = self.fire_at(gun, action.rest, fired, Cause::Minigun, now);
+                        let seared = mix.map(|mix| (mix, slot));
+                        let rest =
+                            self.fire_at(gun, action.rest, fired, Cause::Minigun, seared, now);
                         if let Some(action) = &mut self.players[slot].action {
                             action.rest = rest;
                         }
@@ -366,8 +490,9 @@ impl Game {
                     }
                 }
                 Weapon::Mine => {
+                    let drop = mix.and_then(|mix| mix.drop);
                     while let Some(due) = self.round_due(slot, count, seq.mine_gap, now) {
-                        self.drop_trap(slot, due, false);
+                        self.drop_trap(slot, due, false, drop, None, now);
                     }
                     self.count_down(slot, count);
                 }
@@ -377,7 +502,7 @@ impl Game {
                     p.ammo = js::max(0.0, ((end - now) / 1000.0).ceil()) as u32;
                     if now >= end {
                         self.spend(slot);
-                    } else {
+                    } else if mix.is_none_or(|mix| mix.touch.is_none()) {
                         p.ram = Some(Ram {
                             how: if action.weapon == Weapon::Orbit {
                                 Cause::Orbit
@@ -390,6 +515,29 @@ impl Game {
                     if action.weapon == Weapon::Orbit && self.players[slot].action.is_some() {
                         self.orbit_contacts(slot, now - action.t0, now);
                     }
+                    // What a mixed star leaves behind while it lasts.
+                    let trail = mix.and_then(|mix| mix.trail.zip(mix.gap));
+                    let p = &mut self.players[slot];
+                    if let (Some((trail, gap)), Some(running)) = (trail, &mut p.action) {
+                        if now >= running.next {
+                            running.next = now + gap;
+                            let k = &p.kart;
+                            let at = [
+                                k.x - js::sin(k.yaw) * TRAIL_BEHIND,
+                                k.y + 0.3,
+                                k.z - js::cos(k.yaw) * TRAIL_BEHIND,
+                            ];
+                            let by = By {
+                                owner: p.id,
+                                team: p.team,
+                            };
+                            let fx = match trail {
+                                MixTrail::Fire => Hit::Fire,
+                                MixTrail::Lay => Hit::Lay,
+                            };
+                            self.unleash(fx, at, by, Unleashed::default(), now);
+                        }
+                    }
                 }
                 Weapon::Cannon => {
                     let balls = seq.cannon_balls;
@@ -397,20 +545,19 @@ impl Game {
                         // `round_due` has counted this ball already.
                         let ball = self.players[slot]
                             .action
-                            .map_or(0.0, |action| f64::from(action.done) - 1.0);
+                            .map_or(0, |action| action.done.saturating_sub(1));
                         self.shoot_event(slot, Weapon::Cannon);
-                        let power = volley_power(action.power, ball);
-                        let lob = lob_launch(&self.players[slot].kart, power);
+                        // A mix fires Lob-Grenukes, which fly their own arc.
+                        let fires = mix.and_then(|mix| mix.fires);
+                        let kind = match fires {
+                            Some(Weapon::Sticky) => ProjKind::Sticky,
+                            _ => ProjKind::Shell,
+                        };
+                        let thrown = fires.unwrap_or(Weapon::Cannon);
+                        let k = &self.players[slot].kart;
+                        let lob = ball_launch(k, action.power, ball, thrown);
                         let volley = action.volley;
-                        self.spawn_shot(
-                            slot,
-                            ProjKind::Shell,
-                            lob.flight,
-                            volley,
-                            lob.arm,
-                            None,
-                            now,
-                        );
+                        self.spawn_shot(slot, kind, lob.flight, volley, lob.arm, None, now);
                     }
                     let done = self.players[slot].action.map(|action| action.done);
                     if done == Some(balls) {
@@ -473,8 +620,16 @@ impl Game {
                 if !reached || !los(self.arena, centre, [ek.x, ek.y + 0.8, ek.z]) {
                     continue;
                 }
+                // The balls of a mixed Spiky go off instead, each once.
+                if self.players[slot].acting_mix().is_some() {
+                    self.touch_off(slot, e, Some(i), now);
+                    continue;
+                }
                 let (clash, enemy_id) = (enemy.acts(Weapon::Orbit), enemy.id);
                 self.damage(e, weapons.max_hp, id, Cause::Orbit, now);
+                if !self.players[slot].alive {
+                    return; // cut by a katana
+                }
                 if clash {
                     self.damage(slot, weapons.max_hp, enemy_id, Cause::Orbit, now);
                     return;
@@ -483,46 +638,69 @@ impl Game {
         }
     }
 
+    /// The slot of the closest enemy of `team` in view of a gun at `at`, no further than
+    /// `range`: `gunTarget`.
+    pub(super) fn gun_target(
+        &self,
+        team: Team,
+        at: [f64; 3],
+        range: f64,
+        now: f64,
+    ) -> Option<usize> {
+        let mut best = None;
+        let mut best_d = range;
+        for (slot, e) in self.players.iter().enumerate() {
+            if !e.alive || e.team == team || e.away_until > now {
+                continue;
+            }
+            let chest = [e.kart.x, e.kart.y + 0.9, e.kart.z];
+            let d = js::hypot3(chest[0] - at[0], chest[1] - at[1], chest[2] - at[2]);
+            if d > best_d || !los(self.arena, at, chest) {
+                continue;
+            }
+            best = Some(slot);
+            best_d = d;
+        }
+        best
+    }
+
     /// A gun fires `rounds` at the closest enemy in view, in any direction: `fireAt`.
     /// `rest` is the part of a health point its earlier rounds left over. Returns what is
     /// left over now.
+    ///
+    /// `mix` is the mix of a Machine Gun and the slot of its gunner: its rounds do less
+    /// damage and something else besides.
     pub(super) fn fire_at(
         &mut self,
         gun: Muzzle,
         rest: f64,
         rounds: f64,
         how: Cause,
+        mix: Option<(&'static Mix, usize)>,
         now: f64,
     ) -> f64 {
-        let spec = &rules().weapons.gun;
-        let mut best = None;
-        let mut best_d = spec.range;
-        for (slot, e) in self.players.iter().enumerate() {
-            if !e.alive || e.team == gun.team || e.away_until > now {
-                continue;
-            }
-            let chest = [e.kart.x, e.kart.y + 0.9, e.kart.z];
-            let d = js::hypot3(
-                chest[0] - gun.at[0],
-                chest[1] - gun.at[1],
-                chest[2] - gun.at[2],
-            );
-            if d > best_d || !los(self.arena, gun.at, chest) {
-                continue;
-            }
-            best = Some((slot, e.id, chest));
-            best_d = d;
-        }
-        let Some((slot, victim, chest)) = best else {
+        let weapons = &rules().weapons;
+        let (range, full) = if how == Cause::Sentry {
+            (weapons.sentry.range, weapons.sentry.power)
+        } else {
+            (weapons.gun.range, weapons.gun.power)
+        };
+        let power = full * mix.and_then(|(mix, _)| mix.power).unwrap_or(1.0);
+        let Some(slot) = self.gun_target(gun.team, gun.at, range, now) else {
             return rest;
         };
+        let e = &self.players[slot];
         self.events.push(Event::Tracer {
             gun: gun.id,
-            victim,
+            victim: e.id,
             from: gun.at,
-            to: chest,
+            to: [e.kart.x, e.kart.y + 0.9, e.kart.z],
+            mix: mix.and_then(|(mix, _)| mix.gun),
         });
-        let due = rest + rounds * spec.power;
+        if let Some((mix, gunner)) = mix {
+            self.sear(gunner, slot, mix, rounds, now);
+        }
+        let due = rest + rounds * power;
         if due >= 100.0 {
             self.damage(slot, (due / 100.0).floor(), gun.owner, how, now);
         }
@@ -535,10 +713,30 @@ impl Game {
     /// 0 for nobody.
     pub(super) fn damage(&mut self, slot: usize, amount: f64, attacker: u32, how: Cause, now: f64) {
         let max_hp = rules().weapons.max_hp;
-        let t = &mut self.players[slot];
-        if !t.alive || t.shield_until > now || t.away_until > now {
+        let t = &self.players[slot];
+        if !t.alive || t.shield_until > now || t.away_until > now || self.leaving(slot, now) {
             return;
         }
+        if how == Cause::Orbit && t.blade_until > now {
+            // Spikes lose to the blade of a Sonic Slash that has just come out.
+            let Some(spiky) = self.slot_of(attacker) else {
+                return;
+            };
+            let other = &self.players[spiky];
+            if !other.acts(Weapon::Orbit) {
+                return;
+            }
+            // It drove onto the exit while the blade was away.
+            let both =
+                now - t.away_until < EXIT_MS && on_top(At::from(&t.kart), At::from(&other.kart));
+            let id = t.id;
+            self.damage(spiky, max_hp, id, Cause::Slash, now);
+            if both && !self.players[spiky].alive {
+                self.impale(slot, spiky, now);
+            }
+            return;
+        }
+        let t = &mut self.players[slot];
         let mut amount = amount;
         if let Some(action) = t.action.as_mut().filter(|a| a.weapon == Weapon::Orbit) {
             if amount < max_hp {
@@ -629,7 +827,9 @@ impl Game {
     /// Freezes a kart for `ms`: `freeze`.
     pub(super) fn freeze(&mut self, slot: usize, ms: f64, now: f64) {
         let t = &mut self.players[slot];
-        if !t.alive || t.shield_until > now || t.away_until > now {
+        // Another hit does not freeze it for longer.
+        let safe = t.shield_until > now || t.away_until > now || t.frozen_until > now;
+        if !t.alive || safe {
             return;
         }
         t.frozen_until = now + ms;
@@ -639,7 +839,11 @@ impl Game {
         if t.acts(Weapon::Orbit) {
             self.spend(slot); // ice knocks the spikes off
         }
-        self.events.push(Event::Freeze { victim });
+        let usual = rules().weapons.projectile(ProjKind::Frost).freeze;
+        self.events.push(Event::Freeze {
+            victim,
+            ms: Some(ms).filter(|ms| Some(*ms) != usual),
+        });
         self.tell_frozen(slot, ms);
     }
 
@@ -695,13 +899,18 @@ impl Game {
 
     /// The kart in slot `t` is run over by the one in slot `by`: `runOver`.
     fn run_over(&mut self, t: usize, by: usize, how: Cause, now: f64) {
+        let touches = |mix: &'static Mix| mix.touch.is_some();
+        if how == Cause::Orbit && self.players[by].acting_mix().is_some_and(touches) {
+            self.touch_off(by, t, None, now);
+            return;
+        }
         if how == Cause::Ram {
             let victim = &mut self.players[t];
             victim.frozen_until = 0.0;
             victim.kart.ice_t = 0.0;
             let k = &victim.kart;
             let shatter = Event::Shatter {
-                victim: victim.id,
+                victim: Some(victim.id),
                 at: [k.x, k.y, k.z],
             };
             self.tell_frozen(t, 0.0);
@@ -714,6 +923,7 @@ impl Game {
     /// Lethal contact, resolved before ordinary kart separation: `updateContacts`. A star
     /// or spikes wreck whoever they touch, and anyone wrecks a frozen kart.
     pub(super) fn update_contacts(&mut self, now: f64) {
+        let all_balls = (1_u32 << rules().weapons.seq.orbit_balls) - 1;
         for t in 0..self.players.len() {
             let victim = &self.players[t];
             if !victim.alive || victim.shield_until > now || victim.away_until > now {
@@ -726,7 +936,11 @@ impl Game {
                 }
                 let star = enemy.acts(Weapon::Shield) && enemy.shield_until > now;
                 // Spikes reach past the bodywork, but nobody slips in between them either.
-                let spiky = enemy.acts(Weapon::Orbit) && !victim.acts(Weapon::Orbit);
+                // A mixed Spiky whose balls have all gone off is harmless, and its balls
+                // leave a frozen kart to be run over.
+                let spent = (enemy.action.filter(|action| action.mix.is_some()))
+                    .is_some_and(|action| action.used == all_balls || victim.frozen_until > now);
+                let spiky = enemy.acts(Weapon::Orbit) && !victim.acts(Weapon::Orbit) && !spent;
                 if !star && !spiky && victim.frozen_until <= now {
                     continue;
                 }
@@ -752,6 +966,12 @@ impl Game {
             }
         }
     }
+}
+
+/// Does a katana driver at `k` come out right on top of the kart at `o`? More than
+/// touching: well inside it. `onTop`.
+fn on_top(k: At, o: At) -> bool {
+    (k.y - o.y).abs() < 1.6 && bodies_touch(k.pose(), o.pose(), -KART_RADIUS)
 }
 
 /// The body of a kart where it once was.

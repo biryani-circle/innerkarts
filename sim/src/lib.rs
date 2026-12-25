@@ -17,6 +17,7 @@ pub mod game;
 pub mod garage;
 pub mod js;
 pub mod kart;
+pub mod mixes;
 pub mod net;
 pub mod physics;
 pub mod rng;

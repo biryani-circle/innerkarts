@@ -13,7 +13,7 @@ const { BOT_LEVELS, BOT_STYLES, LANES } = bots;
 const TEAMS = ['red', 'blue'];
 const JOBS = ['attack', 'defend', 'escort', 'return', 'hunt', 'kill', 'camp'];
 const LEVEL_FIELDS = ['think', 'react', 'aim', 'pace', 'slew', 'lead', 'dodge', 'box', 'sight', 'plan'];
-const LOBS = ['sticky', 'cannon', 'sentry', 'airstrike'];
+const LOBS = ['sticky', 'cannon', 'sentry', 'airstrike', 'molotov'];
 const any = (rng, n) => Math.floor(rng.random() * n);
 // Somewhere a kart may stand, and somewhere else within `far` of it at any height nearby.
 const from = (rng) => place(rng);

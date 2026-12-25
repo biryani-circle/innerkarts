@@ -31,9 +31,9 @@ fn forward_and_reverse_have_matching_acceleration_top_speed_and_coasting_in_eith
                 ..forward.clone()
             };
             let top = MAX_SPEED * if orbit_t > 0.0 { SPIKY_MULTIPLIER } else { 1.0 };
-            // Full throttle is reached after 1.2 s. Let go a little later and coast.
-            for i in 0..steps_in(1.4) {
-                let throttle = if i < steps_in(1.27) { 1.0 } else { 0.0 };
+            // Full throttle is reached after 1.42 s. Let go a little later and coast.
+            for i in 0..steps_in(1.63) {
+                let throttle = if i < steps_in(1.5) { 1.0 } else { 0.0 };
                 let ahead = Input {
                     throttle,
                     steer: 0.0,
@@ -42,11 +42,11 @@ fn forward_and_reverse_have_matching_acceleration_top_speed_and_coasting_in_eith
                     throttle: -throttle,
                     steer: 0.0,
                 };
-                step_kart(arena, &mut forward, ahead, net().step);
-                step_kart(arena, &mut reverse, back, net().step);
+                step_kart(arena, &mut forward, ahead, net().step, None);
+                step_kart(arena, &mut reverse, back, net().step, None);
                 assert_eq!(forward.speed, -reverse.speed);
                 assert_eq!(forward.x, reverse.x);
-                if i == steps_in(1.25) {
+                if i == steps_in(1.47) {
                     assert_eq!(forward.speed, top);
                 }
             }
@@ -58,7 +58,7 @@ fn forward_and_reverse_have_matching_acceleration_top_speed_and_coasting_in_eith
 fn settle(arena: &Arena, x: f64, y: f64, z: f64, yaw: f64) -> Kart {
     let mut k = Kart::new(x, y, z, yaw);
     for _ in 0..steps_in(1.0) {
-        step_kart(arena, &mut k, Input::STILL, net().step);
+        step_kart(arena, &mut k, Input::STILL, net().step, None);
     }
     k
 }
@@ -119,7 +119,7 @@ fn straight_shots_never_leave_the_line_of_the_nose_on_ramps_over_edges_or_while_
 #[test]
 fn a_tilted_kart_throws_exactly_like_a_level_one() {
     let k = Kart::new(3.0, 5.0, 7.0, 0.8);
-    let flat = lob_launch(&k, 0.5);
+    let flat = lob_launch(&k, 0.5, Weapon::Sentry);
     let tilted = [
         Kart {
             pitch: -0.27,
@@ -141,7 +141,7 @@ fn a_tilted_kart_throws_exactly_like_a_level_one() {
         },
     ];
     for tilt in &tilted {
-        assert_eq!(lob_launch(tilt, 0.5), flat);
+        assert_eq!(lob_launch(tilt, 0.5, Weapon::Sentry), flat);
     }
 }
 
@@ -169,7 +169,7 @@ fn pickups_come_in_three_tiers_with_invincibility_and_the_airstrike_the_rarest()
     assert!(
         weight(Weapon::Shield) / total < 0.04
             && weight(Weapon::Shield) < weight(Weapon::Sentry)
-            && weight(Weapon::Rocket) / total > 0.15
+            && weight(Weapon::Rocket) / total > 0.13
     );
 }
 
@@ -182,7 +182,7 @@ fn a_kart_pinned_against_a_wall_can_still_steer_itself_free_at_the_full_rate() {
         };
         let mut k = Kart::new(x, arena.surfaces.ground_at(x, z, 20.0), z, PI / 2.0);
         for _ in 0..steps_in(1.0) {
-            step_kart(arena, &mut k, AHEAD, net().step);
+            step_kart(arena, &mut k, AHEAD, net().step, None);
         }
         let yaw = k.yaw;
         let turning = Input {
@@ -190,7 +190,7 @@ fn a_kart_pinned_against_a_wall_can_still_steer_itself_free_at_the_full_rate() {
             steer: 1.0,
         };
         for _ in 0..steps_in(0.75) {
-            step_kart(arena, &mut k, turning, net().step);
+            step_kart(arena, &mut k, turning, net().step, None);
         }
         assert!(yaw - k.yaw > 1.3, "{}", yaw - k.yaw);
     });

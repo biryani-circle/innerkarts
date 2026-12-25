@@ -16,7 +16,8 @@ use super::seats::{Missed, write_winner};
 use super::wire::Wire;
 use super::{Frame, Game};
 use crate::kart::Kart;
-use crate::rules::Weapon;
+use crate::mixes::{hit_index, mixes_of};
+use crate::rules::{ProjKind, Weapon};
 use crate::team::Team;
 
 /// A connection that falls behind keeps at most about this many events for later. Past
@@ -33,6 +34,8 @@ mod bit {
     pub const SPIKY: u32 = 32;
     pub const AIMING: u32 = 64;
     pub const ACTING: u32 = 128;
+    pub const ALIGHT: u32 = 256;
+    pub const COLD: u32 = 512;
 }
 
 impl Game {
@@ -109,7 +112,12 @@ impl Game {
         w.raw(",\"ph\":").int(self.phase.phase as u8);
         w.raw(",\"w\":");
         write_winner(w, self.phase.winner);
-        w.raw(",\"tl\":").num(self.phase.time_left(now));
+        w.raw(",\"tl\":");
+        // `null` in a match without a time limit.
+        match self.phase.time_left(now) {
+            Some(left) => w.num(left),
+            None => w.null(),
+        };
         w.raw(",\"sc\":").array(|a| {
             a.item().int(self.score.red);
             a.item().int(self.score.blue);
@@ -137,7 +145,8 @@ impl Game {
             w.bit(b.active);
         }
         w.raw("\",\"r\":").array(|rows| {
-            for s in &self.shots {
+            // An Airstrike is called, not thrown: nobody sees its call fly.
+            for s in (self.shots.iter()).filter(|s| s.kind != ProjKind::Airstrike) {
                 rows.item().array(|a| {
                     a.item().int(s.id);
                     a.item().int(s.kind as u8);
@@ -151,7 +160,10 @@ impl Game {
                     a.item().int(s.team.index() as u8);
                     a.item().int(s.owner);
                     a.item().num(s.tag);
-                    a.item().bit(s.arm > 0.0);
+                    // Whether it is armed yet, and what a mixed shot does where it lands,
+                    // so other browsers know that it will not go off the way it looks.
+                    let fx = s.fx.map_or(0, |fx| hit_index(fx) as u32 + 1);
+                    a.item().int(u32::from(s.arm > 0.0) + 2 * fx);
                     // The muzzle, the first time anyone hears of this shot.
                     if let Some([x, y, z]) = s.from {
                         a.item().array(|from| {
@@ -187,12 +199,30 @@ impl Game {
                 });
             }
         });
+        w.raw(",\"h\":").array(|rows| {
+            for f in &self.fires {
+                rows.item().array(|a| {
+                    a.item().int(f.id);
+                    a.item().r2(f.at[0]);
+                    a.item().r2(f.at[1]);
+                    a.item().r2(f.at[2]);
+                    a.item().int(f.team.index() as u8);
+                    a.item().num(f.until);
+                    if f.size.is_some() || f.ice {
+                        a.item().num(f.size.unwrap_or(1.0));
+                        a.item().bit(f.ice);
+                    }
+                });
+            }
+        });
         w.raw(",\"e\":[");
     }
 }
 
 /// One kart's row of `p`: id, position, heading, health, flags, weapon, ammo, seconds to
-/// respawn, pickup id, and how long its spikes have been spinning.
+/// respawn, pickup id, and how long its spikes have been spinning. A kart that holds a
+/// mixed weapon has two more: what the balls of its Spiky do and which are gone (`om`),
+/// and which mix it is, counted from 1 (`mi`).
 fn write_kart_row(w: &mut Wire, p: &Player, now: f64) {
     let k = &p.kart;
     let spikes = p.action.filter(|action| action.weapon == Weapon::Orbit);
@@ -205,6 +235,8 @@ fn write_kart_row(w: &mut Wire, p: &Player, now: f64) {
         (spikes.is_some(), bit::SPIKY),
         (p.charge.is_some(), bit::AIMING),
         (p.action.is_some(), bit::ACTING),
+        (p.burn.is_some_and(|burn| burn.left > 0.0), bit::ALIGHT),
+        (k.cold_t > 0.0, bit::COLD),
     ];
     let flags = flags
         .iter()
@@ -227,6 +259,15 @@ fn write_kart_row(w: &mut Wire, p: &Player, now: f64) {
         a.item().num(respawn_in);
         a.item().int(p.pickup_id);
         a.item().num(spikes.map_or(0.0, |action| now - action.t0));
+        if let (Some(weapon), Some(mix)) = (p.weapon, p.mix) {
+            let balls = spikes.map_or(0, |action| {
+                let touch = mix.touch.map_or(0, |touch| hit_index(touch) as u32 + 1);
+                touch * 32 + action.used
+            });
+            let place = mixes_of(weapon).iter().position(|m| std::ptr::eq(m, mix));
+            a.item().int(balls);
+            a.item().int(place.map_or(0, |place| place as u32 + 1));
+        }
     });
 }
 
@@ -241,6 +282,9 @@ fn write_own(w: &mut Wire, p: &Player, now: f64) {
         write_kart(o.key("kart"), &p.kart);
         o.key("frozen")
             .num(crate::js::max(0.0, p.frozen_until - now));
+        if let Some(mix) = p.mix {
+            o.key("mix").string(&mix.key);
+        }
     });
 }
 
@@ -256,19 +300,29 @@ fn write_kart(w: &mut Wire, k: &Kart) {
         o.key("vz").num(k.vz);
         o.key("speed").num(k.speed);
         o.key("corner").num(k.corner);
+        o.key("bite").num(k.bite);
+        o.key("thrown").num(k.thrown);
         o.key("grounded").boolean(k.grounded);
         o.key("boostT").num(k.boost_t);
         o.key("orbitT").num(k.orbit_t);
         o.key("starT").num(k.star_t);
         o.key("iceT").num(k.ice_t);
+        o.key("coldT").num(k.cold_t);
+        o.key("slideT").num(k.slide_t);
+        o.key("spin").num(k.spin);
         o.key("padCd").num(k.pad_cd);
-        o.key("clearT").num(k.clear_t);
         o.key("pitch").num(k.pitch);
         o.key("roll").num(k.roll);
         o.key("pitchV").num(k.pitch_v);
         o.key("rollV").num(k.roll_v);
         o.key("dip").num(k.dip);
         o.key("hops").int(k.hops);
+        o.key("climb").num(k.climb);
+        o.key("climbY").num(k.climb_y);
+        o.key("climbX").num(k.climb_x);
+        o.key("climbZ").num(k.climb_z);
+        o.key("hop").num(k.hop);
+        o.key("hopY").num(k.hop_y);
     });
 }
 

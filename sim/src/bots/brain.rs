@@ -76,9 +76,10 @@ pub(super) struct Scene<'a, W: World> {
 }
 
 impl<W: World> Scene<'_, W> {
-    /// The brain of a driver, if it is another bot of this bot's team, alive or not.
+    /// The brain of a driver, if it is another bot of this bot's team, alive or not. A
+    /// super user's dummy is no teammate.
     pub fn teammate_bot(&self, m: &Driver) -> Option<&Brain> {
-        (m.id != self.me.id && m.team == self.me.team)
+        (m.id != self.me.id && m.team == self.me.team && !self.world.is_dummy(m.id))
             .then(|| self.others.get(&m.id))
             .flatten()
     }
@@ -114,6 +115,9 @@ pub struct Brain {
     pub(super) deaths_at: u32,
     /// How eagerly this driver picks fights.
     pub(super) nerve: f64,
+    /// The driver a super user's Chaser is after: `owner` of `Chaser` in `server/bots.js`.
+    /// Such a brain sees nobody, dodges nothing and never fires.
+    pub(super) chaser: Option<DriverId>,
 
     // The JavaScript first sets these while driving and never clears them on a respawn.
     /// Whether it stands in its hideout.
@@ -195,6 +199,7 @@ impl Brain {
             kills_at: 0,
             deaths_at: 0,
             nerve: 0.75 + rng.random() * 0.5,
+            chaser: None,
             parked: false,
             shuffle: false,
             careful: false,
@@ -428,7 +433,10 @@ impl Brain {
     /// Patrolling, waiting and parking are standing around on purpose.
     fn wedged<W: World>(&mut self, scene: &Scene<W>) -> bool {
         let (k, now) = (scene.me.kart, scene.now);
-        let idle = matches!(self.purpose, Purpose::Patrol(_) | Purpose::Wait(_)) || self.parked;
+        let idle = matches!(
+            self.purpose,
+            Purpose::Patrol(_) | Purpose::Wait(_) | Purpose::Dog
+        ) || self.parked;
         let here = Stand {
             x: k.x,
             z: k.z,
@@ -452,14 +460,22 @@ impl Brain {
         rng: &mut Rng,
     ) -> Thought {
         let (k, skill) = (scene.me.kart, self.skill);
+        // A Chaser stands still while the driver it is after is wrecked.
+        if let Some(owner) = self.chaser {
+            if !scene.world.driver(owner).is_some_and(|owner| owner.alive) {
+                return Thought::drive(0.0, 0.0);
+            }
+        }
         self.thoughts += 1;
         self.think_in -= dt;
         if self.think_in <= 0.0 {
             self.think_in = skill.think * (0.8 + rng.random() * 0.4);
-            self.look(scene, trails);
+            if self.chaser.is_none() {
+                self.look(scene, trails);
+            }
             self.choose_goal(scene, trails, rng);
         }
-        if skill.dodge != 0.0 {
+        if skill.dodge != 0.0 && self.chaser.is_none() {
             self.watch_shots(scene, rng);
         }
         // Hands are never perfectly steady: drift smoothly around the intended line.
@@ -491,9 +507,10 @@ impl Brain {
             Some(face) => self.park(scene, face),
             None => self.drive(scene, &target, distance, dt),
         };
-        Thought {
-            input,
-            act: self.combat(scene),
-        }
+        let act = match self.chaser {
+            Some(_) => None,
+            None => self.combat(scene),
+        };
+        Thought { input, act }
     }
 }

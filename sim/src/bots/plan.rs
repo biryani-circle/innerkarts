@@ -109,7 +109,7 @@ impl TeamPlan {
         let (team, skill) = (self.team, self.skill);
         let (own, enemy) = (world.flag(team), world.flag(team.other()));
         let alive: Vec<Driver> = (world.drivers())
-            .filter(|p| p.alive && p.team == team)
+            .filter(|p| p.alive && p.team == team && !world.is_dummy(p.id))
             .collect();
         // Flag news is announced to everyone, so a plan can follow it after a short delay.
         let news = Some(News {

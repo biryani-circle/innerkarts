@@ -123,6 +123,7 @@ async fn serve(mut config: Config) -> ExitCode {
         build,
         &config.arena.name,
         quick.bots_enabled(),
+        config.debug_tools,
     );
     print_banner(
         &config,
@@ -136,6 +137,7 @@ async fn serve(mut config: Config) -> ExitCode {
         engine: handle.clone(),
         statics,
         super_password: config.quick.super_password,
+        debug_tools: config.debug_tools,
     });
     tokio::select! {
         never = http::serve(listener, app) => match never {},

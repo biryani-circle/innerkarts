@@ -292,7 +292,8 @@ impl Game {
             } else {
                 p.carrying.is_some()
             };
-            if !p.alive || barred {
+            // A super user's dummy touches no flag.
+            if !p.alive || p.dummy.is_some() || barred {
                 continue;
             }
             if f.dropped_by == p.id && now - f.drop_t < DROP_LOCK_MS {

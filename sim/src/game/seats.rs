@@ -100,6 +100,7 @@ impl Game {
                 o.key("capLimit").int(self.config.cap_limit);
                 if let Some((.., super_user)) = driver {
                     o.key("su").boolean(super_user);
+                    o.key("random").boolean(self.config.random);
                 }
             });
         });
@@ -183,6 +184,47 @@ impl Game {
                     o.key("vx").r2(vx);
                     o.key("vy").r2(vy);
                     o.key("vz").r2(vz);
+                });
+            }),
+        );
+    }
+
+    /// `punch`: the kart was sent flying, so the driver's browser throws its copy too.
+    pub(super) fn tell_punched(&mut self, slot: usize, yaw: f64, spin: f64, power: f64, ramp: f64) {
+        self.tell(
+            slot,
+            frame(|w| {
+                w.object(|o| {
+                    o.key("t").string("punch");
+                    o.key("yaw").num(yaw);
+                    o.key("spin").num(spin);
+                    o.key("power").num(power);
+                    o.key("ramp").num(ramp);
+                });
+            }),
+        );
+    }
+
+    /// `noroom`: there is no place in front of the super user's kart for an enemy.
+    pub(super) fn tell_no_room(&mut self, slot: usize) {
+        self.tell(
+            slot,
+            frame(|w| {
+                w.object(|o| {
+                    o.key("t").string("noroom");
+                });
+            }),
+        );
+    }
+
+    /// `bots`: whether the bots are kicked now, for the super user who asked.
+    pub(super) fn tell_bots_kicked(&mut self, slot: usize, kicked: bool) {
+        self.tell(
+            slot,
+            frame(|w| {
+                w.object(|o| {
+                    o.key("t").string("bots");
+                    o.key("kicked").boolean(kicked);
                 });
             }),
         );

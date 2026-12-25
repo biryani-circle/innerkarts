@@ -26,7 +26,8 @@ pub(super) struct MatchClock {
     staffed_at: f64,
     /// Who won, once it has ended.
     pub winner: Option<Winner>,
-    /// The length of a match before overtime, in ms.
+    /// The length of a match before overtime, in ms. Infinite in a match without a time
+    /// limit.
     pub match_ms: f64,
     overtime_ms: f64,
     /// Without a countdown a match starts at once and never waits for players, for tests
@@ -43,7 +44,11 @@ impl MatchClock {
             start_t: now,
             staffed_at: now,
             winner: None,
-            match_ms: config.match_seconds * 1000.0,
+            // `matchSeconds * 1000 || Infinity`
+            match_ms: match config.match_seconds * 1000.0 {
+                ms if ms == 0.0 || ms.is_nan() => f64::INFINITY,
+                ms => ms,
+            },
             overtime_ms: config.overtime_seconds * 1000.0,
             countdown_ms: config.countdown_seconds * 1000.0,
         };
@@ -93,8 +98,9 @@ impl MatchClock {
         true
     }
 
-    /// Whole seconds left of this stage, for the clock on screen: `timeLeft`.
-    pub fn time_left(&self, now: f64) -> f64 {
+    /// Whole seconds left of this stage, for the clock on screen: `timeLeft`. Nothing in
+    /// a match without a time limit.
+    pub fn time_left(&self, now: f64) -> Option<f64> {
         let total = match self.phase {
             Phase::Waiting => 0.0,
             Phase::Countdown => self.countdown_ms,
@@ -102,16 +108,25 @@ impl MatchClock {
             Phase::Overtime => self.overtime_ms,
             Phase::Ended => RESULTS_MS,
         };
-        js::max(0.0, ((total - (now - self.since)) / 1000.0).ceil())
+        (total != f64::INFINITY)
+            .then(|| js::max(0.0, ((total - (now - self.since)) / 1000.0).ceil()))
     }
 }
 
 impl Game {
     /// Whether both teams have a driver: `staffed`.
+    ///
+    /// A super user who kicked the bots is practising, so the match carries on with an
+    /// empty team. An enemy they spawned is no opponent joining: it must not start a new
+    /// match.
     pub(super) fn staffed(&self) -> bool {
+        if self.bots_kicked != 0 {
+            return true;
+        }
+        let drives = |p: &super::player::Player, team: Team| p.team == team && p.dummy.is_none();
         Team::ALL
             .iter()
-            .all(|team| self.players.iter().any(|p| p.team == *team))
+            .all(|team| self.players.iter().any(|p| drives(p, *team)))
     }
 
     /// Moves the match on before the simulation runs: `advance`.

@@ -102,6 +102,20 @@ export default function surfaces(arena) {
     return k.x === x && k.z === z ? null : [k.x, k.z, k.vx, k.vz, k.speed];
   });
 
+  // Where on its body a kart in or against a piece touches it. [0, 0]: nothing is in its way.
+  rec.record('touchPoint', 'close', 800, (rng) => {
+    const k = kartBeside(rng, () => rng.between(0.4, 3));
+    return [k.x, k.y, k.z, k.yaw];
+  }, (x, y, z, kyaw) => map.touchPoint({ x, y, z, yaw: kyaw }));
+
+  // The way out of a solid for a point inside it, as [x, y, z]. null outside. Only
+  // arithmetic, hence exact.
+  rec.record('wayOut', 'exact', 1000, (rng) => {
+    if (rng.chance(0.3)) { const { x, y, z } = point(rng); return [x, y, z]; }
+    const p = rng.pick(solids);
+    return [rng.between(p.x0 - 0.3, p.x1 + 0.3), rng.between(bottom(p) - 0.3, top(p) + 0.3), rng.between(p.z0 - 0.3, p.z1 + 0.3)];
+  }, (x, y, z) => { const way = map.wayOut(x, y, z); return way && [way.x, way.y, way.z]; });
+
   // Two karts within a few lengths of each other, at any angle.
   const other = (rng) => [rng.between(-6, 6), rng.between(-6, 6), yaw(rng)];
   rec.record('bodyDist2', 'close', 300, (rng) => [rng.between(-200, 200), rng.between(-200, 200), yaw(rng), rng.between(-5, 5), rng.between(-5, 5)],

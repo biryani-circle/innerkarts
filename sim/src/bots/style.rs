@@ -167,21 +167,39 @@ impl Style {
 /// in. Of the styles the team has least of, the first in that order wins, and a coin
 /// decides which of the last two comes first.
 pub fn pick_style(used: &[Style], rng: &mut Rng) -> Style {
+    pick_style_of(used, None, rng)
+}
+
+/// [`pick_style`] among the kinds of bots that may join: `pickStyle(used, allowed)`.
+/// Nothing for `allowed` is all of them.
+///
+/// A list that allows none is the game's to rule out (it reads an empty list as all, as
+/// `botStyles?.length ? botStyles : null` does). Should one get here all the same, the
+/// answer is an all-rounder, where the JavaScript throws.
+pub fn pick_style_of(used: &[Style], allowed: Option<&[Style]>, rng: &mut Rng) -> Style {
     let count = |style: Style| used.iter().filter(|u| **u == style).count();
     let extra = if rng.random() < 0.5 {
         [Style::Camper, Style::Allround]
     } else {
         [Style::Allround, Style::Camper]
     };
-    [Style::Guard, Style::Hunter, extra[0], extra[1]]
-        .into_iter()
-        .fold(Style::Runner, |least, next| {
-            if count(next) < count(least) {
-                next
-            } else {
-                least
-            }
-        })
+    [
+        Style::Runner,
+        Style::Guard,
+        Style::Hunter,
+        extra[0],
+        extra[1],
+    ]
+    .into_iter()
+    .filter(|style| allowed.is_none_or(|allowed| allowed.contains(style)))
+    .reduce(|least, next| {
+        if count(next) < count(least) {
+            next
+        } else {
+            least
+        }
+    })
+    .unwrap_or(Style::Allround)
 }
 
 #[cfg(test)]
@@ -201,6 +219,20 @@ mod tests {
                 assert!(team.contains(&style));
             }
         }
+    }
+
+    #[test]
+    fn only_the_kinds_that_may_join_are_picked() {
+        let mut rng = Rng::from_seed(7);
+        let allowed = [Style::Camper, Style::Guard];
+        let mut team = Vec::new();
+        for _ in 0..6 {
+            team.push(pick_style_of(&team, Some(&allowed), &mut rng));
+        }
+        assert_eq!(team[..2], [Style::Guard, Style::Camper]);
+        assert!(team.iter().all(|style| allowed.contains(style)));
+        assert_eq!(team.iter().filter(|s| **s == Style::Guard).count(), 3);
+        assert_eq!(pick_style_of(&[], Some(&[]), &mut rng), Style::Allround);
     }
 
     #[test]

@@ -52,7 +52,7 @@ impl Game {
             }
             // Debugging: a super user takes any weapon. In line with the shots before it,
             // or it would take the weapon of a shot that is still waiting.
-            Inbound::Give { weapon, after } => {
+            Inbound::Give { weapon, mix, after } => {
                 let p = &mut self.players[slot];
                 if !p.super_user || p.fires.len() >= GIVES_MAX {
                     return;
@@ -60,9 +60,29 @@ impl Game {
                 p.fires.push_back(Queued {
                     until: now + FIRE_WAIT_MS,
                     after,
-                    what: Trigger::Give(weapon),
+                    what: Trigger::Give(weapon, mix),
                 });
                 self.flush_fires(slot, now);
+            }
+            // In line with the drive commands, so it appears where the driver saw the
+            // empty spot.
+            Inbound::Dummy { kind, after } => {
+                let p = &mut self.players[slot];
+                if !p.super_user || p.fires.len() >= GIVES_MAX {
+                    return;
+                }
+                p.fires.push_back(Queued {
+                    until: now + FIRE_WAIT_MS,
+                    after,
+                    what: Trigger::Dummy(kind),
+                });
+                self.flush_fires(slot, now);
+            }
+            Inbound::Bots => {
+                let p = &self.players[slot];
+                if p.super_user {
+                    self.kick_bots(p.id, now);
+                }
             }
             Inbound::Reset => {
                 if self.players[slot].alive && self.phase.live() {
@@ -147,12 +167,15 @@ impl Game {
             // Rounds of the last press still leaving the kart. Another weapon waits for
             // them.
             let rounds_leaving = matches!(p.acting(), Some(Burst | Cannon | Mine));
-            if matches!(m.what, Trigger::Give(_)) && rounds_leaving {
+            if matches!(m.what, Trigger::Give(..)) && rounds_leaving {
                 return;
             }
             self.players[slot].fires.pop_front();
             match m.what {
-                Trigger::Give(weapon) => self.give(slot, weapon, now),
+                Trigger::Give(weapon, mix) => self.give(slot, weapon, mix, now),
+                // The enemy joins behind everyone, and one that makes way for it joined
+                // after this driver: the slot stays this driver's.
+                Trigger::Dummy(kind) => self.spawn_dummy(slot, kind, now),
                 Trigger::Fire(fire) => self.fire(slot, &fire, now),
             }
         }
@@ -174,16 +197,31 @@ impl Game {
         }
         for &(slot, input) in &steering {
             let p = &mut self.players[slot];
-            if p.alive {
-                step_kart(self.arena, &mut p.kart, input, step);
+            if !p.alive {
+                continue;
+            }
+            // A kart in a punch flight is hurt by what it slams into. The physics says how
+            // hard, at most once in a step, and the game takes the health off when the
+            // step is done: where the JavaScript does so in the middle of it, the kart is
+            // at the wall either way.
+            let mut slammed = None;
+            let mut note = |into: f64| slammed = Some(into);
+            let crashed: Option<&mut dyn FnMut(f64)> = match p.flight {
+                Some(_) => Some(&mut note),
+                None => None,
+            };
+            step_kart(self.arena, &mut p.kart, input, step, crashed);
+            if let Some(into) = slammed {
+                self.crash(slot, into, now);
             }
         }
         self.steering = steering;
         // Measure the incoming ram before collision response removes the impact speed.
         if playing {
             self.update_contacts(now);
+            self.update_flights(now);
         }
-        self.bump_karts(step);
+        self.bump_karts();
     }
 
     /// Karts that touch push each other apart: `collideAll`, as [`collide_all`] does it.
@@ -193,7 +231,7 @@ impl Game {
     /// and runs the other over instead.
     ///
     /// [`collide_all`]: crate::physics::collide_all
-    fn bump_karts(&mut self, step: f64) {
+    fn bump_karts(&mut self) {
         let mut stood = std::mem::take(&mut self.stood);
         stood.clear();
         let on_track = |p: &&Player| p.alive;
@@ -206,7 +244,7 @@ impl Game {
                 j != i && (team == other || !(rams || other_rams))
             };
             let others = stood.iter().enumerate().filter(bumps).map(|(_, o)| o.0);
-            collide_karts(self.arena, &mut p.kart, others, step);
+            collide_karts(self.arena, &mut p.kart, others);
         }
         self.stood = stood;
     }

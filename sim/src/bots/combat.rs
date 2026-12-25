@@ -10,7 +10,8 @@ use crate::kart::Kart;
 use crate::rules::{FlagState, ProjKind, Weapon, rules};
 use crate::surfaces::Pose;
 use crate::weapons::{
-    charge_power, charge_time, lob_range, lob_time, slash_hits, slash_path, volley_power,
+    NOSE, charge_full, charge_power, glove_far, lob_range, lob_time, punch_hits, slash_hits,
+    slash_path, volley_power,
 };
 
 use super::brain::{Brain, Scene};
@@ -38,7 +39,7 @@ const fn straight_shot(weapon: Weapon) -> Option<(ProjKind, f64)> {
 /// How long to hold a throw so that it lands roughly `d` units ahead on flat ground, in
 /// milliseconds: `lobHold`. `speed` is the kart's own, which the throw inherits.
 pub fn lob_hold(d: f64, speed: f64, weapon: Weapon) -> f64 {
-    let charge = charge_time(weapon);
+    let charge = charge_full(weapon);
     let (mut best, mut err) = (0.0, f64::INFINITY);
     let mut p = 0.0;
     while p <= 1.001 {
@@ -49,11 +50,11 @@ pub fn lob_hold(d: f64, speed: f64, weapon: Weapon) -> f64 {
         } else {
             full
         };
-        let e = (lob_range(power) + speed * (charge * p + lob_time(power)) - d).abs();
+        let e = (lob_range(power) + speed * (charge * p + lob_time(power, weapon)) - d).abs();
         if e < err {
             (err, best) = (e, p);
         }
-        p += 0.025;
+        p += 0.01;
     }
     best * charge * 1000.0
 }
@@ -187,6 +188,10 @@ impl Brain {
                     && d <= rules().weapons.slash.range
                     && self.slash_pays(scene, aim.kart)
             }),
+            Weapon::Powerpunch => aim.as_ref().is_some_and(|aim| {
+                let (arena, e) = (scene.nav.arena(), aim.kart);
+                open && steady && punch_hits(arena, k, Pose::from(e), e.y, NOSE, glove_far())
+            }),
             Weapon::Minigun => open && d < rules().weapons.gun.range * 0.8,
             Weapon::Orbit | Weapon::Shield => (open && d < 16.0) || grabbing(14.0),
             Weapon::Mine | Weapon::Decoy => {
@@ -208,7 +213,7 @@ impl Brain {
                 self.release_at = now + hold;
                 true
             }
-            Weapon::Airstrike | Weapon::Sticky | Weapon::Cannon => {
+            Weapon::Airstrike | Weapon::Sticky | Weapon::Cannon | Weapon::Molotov => {
                 let wide = off > tol + 0.12;
                 let aim = aim.as_ref().filter(|_| open && !wide)?;
                 // Aim at the spot the target reaches after the hold and the flight.
@@ -218,7 +223,7 @@ impl Brain {
                 // Two tests, as the JavaScript has them: a range would also turn away what is
                 // not a number.
                 #[allow(clippy::manual_range_contains)]
-                if ahead > 60.0 || ahead < 7.0 {
+                if ahead > 60.0 || ahead < (if w == Weapon::Cannon { 10.0 } else { 7.0 }) {
                     return None;
                 }
                 self.release_at = now + lob_hold(ahead, k.speed, w) * (1.0 + self.wobble);
@@ -252,10 +257,11 @@ mod tests {
             Weapon::Cannon,
             Weapon::Sentry,
             Weapon::Airstrike,
+            Weapon::Molotov,
         ] {
             let (near, far) = (lob_hold(15.0, 0.0, weapon), lob_hold(60.0, 0.0, weapon));
             assert!(near < far, "{weapon:?}");
-            assert!(far <= charge_time(weapon) * 1000.0);
+            assert!(far <= charge_full(weapon) * 1000.0);
             // A kart at speed carries its throw, so it holds for less.
             assert!(lob_hold(60.0, 20.0, weapon) < far);
         }

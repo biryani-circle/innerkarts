@@ -1,7 +1,6 @@
 // The checksum of a snapshot, as the recorded games carry it (the "snaps" rows of
-// sim/tests/golden/transcript-*.json, see retired/transcript.mjs). It is kept apart from the
-// recorder because it outlived it: tests/server-game.test.js checks the Rust server's
-// snapshots against a recording with it, and needs no JavaScript server to do so.
+// sim/tests/golden/transcript-*.json, which sim/tests/transcript.rs writes and describes).
+// tests/server-game.test.js checks the server's snapshots against a recording with it.
 
 // Everything in a snapshot that is a whole number, as one line of text, hashed. The same
 // function is in sim/tests/transcript.rs: change both or neither.

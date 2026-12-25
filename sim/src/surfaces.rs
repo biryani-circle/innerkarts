@@ -14,7 +14,9 @@ use std::collections::HashMap;
 
 use crate::js;
 use crate::kart::Kart;
-use crate::solid::{Heading, KART_HEIGHT, KART_RADIUS, KART_REACH, Kind, NOSE_STEP, STEP, Solid};
+use crate::solid::{
+    Face, Heading, KART_HEIGHT, KART_RADIUS, KART_REACH, Kind, NOSE_STEP, STEP, Solid,
+};
 
 /// A kart held against a wall keeps enough wheel speed to steer at the full rate.
 /// The third is the motor's push in a step at 60 steps a second, as it was tuned.
@@ -47,6 +49,17 @@ impl From<&Kart> for Pose {
             yaw: k.yaw,
         }
     }
+}
+
+/// A direction in space: what [`Surfaces::way_out`] answers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Way {
+    /// Along the ground.
+    pub x: f64,
+    /// Upward. -1 for the way out through an underside.
+    pub y: f64,
+    /// See [`Way::x`].
+    pub z: f64,
 }
 
 /// Squared distance on the ground from a point to the middle line of a kart's body.
@@ -290,10 +303,101 @@ impl Surfaces {
         }
     }
 
+    /// Where on its body a kart touches the solids in its way: `[ahead of its middle,
+    /// beside it]`, where beside is positive on the side yaw grows toward. It is the average
+    /// over the parts that are about as deep in as the deepest one, and `[0, 0]` when
+    /// nothing is in the way.
+    pub fn touch_point(&self, k: &Kart) -> [f64; 2] {
+        let heading = Heading::new(k.yaw);
+        let (sy, cy) = (heading.sin, heading.cos);
+        let long = KART_RADIUS + KART_REACH;
+        let mut points: Vec<[f64; 3]> = Vec::new();
+        let mut most = f64::NEG_INFINITY;
+        for p in self.near(k.x, k.z) {
+            if p.bottom >= k.y + KART_HEIGHT || !p.stops(k.x, k.z, k.y, Some(heading)) {
+                continue;
+            }
+            let Some(exit) = p.exit(k.x, k.z, heading) else {
+                continue;
+            };
+            let face = exit.face;
+            for i in -4..=4 {
+                for j in -2..=2 {
+                    let a = f64::from(i) / 4.0 * long;
+                    let b = f64::from(j) / 2.0 * KART_RADIUS;
+                    let x = k.x + sy * a + cy * b;
+                    let z = k.z + cy * a - sy * b;
+                    // How far it is past the face the kart hit. Parts that pass beside the
+                    // solid do not count.
+                    let mut outside = 0.0;
+                    for e in &p.faces {
+                        if (e.nx != face.nx || e.nz != face.nz)
+                            && e.nx * face.nx + e.nz * face.nz > -0.7
+                        {
+                            outside = js::max(outside, e.c - x * e.nx - z * e.nz);
+                        }
+                    }
+                    let depth = x * face.nx + z * face.nz - face.c - 4.0 * outside;
+                    points.push([a, b, depth]);
+                    most = js::max(most, depth);
+                }
+            }
+        }
+        let (mut ahead, mut beside, mut sum) = (0.0, 0.0, 0.0);
+        for [a, b, depth] in points {
+            let w = js::max(0.0, depth - most + 0.4);
+            ahead += a * w;
+            beside += b * w;
+            sum += w;
+        }
+        // `sum ? ... : [0, 0]`
+        if sum == 0.0 || sum.is_nan() {
+            [0.0, 0.0]
+        } else {
+            [ahead / sum, beside / sum]
+        }
+    }
+
     /// Whether a point in space is inside a piece. Shots and sight lines stop there.
     pub fn solid_at(&self, x: f64, y: f64, z: f64) -> bool {
         self.near(x, z)
             .any(|p| y >= p.bottom && y <= p.top_at(x, z) && p.contains(x, z, 0.0))
+    }
+
+    /// The way out of the solid a point has just entered: the outward direction of its
+    /// nearest side, or straight down for its underside. Nothing outside of solids.
+    pub fn way_out(&self, x: f64, y: f64, z: f64) -> Option<Way> {
+        for p in self.near(x, z) {
+            // Three tests, as the JavaScript has them: what is not a number passes each.
+            if y < p.bottom || y > p.top_at(x, z) || !p.contains(x, z, 0.0) {
+                continue;
+            }
+            let mut depth = f64::INFINITY;
+            let mut nearest: Option<Face> = None;
+            for e in &p.faces {
+                let d = x * e.nx + z * e.nz - e.c;
+                if d < depth {
+                    depth = d;
+                    nearest = Some(*e);
+                }
+            }
+            if y - p.bottom < depth {
+                return Some(Way {
+                    x: 0.0,
+                    y: -1.0,
+                    z: 0.0,
+                });
+            }
+            // No side is nearest only where the position is not a number, and there the
+            // JavaScript throws.
+            let face = nearest?;
+            return Some(Way {
+                x: -face.nx,
+                y: 0.0,
+                z: -face.nz,
+            });
+        }
+        None
     }
 }
 

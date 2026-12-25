@@ -10,7 +10,8 @@ use innerkarts_sim::net::net;
 use innerkarts_sim::rules::{Blast, ProjKind, Weapon, rules};
 use innerkarts_sim::team::Team;
 use innerkarts_sim::weapons::{
-    Flight, advance_projectile, charge_power, charge_time, hits_terrain, lob_launch, volley_power,
+    Flight, advance_projectile, charge_full, charge_power, hits_terrain, lob_gravity, lob_launch,
+    volley_power,
 };
 
 use super::support::table::in_each_arena;
@@ -68,7 +69,7 @@ fn a_lob_grenuke_lies_silent_for_3_seconds_and_ticks_for_2_5_or_goes_off_once_an
         let mut d = Duel::new(arena);
         let (red, blue) = (d.red, d.blue);
         let k = d.kart(blue);
-        d.spawn_proj(red, ProjKind::Sticky, [k.x + 5.0, k.y + 1.0, k.z], [0.0; 3]);
+        d.spawn_proj(red, ProjKind::Sticky, [k.x + 8.0, k.y + 1.0, k.z], [0.0; 3]);
         while !d.shots()[0].stuck {
             d.tick(1);
         }
@@ -222,7 +223,7 @@ fn a_nuke_fades_smoothly_reaches_twice_as_high_as_wide_and_climbs_the_wall_of_th
 }
 
 #[test]
-fn cannonballs_deal_100_76_and_44_in_three_rings_a_lob_grenuke_fades_like_a_smaller_nuke_never_a_fraction()
+fn the_damage_of_a_cannonball_slides_with_the_distance_a_lob_grenuke_deals_at_most_70_outside_its_core_never_a_fraction()
  {
     in_each_arena(|arena| {
         let mut d = Duel::new(arena);
@@ -247,38 +248,43 @@ fn cannonballs_deal_100_76_and_44_in_three_rings_a_lob_grenuke_fades_like_a_smal
             blast_of(ProjKind::Sticky),
             blast_of(ProjKind::Heavy),
         );
-        let rings = shell.rings.as_ref().expect("a cannonball has rings");
-        let (core, mid, edge) = (rings[0][0], rings[1][0], rings[2][0]);
-        let around = [
-            core - 0.05,
-            core + 0.05,
-            mid - 0.05,
-            mid + 0.05,
-            edge - 0.05,
-            edge + 0.05,
-        ];
+        let (lethal, trip) = (rules().weapons.lethal, rules().weapons.trip);
+        // Cannonballs: every point on the way out does a little less damage than the one
+        // before.
+        assert_eq!(hurt(ProjKind::Shell, 1.74), 100.0);
+        assert!(hurt(ProjKind::Shell, 1.8) < 100.0);
         assert_eq!(
-            around.map(|gap| hurt(ProjKind::Shell, gap)),
-            [100.0, 76.0, 76.0, 44.0, 44.0, 0.0]
+            [2.87, 4.2, 5.53].map(|gap| hurt(ProjKind::Shell, gap)),
+            [81.0, 68.0, 55.0]
         );
+        let (mut gap, mut last) = (1.8, 99.0);
+        while gap < 6.95 {
+            let now = hurt(ProjKind::Shell, gap);
+            assert!(
+                now <= last && last - now <= 2.0 && now >= 41.0,
+                "slides: {gap} {last} {now}"
+            );
+            last = now;
+            gap += 0.05;
+        }
+        assert_eq!(hurt(ProjKind::Shell, 7.1), 0.0);
         assert!(sticky.blast > shell.blast);
-        assert!((sticky.blast / heavy.blast - 0.69).abs() < 0.001);
-        assert_eq!(hurt(ProjKind::Sticky, 2.0), 100.0);
-        for gap in steps(2.2, 4.9, 0.2) {
-            let (bomb, nuke) = (
-                hurt(ProjKind::Sticky, gap),
-                hurt(ProjKind::Heavy, gap / 0.69),
-            );
-            assert!((bomb - nuke).abs() <= 2.0, "like the Nuke above 50: {gap}");
+        assert!((sticky.blast / heavy.blast - 0.742).abs() < 0.001);
+        assert_eq!(hurt(ProjKind::Sticky, lethal - 0.03), 100.0);
+        assert_eq!(
+            hurt(ProjKind::Sticky, lethal + 0.03),
+            70.0,
+            "right outside the core it leaves 30 health"
+        );
+        assert_eq!(hurt(ProjKind::Sticky, trip), 50.0);
+        let (mut gap, mut last) = (lethal + 0.1, 70.0);
+        while gap < 9.6 {
+            let now = hurt(ProjKind::Sticky, gap);
+            assert!(now <= last && now >= 5.0, "fades: {gap}");
+            last = now;
+            gap += 0.1;
         }
-        for gap in steps(5.8, 8.8, 0.3) {
-            let (bomb, nuke) = (
-                hurt(ProjKind::Sticky, gap),
-                hurt(ProjKind::Heavy, gap / 0.69),
-            );
-            assert!(bomb < nuke - 2.0, "steeper below 50: {gap}");
-        }
-        assert_eq!(hurt(ProjKind::Sticky, 9.1), 0.0);
+        assert_eq!(hurt(ProjKind::Sticky, 9.8), 0.0);
         for gap in steps(0.0, 6.0, 0.13) {
             assert_eq!(hurt(ProjKind::Rocket, gap).fract(), 0.0);
         }
@@ -286,10 +292,10 @@ fn cannonballs_deal_100_76_and_44_in_three_rings_a_lob_grenuke_fades_like_a_smal
 }
 
 /// Where a throw from this kart comes down if nothing but the arena is in its way: the
-/// last point of the browser's `lobPath(k, power)`, which the aim is drawn from.
-fn lands_at(arena: &Arena, k: &Kart, power: f64) -> [f64; 3] {
-    let gravity = rules().weapons.lob_gravity;
-    let mut s = lob_launch(k, power).flight;
+/// last point of the browser's `lobPath(k, power, weapon)`, which the aim is drawn from.
+fn lands_at(arena: &Arena, k: &Kart, power: f64, weapon: Weapon) -> [f64; 3] {
+    let gravity = lob_gravity(weapon);
+    let mut s = lob_launch(k, power, weapon).flight;
     let mut last = [s.x, s.y, s.z];
     for _ in 0..1000 {
         if s.y <= -20.0 {
@@ -308,7 +314,7 @@ fn lands_at(arena: &Arena, k: &Kart, power: f64) -> [f64; 3] {
 /// Where the flare of an Airstrike thrown from this kart is aimed: the browser's
 /// `strikeSpot(k, power)`.
 fn strike_spot(k: &Kart, power: f64) -> [f64; 3] {
-    let lob = lob_launch(k, power);
+    let lob = lob_launch(k, power, Weapon::Airstrike);
     let s = lob.flight;
     [s.x + s.vx * lob.time, k.y, s.z + s.vz * lob.time]
 }
@@ -320,17 +326,18 @@ fn place_of(s: &Flight) -> [f64; 3] {
 /// The server's part of "anywhere on the map, all four lobs land where they were aimed and
 /// the arrow lies on their path". The arrow itself is the browser's.
 #[test]
-fn anywhere_on_the_map_all_four_lobs_land_where_they_were_aimed() {
+fn anywhere_on_the_map_all_five_lobs_land_where_they_were_aimed() {
     in_each_arena(|arena| {
         let mut d = Duel::new(arena);
         let (red, blue) = (d.red, d.blue);
         let now = d.now();
-        let (mut tilted, mut climbs, mut thrown) = (0, 0, 0);
+        let (mut tilted, mut climbs, mut thrown, mut skimmed) = (0, 0, 0, 0);
         let lobs = [
             Weapon::Cannon,
             Weapon::Sticky,
             Weapon::Sentry,
             Weapon::Airstrike,
+            Weapon::Molotov,
         ];
         for place in places(arena, 60) {
             for w in lobs {
@@ -345,7 +352,7 @@ fn anywhere_on_the_map_all_four_lobs_land_where_they_were_aimed() {
                     lab.take_events();
                     lab.give_weapon(red.id, w, now);
                     lab.set_lag(red.id, 0.0);
-                    let held_s = held * charge_time(w);
+                    let held_s = held * charge_full(w);
                     let power = charge_power(held_s, w);
                     let first = if w == Weapon::Cannon {
                         volley_power(power, 0.0)
@@ -355,9 +362,9 @@ fn anywhere_on_the_map_all_four_lobs_land_where_they_were_aimed() {
                     let end = if w == Weapon::Airstrike {
                         strike_spot(&place, power)
                     } else {
-                        lands_at(arena, &place, first)
+                        lands_at(arena, &place, first, w)
                     };
-                    lab.press(red.id, 0.0, false, now);
+                    lab.press(red.id, 0.0, now);
                     lab.throw_lob(red.id, held_s, now);
                     if w == Weapon::Cannon {
                         lab.update_actions(now);
@@ -371,7 +378,7 @@ fn anywhere_on_the_map_all_four_lobs_land_where_they_were_aimed() {
                         climbs += 1;
                     }
                     // Nose against a wall: the shot starts further back than it is aimed
-                    let muzzle = place_of(&lob_launch(&place, first).flight);
+                    let muzzle = place_of(&lob_launch(&place, first, w).flight);
                     let off = (0..3).map(|a| (place_of(&shot)[a] - muzzle[a]).powi(2));
                     if off.sum::<f64>().sqrt() > 0.01 {
                         continue;
@@ -401,7 +408,7 @@ fn anywhere_on_the_map_all_four_lobs_land_where_they_were_aimed() {
                             let before = place_of(&lab.shots()[0].flight);
                             let gone = lab.step_shot(0, 1.0 / 240.0, now);
                             let after = lab.shots()[0];
-                            live = !gone && !after.stuck;
+                            live = !gone && !after.stuck && !after.bounced;
                             let early = i < 130;
                             at = if live || after.stuck || !early {
                                 place_of(&after.flight)
@@ -409,12 +416,23 @@ fn anywhere_on_the_map_all_four_lobs_land_where_they_were_aimed() {
                                 before
                             };
                         }
-                        if at[1] < -5.0 || end[1] < -5.0 {
-                            continue; // off the island
+                        if at[1] < -1.0 || end[1] < -1.0 {
+                            continue; // off the island, or against its underside
                         }
                         at
                     };
                     let miss = (at[0] - end[0]).hypot(at[2] - end[2]);
+                    // One that skims a ledge can land on either side of it: a hair more
+                    // or less power moves it far.
+                    let skims = w != Weapon::Airstrike
+                        && [-0.008, -0.003, 0.003, 0.008].into_iter().any(|more| {
+                            let [x, _, z] = lands_at(arena, &place, first + more, w);
+                            (x - end[0]).hypot(z - end[2]) > 3.0
+                        });
+                    if miss >= 1.5 && skims {
+                        skimmed += 1;
+                        continue;
+                    }
                     assert!(
                         miss < 1.5,
                         "{w:?} at {held}: aimed {end:.1?}, landed {:.1}, {:.1}",
@@ -424,8 +442,9 @@ fn anywhere_on_the_map_all_four_lobs_land_where_they_were_aimed() {
                 }
             }
         }
+        assert!(skimmed <= 3, "{skimmed} skimmed a ledge");
         assert!(
-            tilted > 20 && thrown == 720,
+            tilted > 20 && thrown == 900,
             "{tilted} of {thrown} from a tilt"
         );
         if arena.name == "showdown" {
@@ -435,7 +454,8 @@ fn anywhere_on_the_map_all_four_lobs_land_where_they_were_aimed() {
 }
 
 #[test]
-fn a_lob_grenuke_kills_whoever_drives_into_it_and_only_hurts_whoever_gets_away() {
+fn a_lob_grenuke_kills_whoever_drives_into_it_and_only_hurts_whoever_crosses_the_circle_around_it()
+{
     in_each_arena(|arena| {
         let mut d = Duel::new(arena);
         let (red, blue) = (d.red, d.blue);
@@ -474,16 +494,23 @@ fn a_lob_grenuke_kills_whoever_drives_into_it_and_only_hurts_whoever_gets_away()
         };
         assert_eq!(run(-12.0, 24.0), 0.0, "driving into it");
         assert_eq!(run(-8.0, 8.0), 0.0, "creeping into it");
-        let away = run(5.1, 24.0);
-        assert!((10.0..60.0).contains(&away), "speeding away: {away}");
-        assert_eq!(
-            run(5.5, 0.0),
-            100.0,
-            "standing beside it, before the fuse runs out"
+        let (away, across) = (run(4.8, 24.0), run(5.5, 10.0));
+        assert!(
+            (10.0..90.0).contains(&away),
+            "speeding away through the outer circle: {away}"
         );
-        let weapons = &rules().weapons;
-        let falloff = blast_of(ProjKind::Sticky).falloff.as_ref();
-        assert!(weapons.sticky.near < falloff.expect("a falloff")[0][0]);
+        assert!(across > 0.0 && across < 90.0, "slower: {across}");
+        let parked = run(5.5, 0.0);
+        assert!(
+            parked > 0.0 && parked < 50.0,
+            "parked in the outer circle: {parked}"
+        );
+        assert_eq!(run(8.0, 24.0), 100.0, "further out it does not go off");
+        assert_eq!(
+            run(8.0, 0.0),
+            100.0,
+            "standing further out, before the fuse runs out"
+        );
     });
 }
 
@@ -514,6 +541,9 @@ fn an_airstrike_shows_every_landing_spot_in_advance_covers_its_circle_and_needs_
             }));
             let (first, last) = (spots[0][3], spots[spots.len() - 1][3]);
             assert!((last - first - 1500.0).abs() < 2.0);
+            // Spread evenly, 14 would land in the outer part.
+            let outer = |s: &&[f64; 4]| (s[0] - x - 10.0).hypot(s[2] - z) > strike.radius * 0.65;
+            assert_eq!(spots.iter().filter(outer).count(), 11);
             d.heal(blue);
             let hp = d.hp(red);
             let mut least = 100.0;

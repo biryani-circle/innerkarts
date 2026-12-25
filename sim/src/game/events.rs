@@ -5,6 +5,7 @@
 //! exactly as one from `server/game.js`.
 
 use super::wire::{Object, Wire};
+use crate::mixes::{Hit, MixGun, hit_index};
 use crate::rules::{ProjKind, Weapon};
 use crate::team::Team;
 
@@ -45,6 +46,10 @@ pub enum Cause {
     Frost,
     /// A Lob-Grenuke.
     Sticky,
+    /// A Molotov's bottle, its fire, and what burns on after it.
+    Molotov,
+    /// Slamming into something after a Power Punch.
+    Powerpunch,
 }
 
 impl Cause {
@@ -68,6 +73,8 @@ impl Cause {
             Cause::Heavy => "heavy",
             Cause::Frost => "frost",
             Cause::Sticky => "sticky",
+            Cause::Molotov => "molotov",
+            Cause::Powerpunch => "powerpunch",
         }
     }
 
@@ -83,6 +90,7 @@ impl Cause {
             ProjKind::Sticky => Cause::Sticky,
             ProjKind::Sentry => Cause::Sentry,
             ProjKind::Airstrike => Cause::Airstrike,
+            ProjKind::Molotov => Cause::Molotov,
         }
     }
 }
@@ -104,6 +112,7 @@ pub const fn weapon_name(weapon: Weapon) -> &'static str {
         Weapon::Sentry => "sentry",
         Weapon::Airstrike => "airstrike",
         Weapon::Slash => "slash",
+        Weapon::Molotov | Weapon::Powerpunch => weapon.name(),
     }
 }
 
@@ -154,6 +163,16 @@ impl FlagNews {
     }
 }
 
+/// The `tm` of an event, which decides its color on each screen: `side`.
+const fn side(team: Team) -> u8 {
+    team.index() as u8
+}
+
+/// The place of a hit in `HITS`, counted from 1 so that 0 can mean none.
+fn hit_number(hit: Hit) -> u32 {
+    hit_index(hit) as u32 + 1
+}
+
 /// Which shot an impact belongs to: `shotInfo`. If it hit before anyone was told about the
 /// shot, also where it came from, so other players still see it fly.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,6 +189,8 @@ pub struct ShotInfo {
     pub kind: ProjKind,
     /// Whose it is.
     pub team: Team,
+    /// What a mixed shot does where it lands. Its own blast must not be drawn.
+    pub fx: Option<Hit>,
 }
 
 impl ShotInfo {
@@ -177,6 +198,10 @@ impl ShotInfo {
         o.key("i").int(self.id);
         o.key("o").int(self.owner);
         o.key("n").num(self.tag);
+        o.key("tm").int(side(self.team));
+        if let Some(fx) = self.fx {
+            o.key("fx").int(hit_number(fx));
+        }
         if let Some([x, y, z]) = self.from {
             o.key("a").array(|a| {
                 a.item().num(x);
@@ -184,7 +209,6 @@ impl ShotInfo {
                 a.item().num(z);
             });
             o.key("ki").int(self.kind as u8);
-            o.key("tm").int(self.team.index() as u8);
         }
     }
 }
@@ -223,11 +247,11 @@ pub enum Event {
     },
     /// The time ran out level, and the next capture wins.
     Overtime,
-    /// A weapon went off at a kart.
+    /// A weapon went off at a kart, or at a sentry.
     Shoot {
         /// The weapon.
         weapon: Weapon,
-        /// Whose kart.
+        /// Whose kart, or 0 for a sentry.
         player: u32,
         /// Where the kart was.
         x: f64,
@@ -256,6 +280,69 @@ pub enum Event {
         from: [f64; 3],
         /// The target.
         to: [f64; 3],
+        /// What the rounds of a mixed gun do.
+        mix: Option<MixGun>,
+    },
+    /// The area of an Airstrike, before its first rocket falls.
+    Zone {
+        /// Who called it.
+        player: u32,
+        /// Their side.
+        team: Team,
+        /// The middle of it.
+        x: f64,
+        /// See [`Event::Zone::x`].
+        z: f64,
+        /// When its last rocket has landed.
+        until: f64,
+    },
+    /// A Power Punch was thrown.
+    Punch {
+        /// By whom.
+        player: u32,
+        /// Where the kart was.
+        x: f64,
+        /// See [`Event::Punch::x`].
+        z: f64,
+    },
+    /// A kart was sent flying.
+    Slam {
+        /// Whose punch, or 0 for a burst.
+        by: u32,
+        /// Who flies.
+        victim: u32,
+        /// Which punch in a row this is for them, from the second on.
+        combo: Option<u32>,
+    },
+    /// Ground caught fire, or froze over.
+    Ignite {
+        /// Whose fire.
+        team: Team,
+        /// Where, on the ground.
+        at: [f64; 3],
+        /// A pool of ice.
+        ice: bool,
+    },
+    /// A kart got frostbite.
+    Cold {
+        /// Whose.
+        victim: u32,
+        /// From a Freeze Ray.
+        ray: bool,
+    },
+    /// Someone came close to a Lob-Grenuke that lies waiting, and its timer runs.
+    Trip {
+        /// The Lob-Grenuke's id.
+        shot: u32,
+    },
+    /// A mixed sentry turned to its target.
+    Aim {
+        /// The sentry's id.
+        sentry: u32,
+        /// Where its target is.
+        x: f64,
+        /// See [`Event::Aim::x`].
+        z: f64,
     },
     /// A Lob Sentry unfolded.
     Deploy {
@@ -273,7 +360,15 @@ pub enum Event {
     },
     /// An Airstrike was called.
     Strike {
-        /// Where the flare landed.
+        /// Whose.
+        team: Team,
+        /// The heading it was called along.
+        yaw: f64,
+        /// What its rockets do, if not their own blast.
+        fx: Option<Hit>,
+        /// How far it reaches, for one that is not of the usual size.
+        radius: Option<f64>,
+        /// The middle of it.
         at: [f64; 3],
         /// When the last rocket has landed.
         until: f64,
@@ -284,11 +379,13 @@ pub enum Event {
     Freeze {
         /// Whose.
         victim: u32,
+        /// For how long, in ms, when it is not as long as a snowball freezes.
+        ms: Option<f64>,
     },
-    /// A frozen kart was run over.
+    /// A frozen kart was run over, or ice burst somewhere.
     Shatter {
-        /// Whose.
-        victim: u32,
+        /// Whose kart. Nobody's for a burst of ice.
+        victim: Option<u32>,
         /// Where.
         at: [f64; 3],
     },
@@ -362,6 +459,13 @@ impl Event {
             Event::Charge { .. } => "charge",
             Event::Slash { .. } => "slash",
             Event::Tracer { .. } => "tracer",
+            Event::Zone { .. } => "zone",
+            Event::Punch { .. } => "punch",
+            Event::Slam { .. } => "slam",
+            Event::Ignite { .. } => "ignite",
+            Event::Cold { .. } => "cold",
+            Event::Trip { .. } => "trip",
+            Event::Aim { .. } => "aim",
             Event::Deploy { .. } => "deploy",
             Event::Spark { .. } => "spark",
             Event::Strike { .. } => "strike",
@@ -430,11 +534,64 @@ impl Event {
                 victim,
                 from,
                 to,
+                mix,
             } => {
                 o.key("p").int(*gun);
                 o.key("v").int(*victim);
                 o.key("a").point(*from);
                 o.key("b").point(*to);
+                if let Some(mix) = mix {
+                    o.key("m").string(match mix {
+                        MixGun::Burn => "burn",
+                        MixGun::Freeze => "freeze",
+                    });
+                }
+            }
+            Event::Zone {
+                player,
+                team,
+                x,
+                z,
+                until,
+            } => {
+                o.key("p").int(*player);
+                o.key("tm").int(side(*team));
+                o.key("x").r2(*x);
+                o.key("z").r2(*z);
+                o.key("until").num(*until);
+            }
+            Event::Punch { player, x, z } => {
+                o.key("p").int(*player);
+                o.key("x").r2(*x);
+                o.key("z").r2(*z);
+            }
+            Event::Slam { by, victim, combo } => {
+                o.key("p").int(*by);
+                o.key("v").int(*victim);
+                if let Some(combo) = combo {
+                    o.key("c").int(*combo);
+                }
+            }
+            Event::Ignite { team, at, ice } => {
+                o.key("tm").int(side(*team));
+                place(o, *at);
+                if *ice {
+                    o.key("ice").int(1);
+                }
+            }
+            Event::Cold { victim, ray } => {
+                o.key("v").int(*victim);
+                if *ray {
+                    o.key("ray").int(1);
+                }
+            }
+            Event::Trip { shot } => {
+                o.key("i").int(*shot);
+            }
+            Event::Aim { sentry, x, z } => {
+                o.key("i").int(*sentry);
+                o.key("x").r2(*x);
+                o.key("z").r2(*z);
             }
             Event::Deploy { at } | Event::Stick { at } => place(o, *at),
             Event::Spark { at, snow, shot } => {
@@ -444,7 +601,17 @@ impl Event {
                     shot.write(o);
                 }
             }
-            Event::Strike { at, until, drops } => {
+            Event::Strike {
+                team,
+                yaw,
+                fx,
+                radius,
+                at,
+                until,
+                drops,
+            } => {
+                o.key("tm").int(side(*team));
+                o.key("yaw").r2(*yaw);
                 place(o, *at);
                 o.key("until").num(*until);
                 o.key("d").array(|a| {
@@ -456,12 +623,23 @@ impl Event {
                         });
                     }
                 });
+                if let Some(fx) = fx {
+                    o.key("fx").int(hit_number(*fx));
+                }
+                if let Some(radius) = radius {
+                    o.key("r").num(*radius);
+                }
             }
-            Event::Freeze { victim } => {
+            Event::Freeze { victim, ms } => {
                 o.key("v").int(*victim);
+                if let Some(ms) = ms {
+                    o.key("d").num(crate::js::round(*ms));
+                }
             }
             Event::Shatter { victim, at } => {
-                o.key("v").int(*victim);
+                if let Some(victim) = victim {
+                    o.key("v").int(*victim);
+                }
                 place(o, *at);
             }
             Event::Hit { victim, attacker } => {
@@ -586,12 +764,37 @@ mod tests {
                 from: Some([1.0, 0.9, 2.25]),
                 kind: ProjKind::Rocket,
                 team: Team::Blue,
+                fx: Some(Hit::Fire),
             }),
         };
         assert_eq!(
             text(&blast),
-            r#"{"k":"explode","x":0,"y":0.5,"z":0,"r":4.5,"w":"rocket","i":9,"o":1,"n":65,"a":[1,0.9,2.25],"ki":1,"tm":1}"#
+            r#"{"k":"explode","x":0,"y":0.5,"z":0,"r":4.5,"w":"rocket","i":9,"o":1,"n":65,"tm":1,"fx":5,"a":[1,0.9,2.25],"ki":1}"#
         );
+        let strike = Event::Strike {
+            team: Team::Red,
+            yaw: 0.126,
+            fx: None,
+            radius: Some(6.5),
+            at: [1.0, 2.0, 3.0],
+            until: 5000.0,
+            drops: vec![[1.0, 2.0, 3.0, 4000.0]],
+        };
+        assert_eq!(
+            text(&strike),
+            r#"{"k":"strike","tm":0,"yaw":0.13,"x":1,"y":2,"z":3,"until":5000,"d":[[1,2,3,4000]],"r":6.5}"#
+        );
+        let frozen = Event::Freeze {
+            victim: 4,
+            ms: Some(1234.4),
+        };
+        assert_eq!(text(&frozen), r#"{"k":"freeze","v":4,"d":1234}"#);
+        let slam = Event::Slam {
+            by: 0,
+            victim: 4,
+            combo: Some(2),
+        };
+        assert_eq!(text(&slam), r#"{"k":"slam","p":0,"v":4,"c":2}"#);
         let dropped = Event::Flag {
             news: FlagNews::Dropped,
             team: Team::Red,

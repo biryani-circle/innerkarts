@@ -286,7 +286,7 @@ impl Engine {
                     .create(&raw, self.clock.now_ms(), dice(self.seed));
                 let _ = reply.send(room.map(|room| RoomInfo {
                     code: room.code.clone(),
-                    setup: room.setup,
+                    setup: room.setup.clone(),
                 }));
                 self.close_ended_rooms();
             }
@@ -294,7 +294,7 @@ impl Engine {
                 let room = self.rooms.find(&code);
                 let _ = reply.send(room.map(|room| RoomInfo {
                     code: room.code.clone(),
-                    setup: room.setup,
+                    setup: room.setup.clone(),
                 }));
             }
             Command::Report => self.report("since the start", self.stats.total()),

@@ -54,8 +54,8 @@ pub use levels::Skill;
 pub use nav::{Lane, Nav};
 pub use place::{Placed, Point, gap};
 pub use sight::{clear_shot, line_clear};
-pub use style::{Job, Style, pick_style};
-pub use world::{Act, Driver, DriverId, Flag, Hazard, LootBox, Shot, ShotId, Thought, World};
+pub use style::{Job, Style, pick_style, pick_style_of};
+pub use world::{Act, Driver, DriverId, Flag, Hazard, LootBox, Shot, ShotId, Thought, World, Zone};
 
 use brain::Scene;
 use plan::TeamPlan;
@@ -102,14 +102,39 @@ impl Bots {
     /// Draws three times: for the style, for the nerve and for the lane. The game calls
     /// this before it draws the bot's look and its spawn.
     pub fn enlist(&mut self, id: DriverId, team: Team, rng: &mut Rng) -> Style {
+        self.enlist_of(id, team, None, rng)
+    }
+
+    /// [`Bots::enlist`] with a style among the kinds of bots that may join
+    /// (`game.botStyles`), or among all of them for nothing.
+    pub fn enlist_of(
+        &mut self,
+        id: DriverId,
+        team: Team,
+        allowed: Option<&[Style]>,
+        rng: &mut Rng,
+    ) -> Style {
+        // A super user's Chaser is no member of the team.
         let used: Vec<Style> = (self.brains.values())
-            .filter(|brain| brain.team == team)
+            .filter(|brain| brain.team == team && brain.chaser.is_none())
             .map(|brain| brain.style)
             .collect();
-        let style = pick_style(&used, rng);
+        let style = pick_style_of(&used, allowed, rng);
         let brain = Brain::new(team, self.skill[team], style, self.nav, rng);
         self.brains.insert(id, brain);
         style
+    }
+
+    /// Gives a super user's Chaser its brain: `new Chaser(game, p, owner)` of `DUMMIES`.
+    /// It drives as well as the best bots, straight after `owner` and nothing else: it
+    /// sees nobody, dodges nothing and never fires.
+    ///
+    /// Draws twice: for the nerve and for the lane, as any new brain does.
+    pub fn enlist_chaser(&mut self, id: DriverId, team: Team, owner: DriverId, rng: &mut Rng) {
+        let skill = Skill::of(Level::Hard);
+        let mut brain = Brain::new(team, skill, Style::Allround, self.nav, rng);
+        brain.chaser = Some(owner);
+        self.brains.insert(id, brain);
     }
 
     /// Forgets a driver who has left the game: its brain if it was a bot, where either

@@ -3,6 +3,7 @@ import * as map from '../../shared/map.js';
 import * as surfaces from '../../shared/surfaces.js';
 import * as physics from '../../shared/physics.js';
 import * as weapons from '../../shared/weapons.js';
+import * as mixes from '../../shared/mixes.js';
 import * as ctf from '../../shared/ctf.js';
 import * as garage from '../../shared/garage.js';
 import * as setup from '../../shared/setup.js';
@@ -30,6 +31,7 @@ export default function data(arena) {
     surfaces: section('surfaces', surfaces),
     map: section('map', pick(map, MAP_RULES)),
     weapons: section('weapons', weapons),
+    mixes: section('mixes', mixes),
     ctf: section('ctf', without(ctf, ARENA_RULES.ctf)),
     garage: section('garage', garage),
     setup: section('setup', setup),

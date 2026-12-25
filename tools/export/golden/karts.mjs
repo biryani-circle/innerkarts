@@ -38,7 +38,8 @@ export function place(rng) {
   return over(rng, rng.pick(solids), BAND);
 }
 
-// A kart in the middle of something: at speed, sliding, turning, with timers running.
+// A kart in the middle of something: at speed, sliding, turning, punched, up a wall, with
+// timers running.
 // Most fields of most karts stay at rest, as in a match.
 export function kartAt(rng, at, heading = yaw(rng)) {
   const k = newKart(at.x, at.y, at.z, heading);
@@ -58,7 +59,29 @@ export function kartAt(rng, at, heading = yaw(rng)) {
   if (rng.chance(0.1)) k.starT = rng.pick([rng.between(0, 5), 0.004]);
   if (rng.chance(0.12)) k.iceT = rng.pick([rng.between(0, 3), 0.004]);
   if (rng.chance(0.15)) k.padCd = rng.between(0, 0.6);
-  k.clearT = rng.pick([k.clearT, 0, rng.between(0, 0.016)]);
+  if (rng.chance(0.1)) k.coldT = rng.pick([rng.between(0, 5), 0.004]);
+  // The steering after a change of direction, and after a wall threw the kart back.
+  k.bite = rng.pick([1, 1, rng.between(0, 1)]);
+  if (rng.chance(0.1)) k.thrown = 1;
+  if (rng.chance(0.15)) {
+    // Punched: sliding or flying much faster than a kart drives, and turning.
+    const fast = rng.between(0, 90), way = yaw(rng);
+    k.slideT = rng.pick([rng.between(0, 2.1), 0.004]);
+    k.vx = short(Math.sin(way) * fast);
+    k.vz = short(Math.cos(way) * fast);
+    k.spin = rng.pick([0, 0.021, rng.between(-4.6, 4.6)]);
+    k.speed = 0;
+  }
+  if (rng.chance(0.08)) {
+    // On its way up a wall or back down: the foot of the wall is where it stood.
+    const to = yaw(rng);
+    Object.assign(k, { climb: rng.between(0.5, 30), climbY: k.y, climbX: Math.sin(to), climbZ: Math.cos(to), grounded: false, vy: rng.between(-9, 9) });
+    k.y = short(k.y + rng.between(0, 2.5));
+  } else if (rng.chance(0.06)) {
+    // Flying off the top of a ramp.
+    Object.assign(k, { hop: 1, hopY: k.y, grounded: false, vy: rng.between(-9, 12) });
+    k.y = short(k.y + rng.between(0, 3));
+  }
   if (rng.chance(0.5)) {
     Object.assign(k, { pitch: rng.between(-0.4, 0.4), roll: rng.between(-0.4, 0.4), pitchV: rng.between(-2, 2), rollV: rng.between(-2, 2) });
     k.dip = rng.pick([0, rng.between(0, 0.3)]);

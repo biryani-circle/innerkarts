@@ -37,6 +37,9 @@ pub enum Purpose {
     /// `wait` and when the patrol point changes: holding the enemy flag until its own is
     /// back.
     Wait(f64),
+    /// `wait` alone: a super user's Chaser, which is after one kart for good and never
+    /// gives up and respawns.
+    Dog,
     /// `cut` and the place, rounded: heading the flag thief off.
     Cut(f64, f64),
     /// `chase` and whom: straight after the flag thief.
@@ -71,6 +74,7 @@ impl fmt::Display for Purpose {
             Purpose::Home => f.write_str("home"),
             Purpose::Return => f.write_str("ret"),
             Purpose::Wait(until) => write!(f, "wait{}", n(until)),
+            Purpose::Dog => f.write_str("wait"),
             Purpose::Cut(x, z) => write!(f, "cut{},{}", n(x), n(z)),
             Purpose::Chase(id) => write!(f, "chase{id}"),
             Purpose::Escort(id) => write!(f, "esc{id}"),
@@ -525,6 +529,12 @@ impl Brain {
         rng: &mut Rng,
     ) {
         let p = scene.me;
+        // A Chaser's own `chooseGoal`: after its owner, whatever happens.
+        if let Some(owner) = self.chaser {
+            self.chase = Some(owner);
+            self.purpose = Purpose::Dog;
+            return;
+        }
         let mine = scene.world.flag(p.team);
         let theirs = scene.world.flag(p.team.other());
         self.loot = None;

@@ -8,11 +8,12 @@
 // To record more, write a suite next to export/golden/surfaces.mjs and add it to SUITES
 // below. The file format is described in export/golden/recorder.mjs.
 //
-// Not every file in sim/tests/golden is written here. Those of export/frozen.mjs were
-// recorded from the Node server before it was retired, and are kept as they are.
+// Not every file in sim/tests/golden is written here: shared/ alone cannot play a match or
+// think for a bot. Those recordings are listed in export/recordings.mjs, with who writes
+// them: the Rust tests (`npm run bless`) and the Node server in git (`npm run reference`).
 import { fileURLToPath } from 'node:url';
 import { ARENAS, inArena } from './export/arenas.mjs';
-import { FROZEN } from './export/frozen.mjs';
+import { BLESSED, REFERENCE } from './export/recordings.mjs';
 import { stringify } from './export/json.mjs';
 import { finish } from './export-rules.mjs';
 import js from './export/golden/js.mjs';
@@ -20,7 +21,7 @@ import rules from './export/golden/rules.mjs';
 
 const GOLDEN = 'sim/tests/golden';
 // Suites that are recorded once for each arena.
-const SUITES = ['surfaces', 'physics', 'drive', 'weapons'];
+const SUITES = ['surfaces', 'physics', 'drive', 'weapons', 'lines'];
 
 const goldenFile = (name) => `${GOLDEN}/${name}.json`;
 // One line per case, so a change to one function shows up as a change to one line.
@@ -47,7 +48,7 @@ export function asFiles(recorded) {
   };
 }
 
-// Every golden file that can still be recorded.
+// Every golden file that shared/ can answer.
 export async function buildGolden() {
   const recorded = {};
   // Suites that no arena changes.
@@ -58,8 +59,8 @@ export async function buildGolden() {
   return asFiles({ ...recorded, ...(await recordInArenas('golden', SUITES)) });
 }
 
-// The files that are kept as they were recorded: one for each frozen suite and arena.
-export const frozenFiles = () => FROZEN.flatMap((suite) => ARENAS.map((arena) => goldenFile(`${suite}-${arena}`)));
+// The files that something else writes: one for each suite of export/recordings.mjs and arena.
+export const otherFiles = () => [...REFERENCE, ...BLESSED].flatMap((suite) => ARENAS.map((arena) => goldenFile(`${suite}-${arena}`)));
 
 // Shared with export/retired/record.mjs: write or check, then say what was in each file.
 export function report({ files, summaries }, remedy) {

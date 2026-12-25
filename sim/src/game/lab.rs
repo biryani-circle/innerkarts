@@ -33,6 +33,16 @@ pub struct Driver {
     pub shield_until: f64,
     pub frozen_until: f64,
     pub away_until: f64,
+    /// Spikes lose to its blade until then (`p.bladeUntil`).
+    pub blade_until: f64,
+    /// The key of the mix of its pickup (`p.mix?.key`).
+    pub mix: Option<&'static str>,
+    /// It is flying from a punch (`!!p.flight`).
+    pub flying: bool,
+    /// Burns still to come after it left a fire (`p.burn?.left`).
+    pub alight: f64,
+    /// It is an enemy that this super user put on the track (`p.dummy`).
+    pub dummy: Option<u32>,
     pub respawn_at: f64,
     pub kills: u32,
     pub deaths: u32,
@@ -84,6 +94,29 @@ pub struct ShotView {
     pub stuck: bool,
     pub arm: f64,
     pub volley: Option<u32>,
+    /// What a mixed shot does where it lands (`pr.fx`).
+    pub fx: Option<crate::mixes::Hit>,
+    /// When a stuck Lob-Grenuke goes off by itself (`pr.fuseAt`).
+    pub fuse_at: f64,
+    /// When it goes off because someone came close (`pr.tripAt`).
+    pub trip_at: Option<f64>,
+    /// Nobody pressed for it (`pr.free`).
+    pub free: bool,
+    /// A Lob Sentry's ball that has bounced (`pr.bounced`).
+    pub bounced: bool,
+}
+
+/// Burning ground or a pool of ice, copied out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FireView {
+    pub id: u32,
+    pub owner: u32,
+    pub team: Team,
+    pub at: [f64; 3],
+    pub until: f64,
+    /// Its size next to a Molotov's own, which is 1.
+    pub size: f64,
+    pub ice: bool,
 }
 
 /// A mine or a Fake Loot Box, copied out.
@@ -192,6 +225,11 @@ impl Lab<'_> {
             shield_until: p.shield_until,
             frozen_until: p.frozen_until,
             away_until: p.away_until,
+            blade_until: p.blade_until,
+            mix: p.mix.map(|mix| mix.key.as_str()),
+            flying: p.flight.is_some(),
+            alight: p.burn.map_or(0.0, |burn| burn.left),
+            dummy: p.dummy.map(|dummy| dummy.owner),
             respawn_at: p.respawn_at,
             kills: p.kills,
             deaths: p.deaths,
@@ -291,20 +329,41 @@ impl Lab<'_> {
         self.game.freeze(slot, ms, now);
     }
 
+    /// `giveWeapon(p, w, now, null)`: the weapon as it is, whatever the Randomizer says.
     pub fn give_weapon(&mut self, id: u32, weapon: Weapon, now: f64) {
         let slot = self.slot(id);
-        self.game.give_weapon(slot, weapon, now);
+        self.game.give_weapon(slot, weapon, None, now);
     }
 
-    /// `press(p, seq, timed)`. The JavaScript's own callers leave both out: 0 and false.
-    pub fn press(&mut self, id: u32, seq: f64, timed: bool, now: f64) {
+    /// `giveWeapon(p, w, now, mixOf(w, key))`.
+    pub fn give_mixed(&mut self, id: u32, weapon: Weapon, key: &str, now: f64) {
         let slot = self.slot(id);
-        self.game.press(slot, seq, timed, now);
+        let mix = crate::mixes::mix_of(weapon, key);
+        self.game.give_weapon(slot, weapon, mix, now);
     }
 
+    /// `giveWeapon(p, w, now)`: as a loot box hands it out.
+    pub fn give_loot(&mut self, id: u32, weapon: Weapon, now: f64) {
+        let slot = self.slot(id);
+        self.game.give_loot(slot, weapon, now);
+    }
+
+    /// `press(p, seq)`. The JavaScript's own callers leave the number out: 0.
+    pub fn press(&mut self, id: u32, seq: f64, now: f64) {
+        let slot = self.slot(id);
+        self.game.press(slot, seq, now);
+    }
+
+    /// `release(p, cancel)`.
     pub fn release(&mut self, id: u32, cancel: bool, now: f64) {
         let slot = self.slot(id);
-        self.game.release(slot, cancel, now);
+        self.game.release(slot, cancel, None, now);
+    }
+
+    /// `release(p, false, held)`: with the driver's own word on how long they held.
+    pub fn release_held(&mut self, id: u32, held: f64, now: f64) {
+        let slot = self.slot(id);
+        self.game.release(slot, false, Some(held), now);
     }
 
     pub fn throw_lob(&mut self, id: u32, held_s: f64, now: f64) {
@@ -339,9 +398,9 @@ impl Lab<'_> {
         target: Option<u32>,
         now: f64,
     ) {
-        let target = target.map(|id| self.slot(id));
+        let target: Vec<usize> = target.map(|id| self.slot(id)).into_iter().collect();
         self.game
-            .explode(at, owner, team, charge.blast(), how, target, None, now);
+            .explode(at, owner, team, charge.blast(), how, &target, None, now);
     }
 
     /// `spawnProj(p, kind, x, y, z, vx, vy, vz, null, arm, life)`.
@@ -362,7 +421,7 @@ impl Lab<'_> {
     /// `spawnShots(p, kind)`.
     pub fn spawn_shots(&mut self, id: u32, kind: ProjKind, now: f64) {
         let slot = self.slot(id);
-        self.game.spawn_shots(slot, kind, now);
+        self.game.spawn_shots(slot, kind, false, now);
     }
 
     /// `updateProjectiles(dt, now)`: shots, then mines.
@@ -401,7 +460,8 @@ impl Lab<'_> {
         self.game.phase.winner
     }
 
-    pub fn time_left(&self, now: f64) -> f64 {
+    /// `match.timeLeft(now)`: nothing in a match without a time limit.
+    pub fn time_left(&self, now: f64) -> Option<f64> {
         self.game.phase.time_left(now)
     }
 
@@ -415,6 +475,11 @@ impl Lab<'_> {
 
     pub fn set_score(&mut self, score: PerTeam<u32>) {
         self.game.score = score;
+    }
+
+    /// Whether the Randomizer is on (`game.random`).
+    pub fn random(&self) -> bool {
+        self.game.config.random
     }
 
     pub fn ticks(&self) -> u64 {
@@ -481,6 +546,11 @@ impl Lab<'_> {
             stuck: s.stuck,
             arm: s.arm,
             volley: s.volley,
+            fx: s.fx,
+            fuse_at: s.fuse_at,
+            trip_at: s.trip_at,
+            free: s.free,
+            bounced: s.bounced,
         };
         self.game.shots.iter().map(view).collect()
     }
@@ -503,6 +573,101 @@ impl Lab<'_> {
             at: t.at,
         };
         self.game.turrets.iter().map(view).collect()
+    }
+
+    /// `game.fires`.
+    pub fn fires(&self) -> Vec<FireView> {
+        let view = |f: &super::fires::Blaze| FireView {
+            id: f.id,
+            owner: f.owner,
+            team: f.team,
+            at: f.at,
+            until: f.until,
+            size: f.size.unwrap_or(1.0),
+            ice: f.ice,
+        };
+        self.game.fires.iter().map(view).collect()
+    }
+
+    /// `ignite({ x, y, z, owner, team }, now)`: this driver's Molotov broke at `at`.
+    pub fn ignite(&mut self, owner: u32, at: [f64; 3], now: f64) {
+        let team = self.game.players[self.slot(owner)].team;
+        let by = super::player::By { owner, team };
+        self.game.ignite(at, by, None, None, false, now);
+    }
+
+    /// `game.fires = []`.
+    pub fn clear_fires(&mut self) {
+        self.game.fires.clear();
+    }
+
+    /// `p.burn = null`: the kart has never been near a fire.
+    pub fn forget_burn(&mut self, id: u32) {
+        let slot = self.slot(id);
+        self.game.players[slot].burn = None;
+    }
+
+    /// `punch(p, now)`: a Power Punch from this kart, whatever it holds.
+    pub fn punch(&mut self, id: u32, now: f64) {
+        let slot = self.slot(id);
+        self.game.punch(slot, now);
+    }
+
+    /// Puts a driver to rest between two trials: no flight, no glove, no slash under way
+    /// and nothing remembered of where the kart was
+    /// (`Object.assign(p, { flight: null, glove: null, awayUntil: 0, bladeUntil: 0, action: null, trail: [] })`).
+    pub fn rest(&mut self, id: u32) {
+        let slot = self.slot(id);
+        let p = &mut self.game.players[slot];
+        (p.flight, p.glove, p.action, p.marked) = (None, None, None, None);
+        (p.away_until, p.blade_until) = (0.0, 0.0);
+        p.trail.clear();
+    }
+
+    /// `updateFires(dt, now)`.
+    pub fn update_fires(&mut self, dt: f64, now: f64) {
+        self.game.update_fires(dt, now);
+    }
+
+    /// `updateFlights(now)`.
+    pub fn update_flights(&mut self, now: f64) {
+        self.game.update_flights(now);
+    }
+
+    /// `updateSentries(dt, now)`.
+    pub fn update_turrets(&mut self, dt: f64, now: f64) {
+        self.game.update_turrets(dt, now);
+    }
+
+    /// `updateStrikes(now)`.
+    pub fn update_barrages(&mut self, now: f64) {
+        self.game.update_barrages(now);
+    }
+
+    /// `unleash(fx, x, y, z, { owner, team })`: what a mixed weapon of this driver does
+    /// at `at`.
+    pub fn unleash(&mut self, owner: u32, fx: crate::mixes::Hit, at: [f64; 3], now: f64) {
+        let team = self.game.players[self.slot(owner)].team;
+        let by = super::player::By { owner, team };
+        self.game.unleash(fx, at, by, Default::default(), now);
+    }
+
+    /// `spawnDummy(p, now, kind)`, with the kind by its name in `DUMMIES`.
+    pub fn spawn_dummy(&mut self, owner: u32, kind: &str, now: f64) {
+        use super::player::DummyKind;
+        let slot = self.slot(owner);
+        let kind = match kind {
+            "still" => Some(DummyKind::Still),
+            "drive" => Some(DummyKind::Drive),
+            "chase" => Some(DummyKind::Chase),
+            _ => None,
+        };
+        self.game.spawn_dummy(slot, kind, now);
+    }
+
+    /// `kickBots(p)`.
+    pub fn kick_bots(&mut self, id: u32, now: f64) {
+        self.game.kick_bots(id, now);
     }
 
     /// Airstrikes whose rockets are still falling (`game.strikes.length`).
@@ -638,7 +803,15 @@ impl Lab<'_> {
     /// Airstrike has landed at `at`.
     pub fn call_strike(&mut self, owner: u32, at: [f64; 3], now: f64) {
         let team = self.game.players[self.slot(owner)].team;
-        self.game.call_strike(at, owner, team, now);
+        let call = super::traps::StrikeCall {
+            at,
+            vx: 0.0,
+            vz: 1.0,
+            owner,
+            team,
+            fx: None,
+        };
+        self.game.call_strike(call, Default::default(), now);
     }
 
     /// `game.mines.push({ owner, team, x, y, z, armAt: 0, ... })`: a mine of this driver
@@ -654,6 +827,7 @@ impl Lab<'_> {
             arm_at: 0.0,
             expire: now + super::traps::TRAP_LIFE_MS,
             decoy: false,
+            open: None,
         });
     }
 
@@ -670,9 +844,9 @@ impl Lab<'_> {
         target: Option<u32>,
         now: f64,
     ) {
-        let target = target.map(|id| self.slot(id));
+        let target: Vec<usize> = target.map(|id| self.slot(id)).into_iter().collect();
         self.game
-            .explode(at, owner, team, spec, how, target, None, now);
+            .explode(at, owner, team, spec, how, &target, None, now);
     }
 }
 
@@ -686,5 +860,202 @@ impl Lab<'_> {
     /// Where a bot holds the wheel between two thoughts (`p.held`).
     pub fn held(&self, id: u32) -> Option<crate::physics::Input> {
         self.game.players[self.slot(id)].bot?.held
+    }
+
+    /// The match as the game shows it to its own bots. `tests/transcript.rs` plays the
+    /// people of its recordings with brains that look at this and answer over a socket.
+    pub fn world(&self) -> impl crate::bots::World + '_ {
+        self.game.field()
+    }
+}
+
+/// The shots of a game as they were at one moment, to put back later
+/// (`const bomb = { ...game.projectiles[0] }`). See [`Lab::copy_shots`].
+#[derive(Clone, Debug)]
+pub struct ShotsCopy(Vec<super::shots::Shot>);
+
+// ---------- Lob-Grenukes that lie waiting, and the end of a match ----------
+impl Lab<'_> {
+    /// `Object.assign(game.projectiles[index], { stuck: true, fuseAt: Infinity, vx: 0,
+    /// vy: 0, vz: 0 })`: the shot lies where it is and never goes off by itself.
+    pub fn lay_shot(&mut self, index: usize) {
+        let shot = &mut self.game.shots[index];
+        shot.stuck = true;
+        shot.fuse_at = f64::INFINITY;
+        (shot.flight.vx, shot.flight.vy, shot.flight.vz) = (0.0, 0.0, 0.0);
+    }
+
+    /// `game.projectiles[index].tripAt = undefined`: nobody has come close to it yet.
+    pub fn untrip_shot(&mut self, index: usize) {
+        self.game.shots[index].trip_at = None;
+    }
+
+    /// `game.projectiles.map((s) => ({ ...s }))`: every shot as it is now.
+    pub fn copy_shots(&self) -> ShotsCopy {
+        ShotsCopy(self.game.shots.clone())
+    }
+
+    /// `game.projectiles = copy.map((s) => ({ ...s }))`.
+    pub fn paste_shots(&mut self, copy: &ShotsCopy) {
+        self.game.shots.clone_from(&copy.0);
+    }
+
+    /// `game.seenKart(target, viewer, now)`: where the viewer saw the target's kart at
+    /// `now`, as `[x, y, z]`. Where the kart is, if the viewer sees nothing late.
+    pub fn seen_kart(&self, target: u32, viewer: u32, now: f64) -> [f64; 3] {
+        let e = &self.game.players[self.slot(target)];
+        let viewer = &self.game.players[self.slot(viewer)];
+        match super::lagcomp::seen_kart(e, Some(viewer), now) {
+            Some(seen) => [seen.x, seen.y, seen.z],
+            None => [e.kart.x, e.kart.y, e.kart.z],
+        }
+    }
+
+    /// `game.match.judge(now)`: decides whether the match is over.
+    pub fn judge(&mut self, now: f64) {
+        self.game.judge(now);
+    }
+}
+
+// ---------- fire, punches and mixes, for `game_newweapons` and `game_randomizer` ----------
+impl Lab<'_> {
+    /// `game.fires.push({ owner, team, x, y, z, until, size })`: a fire that is there
+    /// without having been lit, on whatever side the test says. `size` is left out for a
+    /// Molotov's own.
+    pub fn light_fire(
+        &mut self,
+        owner: u32,
+        team: Team,
+        at: [f64; 3],
+        until: f64,
+        size: Option<f64>,
+    ) {
+        let id = self.game.take_id();
+        self.game.fires.push(super::fires::Blaze {
+            id,
+            owner,
+            team,
+            at,
+            until,
+            caught: None,
+            size,
+            ice: false,
+        });
+    }
+
+    /// `[...game.fires[index].caught]`: the ids of the drivers the fire landed on who
+    /// have not been out of it since. Nothing before the fire's first tick.
+    pub fn fire_caught(&self, index: usize) -> Option<Vec<u32>> {
+        self.game.fires[index].caught.clone()
+    }
+
+    /// `updateGlove(p, now)`.
+    pub fn update_glove(&mut self, id: u32, now: f64) {
+        let slot = self.slot(id);
+        self.game.update_glove(slot, now);
+    }
+
+    /// Whether a driver's glove is out (`!!p.glove`).
+    pub fn gloving(&self, id: u32) -> bool {
+        self.game.players[self.slot(id)].glove.is_some()
+    }
+
+    /// `sendFlying(p, { yaw, spin, power }, { by, team, hit: new Set() }, now, 0)`: the
+    /// kart is thrown by a new punch of the driver `by`.
+    pub fn send_flying(&mut self, id: u32, yaw: f64, spin: f64, power: f64, by: u32, now: f64) {
+        let slot = self.slot(id);
+        let team = self.game.players[self.slot(by)].team;
+        let flight = self.game.new_flight(super::player::By { owner: by, team });
+        self.game
+            .send_flying(slot, yaw, spin, power, flight, now, 0.0);
+    }
+
+    /// Who hurt a driver last, or 0 (`p.lastAttacker`).
+    pub fn last_attacker(&self, id: u32) -> u32 {
+        self.game.players[self.slot(id)].last_attacker
+    }
+
+    /// `p.lastAttacker = attacker`.
+    pub fn set_last_attacker(&mut self, id: u32, attacker: u32) {
+        let slot = self.slot(id);
+        self.game.players[slot].last_attacker = attacker;
+    }
+
+    /// `fireAt({ id: 1, owner, team, x, y, z }, tally, rounds, how)`: a gun of this
+    /// driver's at `at` fires `rounds`. `rest` is the tally its earlier rounds left, and
+    /// what comes back is the tally now.
+    pub fn fire_at(
+        &mut self,
+        owner: u32,
+        at: [f64; 3],
+        rest: f64,
+        rounds: f64,
+        how: Cause,
+        now: f64,
+    ) -> f64 {
+        let team = self.game.players[self.slot(owner)].team;
+        let gun = super::combat::Muzzle {
+            id: 1,
+            owner,
+            team,
+            at,
+        };
+        self.game.fire_at(gun, rest, rounds, how, None, now)
+    }
+
+    /// `deploySentry({ x, y, z, owner, team, mix: mixOf('sentry', key) }, now)`: a Lob
+    /// Sentry of this driver's with a mix, where its ball came to rest at `at`.
+    pub fn deploy_mixed_sentry(&mut self, owner: u32, at: [f64; 3], key: &str, now: f64) {
+        let team = self.game.players[self.slot(owner)].team;
+        let ball = crate::weapons::Vec3 {
+            x: at[0],
+            y: at[1],
+            z: at[2],
+        };
+        let mix = crate::mixes::mix_of(Weapon::Sentry, key);
+        let life = rules().weapons.sentry.life_ms;
+        let by = super::player::By { owner, team };
+        self.game.deploy_turret(ball, by, mix, life, now);
+    }
+
+    /// When each Lob Sentry folds up (`game.sentries.map((s) => s.expire)`).
+    pub fn turret_expiries(&self) -> Vec<f64> {
+        self.game.turrets.iter().map(|t| t.expire).collect()
+    }
+
+    /// Whose each mine and Fake Loot Box is (`game.mines.map((m) => m.owner)`).
+    pub fn trap_owners(&self) -> Vec<u32> {
+        self.game.traps.iter().map(|t| t.owner).collect()
+    }
+
+    /// The middle of each Airstrike under way, as `[x, z]`
+    /// (`game.strikes.map((s) => [s.x, s.z])`).
+    pub fn barrage_spots(&self) -> Vec<[f64; 2]> {
+        let spot = |b: &super::traps::Barrage| [b.hazard().x, b.hazard().z];
+        self.game.barrages.iter().map(spot).collect()
+    }
+
+    /// `p.action.used = bits`: these balls of a mixed Spiky have gone off.
+    pub fn set_balls_used(&mut self, id: u32, bits: u32) {
+        let slot = self.slot(id);
+        if let Some(action) = &mut self.game.players[slot].action {
+            action.used = bits;
+        }
+    }
+
+    /// `p.lastInput = seq`: drive commands up to this number are on their way.
+    pub fn set_last_input(&mut self, id: u32, seq: f64) {
+        let slot = self.slot(id);
+        self.game.players[slot].last_input = seq;
+    }
+
+    /// `game.random = yes`: turns the Randomizer on or off in the middle of a game.
+    pub fn set_random(&mut self, yes: bool) {
+        self.game.config.random = yes;
+    }
+
+    /// `balanceBots()`.
+    pub fn balance_bots(&mut self, now: f64) {
+        self.game.balance_bots(now);
     }
 }

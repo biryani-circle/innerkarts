@@ -2,12 +2,12 @@
 //!
 //! Queries that only add, subtract, multiply, divide and compare are held to the JavaScript
 //! exactly: those operations give the same double in any language. That is `topAt`,
-//! `groundAt`, `solidAt`, `padAt` and `blocked` without a heading.
+//! `groundAt`, `solidAt`, `wayOut`, `padAt` and `blocked` without a heading.
 //!
 //! Where a heading comes in, its sine and cosine do too, and those agree with JavaScript
 //! only to within the last bit (see `innerkarts_sim::js`). So the positions that `slideOff`
-//! and `separateKart` leave a kart at, and the distance of `bodyDist2`, are compared within
-//! 1e-9. `blocked` with a heading, `reverseLedge` and `bodiesTouch` answer yes, no or a fixed
+//! and `separateKart` leave a kart at, the place `touchPoint` finds on its body, and the
+//! distance of `bodyDist2`, are compared within 1e-9. `blocked` with a heading, `reverseLedge` and `bodiesTouch` answer yes, no or a fixed
 //! height, which cannot be "close": they are compared exactly, and a sample would have to
 //! sit within that last bit of a wall for the two to disagree.
 
@@ -125,6 +125,30 @@ fn karts_are_pushed_out_of_walls_alike() {
 }
 
 #[test]
+fn karts_touch_walls_at_the_same_place() {
+    in_each_arena(|arena, golden| {
+        golden.replay("touchPoint", |(x, y, z, yaw): (f64, f64, f64, f64)| {
+            arena
+                .surfaces
+                .touch_point(&Kart::new(x, y, z, yaw))
+                .map(Num)
+        });
+    });
+}
+
+#[test]
+fn the_way_out_of_a_solid_is_the_same() {
+    in_each_arena(|arena, golden| {
+        golden.replay("wayOut", |(x, y, z): (f64, f64, f64)| {
+            arena
+                .surfaces
+                .way_out(x, y, z)
+                .map(|way| [way.x, way.y, way.z].map(Num))
+        });
+    });
+}
+
+#[test]
 fn bodies_are_measured_alike() {
     in_each_arena(|_, golden| {
         golden.replay(
@@ -168,6 +192,8 @@ fn every_recorded_case_is_replayed() {
         "slideOff",
         "solidAt",
         "topAt",
+        "touchPoint",
+        "wayOut",
     ];
     in_each_arena(|_, golden| assert_eq!(golden.cases(), replayed));
 }

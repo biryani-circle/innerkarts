@@ -12,9 +12,10 @@ use super::{Agree, Compare};
 
 /// The fields of a row, in order. The golden file of the physics names them too, and
 /// `tests/physics.rs` holds the two lists against each other.
-pub const FIELDS: [&str; 22] = [
-    "x", "y", "z", "yaw", "vx", "vy", "vz", "speed", "corner", "grounded", "boostT", "orbitT",
-    "starT", "iceT", "padCd", "clearT", "pitch", "roll", "pitchV", "rollV", "dip", "hops",
+pub const FIELDS: [&str; 32] = [
+    "x", "y", "z", "yaw", "vx", "vy", "vz", "speed", "corner", "bite", "thrown", "grounded",
+    "boostT", "orbitT", "starT", "iceT", "coldT", "slideT", "spin", "padCd", "pitch", "roll",
+    "pitchV", "rollV", "dip", "hops", "climb", "climbY", "climbX", "climbZ", "hop", "hopY",
 ];
 
 /// A kart read from a row.
@@ -27,7 +28,7 @@ impl<'de> Deserialize<'de> for Row {
         if values.len() != FIELDS.len() {
             return Err(D::Error::invalid_length(
                 values.len(),
-                &"a kart's 22 fields",
+                &"a kart's 32 fields",
             ));
         }
         // Put the names back and let the kart read itself, so a field that changes its
@@ -40,7 +41,7 @@ impl<'de> Deserialize<'de> for Row {
 }
 
 /// Every field of a kart as a number, a yes being 1.
-pub fn numbers(k: &Kart) -> [f64; 22] {
+pub fn numbers(k: &Kart) -> [f64; 32] {
     [
         k.x,
         k.y,
@@ -51,19 +52,29 @@ pub fn numbers(k: &Kart) -> [f64; 22] {
         k.vz,
         k.speed,
         k.corner,
+        k.bite,
+        k.thrown,
         f64::from(u8::from(k.grounded)),
         k.boost_t,
         k.orbit_t,
         k.star_t,
         k.ice_t,
+        k.cold_t,
+        k.slide_t,
+        k.spin,
         k.pad_cd,
-        k.clear_t,
         k.pitch,
         k.roll,
         k.pitch_v,
         k.roll_v,
         k.dip,
         f64::from(k.hops),
+        k.climb,
+        k.climb_y,
+        k.climb_x,
+        k.climb_z,
+        k.hop,
+        k.hop_y,
     ]
 }
 

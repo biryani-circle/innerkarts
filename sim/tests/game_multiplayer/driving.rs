@@ -85,7 +85,7 @@ fn commands_sent_a_frame_at_a_time_move_the_kart_as_the_browser_predicted() {
                 steer,
             };
             for _ in 0..2 {
-                step_kart(arena, &mut mirror, controls, net().step);
+                step_kart(arena, &mut mirror, controls, net().step, None);
             }
             let s = 2 * (frame + 1);
             d.send(
@@ -101,7 +101,7 @@ fn commands_sent_a_frame_at_a_time_move_the_kart_as_the_browser_predicted() {
 }
 
 #[test]
-fn boost_ice_blocked_inputs_and_the_three_second_thaw_are_enforced_for_human_drivers() {
+fn boost_ice_blocked_inputs_and_the_two_second_thaw_are_enforced_for_human_drivers() {
     in_each_arena(|arena| {
         let mut d = Duel::new(arena);
         let (red, blue) = (d.red, d.blue);
@@ -111,7 +111,14 @@ fn boost_ice_blocked_inputs_and_the_three_second_thaw_are_enforced_for_human_dri
         assert!(d.hp(blue) < 100.0 && d.hp(blue) > 0.0);
         assert_eq!(d.kart(blue).boost_t, 0.0);
         let frozen = d.snap(blue)["frozen"].as_f64().expect("a time");
-        assert!(frozen > 2800.0 && frozen <= 3000.0);
+        assert!(frozen > 1800.0 && frozen <= 2000.0);
+        let until = d.driver(blue).frozen_until;
+        d.freeze(blue, 2000.0);
+        assert_eq!(
+            d.driver(blue).frozen_until,
+            until,
+            "another hit does not make it longer"
+        );
         let mut s = 0;
         while d.now() + net().tick_ms < d.driver(blue).frozen_until {
             s += 1;
@@ -224,13 +231,13 @@ fn a_flag_replaces_the_equipped_weapon_blocks_pickups_and_can_be_handed_off_with
 }
 
 #[test]
-fn spiky_boosts_human_driving_and_prediction_only_during_the_six_second_action() {
+fn spiky_boosts_human_driving_and_prediction_only_during_the_five_second_action() {
     in_each_arena(|arena| {
         let mut d = Duel::new(arena);
         let (red, blue) = (d.red, d.blue);
         d.nudge(blue, |k| k.z += 10.0);
         d.use_weapon(red, Weapon::Orbit);
-        assert_eq!(d.kart(red).orbit_t, 6.0);
+        assert_eq!(d.kart(red).orbit_t, 5.0);
         let predicted = drive_ahead_as_predicted(&mut d, arena);
         assert_eq!(predicted.speed, MAX_SPEED * SPIKY_MULTIPLIER);
         assert_eq!(predicted.boost_t, 0.0);
@@ -246,7 +253,7 @@ fn spiky_boosts_human_driving_and_prediction_only_during_the_six_second_action()
 }
 
 #[test]
-fn invincibility_is_a_touch_faster_than_spiky_in_prediction_and_on_the_server_and_ends_on_time() {
+fn invincibility_is_a_touch_slower_than_spiky_in_prediction_and_on_the_server_and_ends_on_time() {
     in_each_arena(|arena| {
         let mut d = Duel::new(arena);
         let (red, blue) = (d.red, d.blue);
@@ -255,8 +262,8 @@ fn invincibility_is_a_touch_faster_than_spiky_in_prediction_and_on_the_server_an
         assert_eq!(d.kart(red).star_t, 5.0);
         let predicted = drive_ahead_as_predicted(&mut d, arena);
         assert!((predicted.speed - MAX_SPEED * STAR_MULTIPLIER).abs() < 1e-9);
-        assert_eq!(SPIKY_MULTIPLIER, 1.1);
-        assert_eq!(STAR_MULTIPLIER, 1.12);
+        assert_eq!(SPIKY_MULTIPLIER, 1.5);
+        assert_eq!(STAR_MULTIPLIER, 1.4625);
         d.wait(4000.0);
         assert_eq!(d.kart(red).star_t, 0.0);
         d.use_weapon(red, Weapon::Shield);
@@ -265,18 +272,19 @@ fn invincibility_is_a_touch_faster_than_spiky_in_prediction_and_on_the_server_an
     });
 }
 
-/// Red drives straight ahead for 1.27 s, an update's worth of commands in each message.
+/// Red drives straight ahead for 1.47 s, which is how long top speed takes, an update's
+/// worth of commands in each message.
 /// After every update its kart is where the browser's physics put it. Returns that kart.
 fn drive_ahead_as_predicted(d: &mut Duel, arena: &Arena) -> Kart {
     let red = d.red;
     let every = net().snapshot_every;
     let mut predicted = d.kart(red);
     let mut s = every;
-    while s <= steps_in(1.27) {
+    while s <= steps_in(1.47) {
         d.input_with(red, s, json!({ "n": every }));
         d.update(1);
         for _ in 0..every {
-            step_kart(arena, &mut predicted, AHEAD, net().step);
+            step_kart(arena, &mut predicted, AHEAD, net().step, None);
         }
         assert_eq!(d.snap_kart(red), predicted);
         s += every;

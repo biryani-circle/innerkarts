@@ -11,7 +11,7 @@
 
 use std::sync::LazyLock;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::net::Net;
 use crate::table::Table;
@@ -26,6 +26,7 @@ pub struct Rules {
     pub surfaces: KartSize,
     pub map: MapRules,
     pub weapons: Weapons,
+    pub mixes: Mixes,
     pub ctf: Ctf,
     pub garage: Garage,
     pub setup: Setup,
@@ -58,6 +59,7 @@ pub struct Physics {
     pub gravity: f64,
     pub jump_vy: f64,
     pub jump_speed: f64,
+    pub punch_speed: f64,
     pub balance: f64,
 }
 
@@ -84,7 +86,7 @@ pub struct MapRules {
 
 /// A pickup. The order is that of `WEAPON_LIST`, so `weapon as usize` is its number in a
 /// snapshot. A test fails if the JavaScript reorders them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Weapon {
     Heavy,
@@ -101,6 +103,32 @@ pub enum Weapon {
     Sentry,
     Airstrike,
     Slash,
+    Molotov,
+    Powerpunch,
+}
+
+impl Weapon {
+    /// The name it has in `WEAPON_LIST` and in a message.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Weapon::Heavy => "heavy",
+            Weapon::Rocket => "rocket",
+            Weapon::Frost => "frost",
+            Weapon::Burst => "burst",
+            Weapon::Minigun => "minigun",
+            Weapon::Mine => "mine",
+            Weapon::Orbit => "orbit",
+            Weapon::Sticky => "sticky",
+            Weapon::Cannon => "cannon",
+            Weapon::Shield => "shield",
+            Weapon::Decoy => "decoy",
+            Weapon::Sentry => "sentry",
+            Weapon::Airstrike => "airstrike",
+            Weapon::Slash => "slash",
+            Weapon::Molotov => "molotov",
+            Weapon::Powerpunch => "powerpunch",
+        }
+    }
 }
 
 /// Something in flight. The order is that of `PROJ_KINDS`, its number in a snapshot.
@@ -115,6 +143,7 @@ pub enum ProjKind {
     Sticky,
     Sentry,
     Airstrike,
+    Molotov,
 }
 
 /// How a weapon is fired: at once, as a sequence over time, or thrown after holding.
@@ -135,7 +164,6 @@ pub struct WeaponSpec {
     pub unit: String,
     #[serde(default)]
     pub secret: bool,
-    pub auto_at: Option<f64>,
     pub weight: f64,
     pub tier: usize,
 }
@@ -151,6 +179,16 @@ pub struct Tier {
 /// A `[distance, damage]` point of a blast's falloff.
 pub type DamageAt = [f64; 2];
 
+/// How the damage of a blast fades outside its lethal `core`: `STICKY_FADE`.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fade {
+    pub core: f64,
+    pub near: f64,
+    pub far: f64,
+    pub curve: f64,
+}
+
 /// What an explosion does around itself: the part of a table entry that `blastDamage` and
 /// the server's `explode` read. Projectiles, mines, wrecks and airstrikes all carry one.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -161,8 +199,12 @@ pub struct Blast {
     pub splash: Option<DamageAt>,
     pub rings: Option<Vec<DamageAt>>,
     pub falloff: Option<Vec<DamageAt>>,
+    pub fade: Option<Fade>,
     #[serde(default)]
     pub from_body: bool,
+    /// Measured in every direction alike, as a sphere.
+    #[serde(default)]
+    pub round: bool,
     #[serde(default)]
     pub wreck: bool,
     pub tall: Option<f64>,
@@ -198,6 +240,7 @@ pub struct Mine {
 #[serde(from = "StrikeEntry")]
 pub struct Strike {
     pub radius: f64,
+    pub spread: f64,
     pub delay_ms: f64,
     pub ms: f64,
     pub rockets: u32,
@@ -226,11 +269,16 @@ struct ProjectileEntry {
     splash: Option<DamageAt>,
     rings: Option<Vec<DamageAt>>,
     falloff: Option<Vec<DamageAt>>,
+    fade: Option<Fade>,
     #[serde(default)]
     from_body: bool,
     #[serde(default)]
+    round: bool,
+    #[serde(default)]
     wreck: bool,
     tall: Option<f64>,
+    #[serde(default)]
+    silent: bool,
 }
 
 impl From<ProjectileEntry> for Projectile {
@@ -249,9 +297,12 @@ impl From<ProjectileEntry> for Projectile {
                 splash: e.splash,
                 rings: e.rings,
                 falloff: e.falloff,
+                fade: e.fade,
                 from_body: e.from_body,
+                round: e.round,
                 wreck: e.wreck,
                 tall: e.tall,
+                silent: e.silent,
                 ..Blast::default()
             },
         }
@@ -283,6 +334,7 @@ impl From<MineEntry> for Mine {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct StrikeEntry {
     radius: f64,
+    spread: f64,
     delay_ms: f64,
     ms: f64,
     rockets: u32,
@@ -299,6 +351,7 @@ impl From<StrikeEntry> for Strike {
     fn from(e: StrikeEntry) -> Self {
         Strike {
             radius: e.radius,
+            spread: e.spread,
             delay_ms: e.delay_ms,
             ms: e.ms,
             rockets: e.rockets,
@@ -330,6 +383,9 @@ pub struct Sentry {
     pub life_ms: f64,
     pub start_ms: f64,
     pub height: f64,
+    pub r: f64,
+    pub range: f64,
+    pub power: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -351,6 +407,7 @@ pub struct Seq {
 pub struct Slash {
     pub range: f64,
     pub away_ms: f64,
+    pub guard_ms: f64,
     pub steps: u32,
     pub half: f64,
 }
@@ -360,9 +417,61 @@ pub struct Slash {
 pub struct Sticky {
     pub quiet_ms: f64,
     pub fuse_ms: f64,
-    pub arm_ms: f64,
-    pub near: f64,
+    pub trip_ms: f64,
+}
+
+/// `FIRE.outer`: what a kart that stays out of the middle has taken after each hit.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FireOuter {
+    pub from: f64,
+    pub taken: Vec<f64>,
+}
+
+/// `FIRE.after`: how a kart keeps burning once it is out.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FireAfter {
+    pub hits: f64,
+    pub dmg: f64,
+    pub gap: f64,
+    pub per: f64,
+}
+
+/// `FIRE`: the ground a Molotov sets alight.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fire {
+    pub radius: f64,
+    pub ms: f64,
+    pub dmg: f64,
+    pub gap: f64,
+    pub quicken: f64,
+    pub min: f64,
+    pub tall: f64,
+    pub outer: FireOuter,
+    pub after: FireAfter,
+}
+
+/// `ARROW`: the blocks of the aiming arrow. Only browsers draw it.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Arrow {
+    pub block: f64,
+    pub gap: f64,
+    pub head: f64,
+}
+
+/// `PUNCH`: the glove of the Power Punch.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Punch {
     pub reach: f64,
+    pub size: f64,
+    pub spring: f64,
+    pub out_ms: f64,
+    pub hold_ms: f64,
+    pub back_ms: f64,
 }
 
 /// The data of `shared/weapons.js`.
@@ -371,6 +480,8 @@ pub struct Sticky {
 pub struct Weapons {
     pub weapons: Table<Weapon, WeaponSpec>,
     pub weapon_list: Vec<Weapon>,
+    pub lob_list: Vec<Weapon>,
+    pub melee_list: Vec<Weapon>,
     pub tiers: Vec<Tier>,
     pub proj: Table<ProjKind, Projectile>,
     pub proj_kinds: Vec<ProjKind>,
@@ -386,6 +497,11 @@ pub struct Weapons {
     pub decoy: Blast,
     pub wreck: Blast,
     pub sticky: Sticky,
+    pub lethal: f64,
+    pub trip: f64,
+    pub fire: Fire,
+    pub arrow: Arrow,
+    pub punch: Punch,
     pub gun: Gun,
     pub sentry: Sentry,
     pub strike: Strike,
@@ -413,6 +529,179 @@ impl Weapons {
             .get(&kind)
             .expect("every kind has an entry in PROJ")
     }
+}
+
+// ---------- the Randomizer ----------
+
+/// What a mixed shot or ball does where it lands. The order is that of `HITS`, its number
+/// in a snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Hit {
+    Nuke,
+    Lob,
+    Shell,
+    Strike,
+    Fire,
+    Ice,
+    Freeze,
+    Lay,
+    Scatter,
+    Punch,
+    Sentry,
+    Strikes,
+    Sentries,
+    Mines,
+}
+
+/// What the rounds of a mixed Machine Gun do: a mix's `gun`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MixGun {
+    Burn,
+    Freeze,
+}
+
+/// What a mixed mine layer drops behind the kart: a mix's `drop`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MixDrop {
+    Lay,
+    Box,
+}
+
+/// What a mixed Invincibility leaves behind: a mix's `trail`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MixTrail {
+    Fire,
+    Lay,
+}
+
+/// What is inside a mixed fake loot box: a mix's `open`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MixOpen {
+    Sentry,
+    Ice,
+}
+
+/// What happens to everyone a mixed glove hits: a mix's `punch`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MixPunch {
+    Mines,
+    Strike,
+}
+
+/// One entry of `MIXES`: a weapon that does something else. `shared/mixes.js` says what
+/// each field means. Most entries have only one or two of them.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mix {
+    /// Its name among the mixes of its weapon, which is what travels on the wire.
+    pub key: String,
+    pub label: String,
+    pub unit: String,
+    pub hit: Option<Hit>,
+    pub touch: Option<Hit>,
+    pub times: Option<u32>,
+    pub fires: Option<Weapon>,
+    pub carpet: Option<u32>,
+    pub punch: Option<MixPunch>,
+    pub shoot: Option<ProjKind>,
+    pub gun: Option<MixGun>,
+    pub power: Option<f64>,
+    #[serde(default)]
+    pub single: bool,
+    pub drop: Option<MixDrop>,
+    pub trail: Option<MixTrail>,
+    pub gap: Option<f64>,
+    pub open: Option<MixOpen>,
+    pub rockets: Option<u32>,
+}
+
+/// `SMALL_STRIKE`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmallStrike {
+    pub radius: f64,
+    pub rockets: u32,
+    pub ms: f64,
+}
+
+/// `SMALL_FIRE`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmallFire {
+    pub size: f64,
+    pub ms: f64,
+}
+
+/// `FREEZE_BURST`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FreezeBurst {
+    pub radius: f64,
+    pub dmg: f64,
+}
+
+/// `PUNCH_BURST`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PunchBurst {
+    pub radius: f64,
+    pub bullet: f64,
+    pub keep: f64,
+}
+
+/// `ICE_POOL`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct IcePool {
+    pub ms: f64,
+    pub solid_s: f64,
+    pub bite_s: f64,
+}
+
+/// `FREEZE_RAY`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FreezeRay {
+    pub solid_s: f64,
+    pub bite_s: f64,
+}
+
+/// `LOOSE_MINES`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LooseMines {
+    pub ms: f64,
+    pub count: u32,
+    pub radius: f64,
+    pub every: f64,
+    pub most: u32,
+}
+
+/// The data of `shared/mixes.js`. Its functions are in [`crate::mixes`].
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "SCREAMING_SNAKE_CASE")]
+pub struct Mixes {
+    pub mixes: Table<Weapon, Vec<Mix>>,
+    pub hits: Vec<Hit>,
+    pub small_strike: SmallStrike,
+    pub small_fire: SmallFire,
+    pub freeze_burst: FreezeBurst,
+    pub punch_burst: PunchBurst,
+    /// A Nuke that kills within a kart length: `PROJ.heavy` with a wider core.
+    pub mix_nuke: Projectile,
+    /// Only that core, and silent.
+    pub nuke_core: Projectile,
+    pub burst_sentry_ms: f64,
+    pub opens: f64,
+    pub ice_pool: IcePool,
+    pub freeze_ray: FreezeRay,
+    pub loose_mines: LooseMines,
 }
 
 // ---------- capture the flag ----------
@@ -496,7 +785,17 @@ pub struct Limits {
 #[serde(deny_unknown_fields, rename_all = "SCREAMING_SNAKE_CASE")]
 pub struct Setup {
     pub levels: Vec<String>,
+    pub pickups: Vec<String>,
+    pub bot_types: Table<String, BotType>,
     pub limits: Limits,
+}
+
+/// An entry of `BOT_TYPES`: what the menu calls a kind of bot and says about it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotType {
+    pub label: String,
+    pub about: String,
 }
 
 #[cfg(test)]
@@ -514,7 +813,7 @@ mod tests {
             assert_eq!(*weapon as usize, index, "{weapon:?} moved in WEAPON_LIST");
             assert!(weapons.spec(*weapon).count > 0);
         }
-        assert_eq!(weapons.weapon_list.len(), Weapon::Slash as usize + 1);
+        assert_eq!(weapons.weapon_list.len(), Weapon::Powerpunch as usize + 1);
     }
 
     #[test]
@@ -528,7 +827,7 @@ mod tests {
             assert_eq!(*kind as usize, index, "{kind:?} moved in PROJ_KINDS");
             assert!(weapons.projectile(*kind).life > 0.0);
         }
-        assert_eq!(weapons.proj_kinds.len(), ProjKind::Airstrike as usize + 1);
+        assert_eq!(weapons.proj_kinds.len(), ProjKind::Molotov as usize + 1);
     }
 
     #[test]
@@ -537,7 +836,13 @@ mod tests {
         for (weapon, spec) in weapons.weapons.iter() {
             let tier = &weapons.tiers[spec.tier];
             assert!(tier.items.contains(weapon));
-            assert_eq!(tier.weight, spec.weight);
+            // The Power Punch shows up twice as often as the rest of its tier.
+            let share = if *weapon == Weapon::Powerpunch {
+                2.0
+            } else {
+                1.0
+            };
+            assert_eq!(tier.weight * share, spec.weight);
         }
     }
 
@@ -550,6 +855,48 @@ mod tests {
         assert!(weapons.projectile(ProjKind::Shell).speed.is_none());
         assert_eq!(weapons.strike.blast.kick, Some(4.0));
         assert_eq!(weapons.mine.blast.splash, Some([40.0, 20.0]));
+    }
+
+    #[test]
+    fn every_weapon_has_its_mixes() {
+        let mixes = &rules().mixes;
+        assert_eq!(
+            mixes.mixes.keys().copied().collect::<Vec<_>>(),
+            rules().weapons.weapon_list
+        );
+        for (index, hit) in mixes.hits.iter().enumerate() {
+            assert_eq!(*hit as usize, index, "{hit:?} moved in HITS");
+        }
+        assert_eq!(mixes.hits.len(), Hit::Mines as usize + 1);
+        for list in mixes.mixes.values() {
+            assert!(!list.is_empty());
+        }
+        assert_eq!(
+            mixes.mix_nuke.blast.falloff.as_ref().map(|f| f[0]),
+            Some([5.0, 100.0])
+        );
+        assert!(mixes.nuke_core.blast.silent && !mixes.mix_nuke.blast.silent);
+    }
+
+    #[test]
+    fn the_lists_of_weapons_follow_their_families() {
+        let weapons = &rules().weapons;
+        let lobs: Vec<_> = weapons
+            .weapons
+            .iter()
+            .filter(|(_, spec)| spec.family == Family::Lob)
+            .map(|(weapon, _)| *weapon)
+            .collect();
+        assert_eq!(weapons.lob_list, lobs);
+        assert!(weapons.melee_list.contains(&Weapon::Powerpunch));
+        assert_eq!(
+            weapons.lethal,
+            weapons
+                .projectile(ProjKind::Sticky)
+                .blast
+                .fade
+                .map_or(0.0, |f| f.core)
+        );
     }
 
     #[test]

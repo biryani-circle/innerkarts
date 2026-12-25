@@ -16,7 +16,9 @@ mod support;
 use innerkarts_sim::arena::Arena;
 use innerkarts_sim::kart::Kart;
 use innerkarts_sim::net::net;
-use innerkarts_sim::physics::{Input, collide_all, freeze_kart, knock_kart, ramming, step_kart};
+use innerkarts_sim::physics::{
+    Input, collide_all, freeze_kart, knock_kart, on_ramp, punch_kart, ramming, step_kart,
+};
 use serde::Deserialize;
 use support::karts::{Gap, Row};
 use support::{Golden, in_each_arena};
@@ -29,6 +31,11 @@ enum First {
     Knock(usize, f64, f64, f64),
     /// Kart `.0` is frozen for `.1` seconds.
     Freeze(usize, f64),
+    /// Kart `.0` has frostbite for `.1` seconds.
+    Cold(usize, f64),
+    /// Kart `.0` is punched toward the heading `.1`, with this spin and this power. How
+    /// much of a ramp it stands on is asked of `on_ramp`, as the server does.
+    Punch(usize, f64, f64, f64),
 }
 
 /// A stretch of a drive: so many steps, what each driver holds as `[throttle, steer]`, and
@@ -59,11 +66,11 @@ impl Allowed {
 fn step_all(arena: &Arena, karts: &mut [Kart], held: &[[f64; 2]]) {
     let dt = net().step;
     for (kart, &[throttle, steer]) in karts.iter_mut().zip(held) {
-        step_kart(arena, kart, Input { throttle, steer }, dt);
+        step_kart(arena, kart, Input { throttle, steer }, dt, None);
     }
     let rams: Vec<bool> = karts.iter().map(ramming).collect();
     let bumps = |a: usize, b: usize| a % 2 == b % 2 || !(rams[a] || rams[b]);
-    collide_all(arena, &mut karts.iter_mut().collect::<Vec<_>>(), bumps, dt);
+    collide_all(arena, &mut karts.iter_mut().collect::<Vec<_>>(), bumps);
 }
 
 /// Follows one recorded drive and returns the steps it took and the widest gap on the way.
@@ -78,6 +85,11 @@ fn follow(arena: &Arena, golden: &Golden, drive: &str) -> (u32, Gap) {
         match *first {
             Some(First::Knock(kart, vx, vy, vz)) => knock_kart(&mut karts[kart], vx, vy, vz),
             Some(First::Freeze(kart, seconds)) => freeze_kart(&mut karts[kart], seconds),
+            Some(First::Cold(kart, seconds)) => karts[kart].cold_t = seconds,
+            Some(First::Punch(kart, yaw, spin, power)) => {
+                let ramp = on_ramp(arena, &karts[kart], Some(yaw));
+                punch_kart(&mut karts[kart], yaw, spin, power, ramp);
+            }
             None => {}
         }
         for _ in 0..*count {
@@ -130,6 +142,18 @@ fn the_drives_cover_what_a_match_does() {
             "three karts in a heap",
             "knocked into the air",
             "frozen in a turn",
+            "brake and turn",
+            "head on into a wall",
+            "boosted into a wall",
+            "spiky over a slope",
+            "frostbite",
+            "punched across the floor",
+            "punched into a wall",
+            "punched along a wall",
+            "punched up a slope",
+            "punched into another kart",
+            "rear ended",
+            "side by side",
         ] {
             assert!(
                 drives.contains(&needed),

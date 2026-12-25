@@ -9,7 +9,7 @@ use super::brain::{Brain, Scene, Target};
 use super::goal::{Goal, Purpose};
 use super::place::{Point, clamp, gap, heading, or_one, wrap};
 use super::sight::line_clear;
-use super::world::{Driver, Hazard, World};
+use super::world::{Driver, Hazard, World, Zone};
 
 /// Seconds between two looks at whether the goal can be driven to in a straight line.
 const LOOK_EVERY: f64 = 0.2;
@@ -179,7 +179,7 @@ impl Brain {
     /// Extra route cost near known enemies and visible enemy mines: `danger(now)`, one
     /// number for each waypoint. Nothing for a bot that does not care.
     fn danger<W: World>(&self, scene: &Scene<W>) -> Option<Vec<f64>> {
-        if !self.skill.tactics || self.reckless {
+        if self.chaser.is_some() || !self.skill.tactics || self.reckless {
             return None;
         }
         let (world, p) = (scene.world, scene.me);
@@ -193,6 +193,7 @@ impl Brain {
         let traps: Vec<Hazard> = world.mines().filter(theirs).collect();
         let sentries: Vec<Hazard> = world.sentries().filter(theirs).collect();
         let strikes: Vec<Hazard> = world.strikes().filter(theirs).collect();
+        let fires: Vec<Zone> = world.fires().filter(|f| f.team != p.team).collect();
         let weapons = &rules().weapons;
         let cost = |w: &Point| {
             let mut cost = 0.0;
@@ -200,7 +201,7 @@ impl Brain {
                 cost += js::max(0.0, 24.0 - gap(e.kart, w)) * fear;
             }
             for s in &sentries {
-                cost += js::max(0.0, weapons.gun.range - gap(s, w));
+                cost += js::max(0.0, weapons.sentry.range - gap(s, w));
             }
             for s in &strikes {
                 if gap(s, w) < weapons.strike.radius {
@@ -212,6 +213,11 @@ impl Brain {
                     cost += 30.0;
                 }
             }
+            for f in &fires {
+                if gap(f, w) < f.radius + 2.0 {
+                    cost += 60.0;
+                }
+            }
             cost
         };
         Some(scene.nav.points().iter().map(cost).collect())
@@ -220,7 +226,7 @@ impl Brain {
     /// Bends the driving line around shots, mines and karts that kill on contact:
     /// `avoid(tx, tz, now)`.
     fn avoid<W: World>(&self, scene: &Scene<W>, (tx, tz): (f64, f64)) -> (f64, f64) {
-        if !self.skill.tactics {
+        if self.chaser.is_some() || !self.skill.tactics {
             return (tx, tz);
         }
         let (world, arena, p, k, now) = (
@@ -236,11 +242,10 @@ impl Brain {
         let clear = |x: f64, z: f64| line_clear(arena, k.x, k.y, k.z, x, z);
         let d = or_one(js::hypot(tx - k.x, tz - k.z));
         let (dx, dz) = ((tx - k.x) / d, (tz - k.z) / d);
-        // Under an airstrike, get out by the shortest way.
-        let strike = rules().weapons.strike.radius;
-        for s in world.strikes() {
+        // Under an airstrike or in a fire, get out by the shortest way.
+        for s in world.strike_zones().chain(world.fires()) {
             let from = gap(&s, k);
-            if s.team == p.team || from > strike + 2.0 {
+            if s.team == p.team || from > s.radius + 2.0 {
                 continue;
             }
             let away = or_one(from);
@@ -359,11 +364,11 @@ impl Brain {
                 self.at += 1;
                 continue;
             }
-            let look = 4.5 + sp * 0.12;
+            let look = 4.5 + sp * 0.14;
             let remain = (1.0 - t) * length;
             let after = self.path.get(self.at + 1).map(|&next| points[next]);
             self.corner_slow = false;
-            if let Some(after) = after.filter(|_| remain < 6.0 + sp * 0.45) {
+            if let Some(after) = after.filter(|_| remain < 6.0 + sp * 0.52) {
                 let turn = wrap(heading(&b, &after) - js::atan2(sx, sz)).abs();
                 self.corner_slow = turn > 0.6 && sp > 11.0;
             }
@@ -397,7 +402,7 @@ impl Brain {
         let dropping =
             !self.direct && stretch.is_some_and(|(from, to)| scene.nav.is_drop(from, to));
         // Reserve room for both tire slip and the motor's stopping distance.
-        let look = 1.5 + sp * 0.2 + sp * sp / 75.0;
+        let look = 1.5 + sp * 0.24 + sp * sp / 62.0;
         let mut y = k.y;
         let mut i = 1.0;
         while i <= look.ceil() {
@@ -459,7 +464,7 @@ impl Brain {
         }
         // A target inside the turning circle can only be orbited. Slow down until the
         // kart turns tightly enough.
-        let (near, radius) = (js::hypot(tx - k.x, tz - k.z), sp / 2.6);
+        let (near, radius) = (js::hypot(tx - k.x, tz - k.z), sp / 2.34);
         if near < 2.0 * radius && ad > 0.35 {
             let (side, ahead) = (near * js::sin(diff).abs(), near * js::cos(diff));
             if js::hypot(side - radius, ahead) < radius - 1.0 {

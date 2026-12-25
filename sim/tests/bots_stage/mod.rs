@@ -1,12 +1,12 @@
 //! A match set up by hand for the bots to look at: a [`World`] made of the rows that
-//! `tools/export/retired/stage.mjs` writes. `tests/bots.rs` stages frozen situations with it
+//! `tools/export/retired/stage.mjs` writes. `tests/bots.rs` stages still situations with it
 //! and `tests/bots_brain.rs` a whole recorded match, row by row.
 
 // Each test file uses its own part of this.
 #![allow(dead_code)]
 
 use innerkarts_sim::arena::Arena;
-use innerkarts_sim::bots::{Driver, DriverId, Flag, Hazard, LootBox, Shot, World};
+use innerkarts_sim::bots::{Driver, DriverId, Flag, Hazard, LootBox, Shot, World, Zone};
 use innerkarts_sim::kart::Kart;
 use innerkarts_sim::rules::{FlagState, Phase, Weapon};
 use innerkarts_sim::team::{PerTeam, Team};
@@ -51,6 +51,8 @@ type FlagRow = (FlagState, DriverId, f64, f64, f64);
 type ShotRow = (u32, u8, u8, f64, f64, f64, f64);
 /// `[team, x, z]`
 type HazardRow = (u8, f64, f64);
+/// `[team, x, z, radius]`
+type ZoneRow = (u8, f64, f64, f64);
 /// `[id, x, y, z, yaw, vx, vz]`, and for a bot's own kart `speed, pitch, grounded` after.
 pub type KartRow = Vec<f64>;
 
@@ -76,8 +78,10 @@ pub struct Changes {
     n: Option<Vec<HazardRow>>,
     /// The sentry guns.
     g: Option<Vec<HazardRow>>,
-    /// The airstrikes.
-    a: Option<Vec<HazardRow>>,
+    /// The airstrikes, each with its reach.
+    a: Option<Vec<ZoneRow>>,
+    /// Burning ground and pools of ice, each with its reach.
+    h: Option<Vec<ZoneRow>>,
     /// The times at which a staged situation is planned.
     pub at: Option<Vec<f64>>,
 }
@@ -114,7 +118,8 @@ pub struct Stage {
     shots: Vec<Shot>,
     mines: Vec<Hazard>,
     sentries: Vec<Hazard>,
-    strikes: Vec<Hazard>,
+    strikes: Vec<Zone>,
+    fires: Vec<Zone>,
 }
 
 impl Stage {
@@ -151,6 +156,7 @@ impl Stage {
             mines: Vec::new(),
             sentries: Vec::new(),
             strikes: Vec::new(),
+            fires: Vec::new(),
         }
     }
 
@@ -220,8 +226,20 @@ impl Stage {
         if let Some(rows) = &changes.g {
             self.sentries = hazards(rows);
         }
+        let zones = |rows: &Vec<ZoneRow>| {
+            let zone = |&(side, x, z, radius): &ZoneRow| Zone {
+                team: team(side),
+                x,
+                z,
+                radius,
+            };
+            rows.iter().map(zone).collect()
+        };
         if let Some(rows) = &changes.a {
-            self.strikes = hazards(rows);
+            self.strikes = zones(rows);
+        }
+        if let Some(rows) = &changes.h {
+            self.fires = zones(rows);
         }
     }
 
@@ -325,6 +343,18 @@ impl World for Stage {
     }
 
     fn strikes(&self) -> impl Iterator<Item = Hazard> {
+        self.strikes.iter().map(|strike| Hazard {
+            team: strike.team,
+            x: strike.x,
+            z: strike.z,
+        })
+    }
+
+    fn strike_zones(&self) -> impl Iterator<Item = Zone> {
         self.strikes.iter().copied()
+    }
+
+    fn fires(&self) -> impl Iterator<Item = Zone> {
+        self.fires.iter().copied()
     }
 }

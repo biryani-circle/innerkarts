@@ -19,24 +19,44 @@
 use super::Game;
 use super::boxes::LootBox;
 use super::events::Cause;
+use super::fires::Blaze;
 use super::flags::Flags;
 use super::phase::MatchClock;
-use super::player::Player;
+use super::player::{DummyKind, Player};
 use super::shots::Shot;
 use super::traps::{Barrage, Trap, Turret};
-use crate::bots::{self, Act, Bots, Driver, DriverId, Hazard, World};
+use crate::bots::{self, Act, Bots, Driver, DriverId, Hazard, Style, World, Zone};
 use crate::garage::preset_look;
+use crate::js;
 use crate::net::net;
 use crate::physics::Input;
 use crate::rng::Rng;
 use crate::rules::{Phase, rules};
+use crate::setup::BotKind;
 use crate::team::{PerTeam, Team};
 
 /// The names bots take, first come first served (`BOT_NAMES`).
-const BOT_NAMES: [&str; 16] = [
+const BOT_NAMES: [&str; 36] = [
     "Nimbus", "Zephyr", "Cirrus", "Gusty", "Squall", "Mistral", "Comet", "Bolt", "Sirocco",
-    "Tempest", "Drizzle", "Haze", "Stratus", "Vortex", "Breeze", "Thunder",
+    "Tempest", "Drizzle", "Haze", "Stratus", "Vortex", "Breeze", "Thunder", "Cumulus", "Typhoon",
+    "Monsoon", "Flurry", "Blizzard", "Cyclone", "Aurora", "Ember", "Frosty", "Rumble", "Dusty",
+    "Hailey", "Misty", "Sunny", "Twister", "Chinook", "Solstice", "Rainy", "Eclipse", "Glacier",
 ];
+
+/// How hard a `Drive` dummy steers back to the heading it was put down with, for each
+/// radian it is off.
+const DUMMY_STEER: f64 = 3.0;
+
+/// The style of bot that a game's settings call by this name.
+const fn style_of(kind: BotKind) -> Style {
+    match kind {
+        BotKind::Runner => Style::Runner,
+        BotKind::Guard => Style::Guard,
+        BotKind::Hunter => Style::Hunter,
+        BotKind::Camper => Style::Camper,
+        BotKind::Allround => Style::Allround,
+    }
+}
 
 /// What marks a driver as a bot, and where it left the wheel. Its brain is with the
 /// game's [`Bots`].
@@ -57,6 +77,7 @@ pub(super) struct Field<'a> {
     traps: &'a [Trap],
     turrets: &'a [Turret],
     barrages: &'a [Barrage],
+    fires: &'a [Blaze],
 }
 
 /// A driver's number, or nobody where the game writes 0.
@@ -156,6 +177,18 @@ impl World for Field<'_> {
     fn strikes(&self) -> impl Iterator<Item = Hazard> {
         self.barrages.iter().map(Barrage::hazard)
     }
+
+    fn strike_zones(&self) -> impl Iterator<Item = Zone> {
+        self.barrages.iter().map(Barrage::zone)
+    }
+
+    fn fires(&self) -> impl Iterator<Item = Zone> {
+        self.fires.iter().map(Blaze::zone)
+    }
+
+    fn is_dummy(&self, id: DriverId) -> bool {
+        (self.players.iter()).any(|p| p.id == id && p.dummy.is_some())
+    }
 }
 
 impl Game {
@@ -163,7 +196,7 @@ impl Game {
     pub(super) fn bots_wanted(&self) -> PerTeam<u32> {
         let humans = self.humans();
         let mut want = PerTeam { red: 0, blue: 0 };
-        if !self.config.bots {
+        if !self.config.bots || self.bots_kicked != 0 {
             return want;
         }
         match self.config.bot_count {
@@ -204,7 +237,7 @@ impl Game {
             let mut bots: Vec<u32> = self
                 .players
                 .iter()
-                .filter(|p| p.team == team && p.is_bot())
+                .filter(|p| p.team == team && p.is_bot() && p.dummy.is_none())
                 .map(|p| p.id)
                 .collect();
             // Dismissed from the end, so a bot holding the flag goes last. The sort keeps
@@ -231,7 +264,12 @@ impl Game {
             .find(|name| !taken(name))
             .map_or_else(|| format!("Bot{}", self.next_id), |name| (*name).to_owned());
         let id = self.take_id();
-        self.bots.enlist(id, team, &mut self.rng);
+        // The kinds of bots that may join, or all of them for none named.
+        let styles: Vec<Style> = (self.config.bot_styles.iter())
+            .map(|kind| style_of(*kind))
+            .collect();
+        let allowed = (!styles.is_empty()).then_some(styles.as_slice());
+        self.bots.enlist_of(id, team, allowed, &mut self.rng);
         let karts = &rules().garage.presets;
         let look = karts
             .keys()
@@ -258,8 +296,26 @@ impl Game {
             traps: &self.traps,
             turrets: &self.turrets,
             barrages: &self.barrages,
+            fires: &self.fires,
         };
         (&mut self.bots, field, &mut self.rng)
+    }
+
+    /// The match as the game's bots are shown it, for somebody else's brain to look at:
+    /// [`super::lab::Lab::world`].
+    pub(super) fn field(&self) -> Field<'_> {
+        Field {
+            players: &self.players,
+            flags: &self.flags,
+            score: self.score,
+            clock: &self.phase,
+            boxes: &self.boxes,
+            shots: &self.shots,
+            traps: &self.traps,
+            turrets: &self.turrets,
+            barrages: &self.barrages,
+            fires: &self.fires,
+        }
     }
 
     /// The jobs of each team's bots, revised before the karts move: `plans[t].update`.
@@ -282,11 +338,31 @@ impl Game {
         if !driving {
             self.players[slot].bot.as_mut()?.held = None;
         } else if turn % u64::from(net().bot_think_every) == 0 {
+            // A super user's dummy has a brain of its own kind (`DUMMIES`). Only the
+            // Chaser's is a bot's.
+            let p = &self.players[slot];
+            let simple = match p.dummy.map(|dummy| (dummy.kind, dummy.yaw)) {
+                Some((DummyKind::Still, _)) => Some(Input::STILL),
+                // Full speed ahead, back on its line after every knock.
+                Some((DummyKind::Drive, yaw)) => {
+                    let off = yaw - p.kart.yaw;
+                    let wrapped = js::atan2(js::sin(off), js::cos(off));
+                    Some(Input {
+                        throttle: 1.0,
+                        steer: js::clamp(-wrapped * DUMMY_STEER, -1.0, 1.0),
+                    })
+                }
+                Some((DummyKind::Chase, _)) | None => None,
+            };
+            if let Some(input) = simple {
+                self.players[slot].bot.as_mut()?.held = Some(input);
+                return self.players[slot].bot?.held;
+            }
             let (bots, field, rng) = self.bots_and_field();
             let thought = bots.think(&field, id, net().bot_step, now, rng);
             match thought.act {
-                Some(Act::Press) => self.press(slot, 0.0, false, now),
-                Some(Act::Release) => self.release(slot, false, now),
+                Some(Act::Press) => self.press(slot, 0.0, now),
+                Some(Act::Release) => self.release(slot, false, None, now),
                 Some(Act::GiveUp) => self.kill(slot, None, Cause::Reset, now),
                 None => {}
             }

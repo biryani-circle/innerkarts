@@ -6,28 +6,47 @@
 //! at the same speed, so the arithmetic keeps the JavaScript's order. `tests/weapons.rs`
 //! replays recorded JavaScript results.
 //!
-//! Left out, because only the browser calls them: `lobPath`, `lobPreview` and `aimShare`,
-//! which draw the guide while aiming, and `strikeSpot`, which marks where an Airstrike will
-//! come down. The server flies the flare itself and finds out.
+//! Left out, because only the browser calls them: `lobPath`, `lobPreview`, `lobArrow` and
+//! `aimShare`, which draw the guide while aiming, and `shownPower` and `arrowBlocks`, which
+//! say how long the aiming arrow is.
 
 use std::f64::consts::PI;
 
 use crate::arena::Arena;
 use crate::js;
 use crate::kart::Kart;
-use crate::physics::{ground_tilt, or_zero};
+use crate::physics::{MAX_SPEED, ground_tilt, or_zero};
 use crate::rules::{Blast, DamageAt, ProjKind, Weapon, rules};
-use crate::solid::KART_REACH;
+use crate::solid::{KART_RADIUS, KART_REACH, STEP};
 use crate::surfaces::{Pose, body_dist2};
 
+/// How long a kart is. `KART_LENGTH`, which the rules export too.
+pub const KART_LENGTH: f64 = 4.42;
 /// The shortest throw lands this far from the middle of a standing kart. `LOB_NEAR`.
-const LOB_NEAR: f64 = 8.9;
-/// The longest throw carries from the tip of a flag platform to the first purple diamond
-/// in the middle of Showdown. `LOB_FAR`.
-const LOB_FAR: f64 = 100.0;
-/// At full charge the Lob-Grenuke flies 95 units, 5% less far than the other lobs.
-/// `STICKY_POWER`.
-const STICKY_POWER: f64 = (LOB_FAR * 0.95 - LOB_NEAR) / (LOB_FAR - LOB_NEAR);
+const LOB_NEAR: f64 = 8.449;
+/// The longest throw carries from the tip of a flag platform to just past the first purple
+/// diamond in the middle of Showdown. `LOB_FAR`.
+const LOB_FAR: f64 = 94.941;
+/// The Airstrike reaches 20% further. Its aim simply keeps going past the others' full
+/// range. `STRIKE_POWER`.
+const STRIKE_POWER: f64 = (LOB_FAR * 1.2 - LOB_NEAR) / (LOB_FAR - LOB_NEAR);
+/// The Airstrike's aim brakes evenly over the last part of its way, from full pace at this
+/// share of it down to [`BRAKE_END`] of that pace. `BRAKE.from`.
+const BRAKE_FROM: f64 = 0.6;
+/// `BRAKE.end`. See [`BRAKE_FROM`].
+const BRAKE_END: f64 = 0.25;
+/// `BRAKE_TIME`: how long the braking takes, in shares of the unbraked way.
+const BRAKE_TIME: f64 = (1.0 - BRAKE_FROM) / ((1.0 + BRAKE_END) / 2.0);
+/// `BRAKE_RATE`: how fast the aim loses pace while it brakes.
+const BRAKE_RATE: f64 = (1.0 - BRAKE_END) / 2.0 / BRAKE_TIME;
+/// A Lob-Grenuke is in the air 20% shorter. It falls harder to match, so it flies the same
+/// arc. `STICKY_TIME`.
+const STICKY_TIME: f64 = 0.8;
+/// The Lob-Grenuke has its own range, from a tap (`STICKY_START`) to a full hold
+/// (`STICKY_END`). At full it stays 5% short of the others.
+const STICKY_START: f64 = (8.775 * 0.95 - LOB_NEAR) / (LOB_FAR - LOB_NEAR);
+/// See [`STICKY_START`].
+const STICKY_END: f64 = (LOB_FAR * 0.95 - LOB_NEAR) / (LOB_FAR - LOB_NEAR);
 /// How far ahead of the kart's middle a throw starts. `LOB_AHEAD`.
 const LOB_AHEAD: f64 = 1.9;
 /// How far above the wheels a throw starts. `LOB_UP`.
@@ -37,6 +56,14 @@ const LOB_UP: f64 = 2.15;
 const LOB_CLEAR: f64 = 7.1;
 /// The balls of a cannon volley. `VOLLEY_BALLS`, which the rules export as `SEQ.cannonBalls`.
 const VOLLEY_BALLS: f64 = 4.0;
+/// No ball of a volley lands closer than this. `VOLLEY_NEAR`.
+const VOLLEY_NEAR: f64 = 14.927;
+/// A Lob Sentry's ball settles on top of a ledge up to 0.15 kart lengths above the ground
+/// it came from. `LEDGE`.
+const LEDGE: f64 = 0.15 * KART_LENGTH;
+/// How far the nose of a kart is from its middle, where the glove of a Power Punch starts.
+/// `NOSE`.
+pub const NOSE: f64 = KART_REACH + KART_RADIUS;
 
 /// A point or a direction in the arena.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,35 +115,78 @@ pub struct Lob {
     pub time: f64,
 }
 
-/// Seconds from a tap to full range: `chargeTime`. The Lob-Grenuke throws itself at its
-/// `autoAt`, and the Airstrike's aim moves out 10% slower so it is easier to place.
-pub fn charge_time(weapon: Weapon) -> f64 {
-    let weapons = &rules().weapons;
-    weapons
-        .spec(weapon)
-        .auto_at
-        .unwrap_or(if weapon == Weapon::Airstrike {
-            weapons.charge_full / 0.9
-        } else {
-            weapons.charge_full
-        })
+/// How far an Airstrike's aim goes past the other lobs' full range: `topPower`.
+fn top_power(weapon: Weapon) -> f64 {
+    if weapon == Weapon::Airstrike {
+        STRIKE_POWER
+    } else {
+        1.0
+    }
 }
 
-/// How much of the charge a hold of `held_s` seconds is, from 0 to 1: `chargeFraction`.
-pub fn charge_fraction(held_s: f64, weapon: Weapon) -> f64 {
-    js::min(1.0, js::max(0.0, held_s / charge_time(weapon)))
+/// The seconds a lob's aim takes to the full range of the other lobs: `sweep`. `AIM_PACE`
+/// has how fast it moves next to the Cannonballs' and the Lob Sentry's.
+fn sweep(weapon: Weapon) -> f64 {
+    let pace = match weapon {
+        Weapon::Sticky => 0.9 * 0.85,
+        Weapon::Molotov => 0.85,
+        Weapon::Airstrike => 0.85 * 0.6,
+        _ => 1.0,
+    };
+    rules().weapons.charge_full / pace
 }
 
-/// The share of the full range a hold of `held_s` seconds throws: `chargePower`.
-/// It starts gently, so short throws are easy to place.
-pub fn charge_power(held_s: f64, weapon: Weapon) -> f64 {
-    let p = charge_fraction(held_s, weapon);
-    p * (0.6 + 0.4 * p)
-        * (if weapon == Weapon::Sticky {
-            STICKY_POWER
+/// The Airstrike's aim, braking over the last part of its way: `eased`.
+fn eased(u: f64) -> f64 {
+    if u <= BRAKE_FROM {
+        u
+    } else {
+        BRAKE_FROM + (u - BRAKE_FROM) - BRAKE_RATE * ((u - BRAKE_FROM) * (u - BRAKE_FROM))
+    }
+}
+
+/// Seconds from the press until a lob's aim is at its full range: `chargeFull`. Some aim
+/// slower, and the Airstrike goes further and slows down on the way.
+pub fn charge_full(weapon: Weapon) -> f64 {
+    sweep(weapon)
+        * top_power(weapon)
+        * (if weapon == Weapon::Airstrike {
+            BRAKE_FROM + BRAKE_TIME
         } else {
             1.0
         })
+}
+
+/// How much of the way to full range the aim has come after `held_s` seconds, from 0 to 1:
+/// `chargeFraction`.
+pub fn charge_fraction(held_s: f64, weapon: Weapon) -> f64 {
+    if held_s >= charge_full(weapon) {
+        return 1.0;
+    }
+    let u = js::max(0.0, held_s / (sweep(weapon) * top_power(weapon)));
+    js::min(
+        1.0,
+        if weapon == Weapon::Airstrike {
+            eased(u)
+        } else {
+            u
+        },
+    )
+}
+
+/// The Lob-Grenuke's own range for a share of its charge: `powerAt`.
+fn power_at(power: f64, weapon: Weapon) -> f64 {
+    if weapon == Weapon::Sticky {
+        STICKY_START + (STICKY_END - STICKY_START) * power
+    } else {
+        power
+    }
+}
+
+/// How far a throw goes, as a share of the full range: exactly as far as it was held for.
+/// `chargePower`.
+pub fn charge_power(held_s: f64, weapon: Weapon) -> f64 {
+    power_at(top_power(weapon) * charge_fraction(held_s, weapon), weapon)
 }
 
 /// Landing distance from the middle of a standing kart: `lobRange`.
@@ -126,19 +196,40 @@ pub fn lob_range(power: f64) -> f64 {
 
 /// The power of ball `i` of a cannon volley aimed with `power`: `volleyPower`.
 ///
-/// The balls walk outward and end at the aimed range. Close throws start at the nearest
-/// spot instead. `i` is a number and not a count because a bot asks for the middle of a
-/// volley, ball 1.5.
+/// The first ball goes to the aimed range and the others walk back in from there, so the
+/// outer ones also land first. `i` is the ball in firing order. No ball lands closer than
+/// `VOLLEY_NEAR`, and the furthest throw is the same as the other lobs'. `i` is a number and
+/// not a count because a bot asks for the middle of a volley, ball 1.5.
 pub fn volley_power(power: f64, i: f64) -> f64 {
-    let far = lob_range(power);
+    let near = VOLLEY_NEAR;
+    let far = near + (LOB_FAR - near) * power;
     let step = 2.5 + 0.055 * far;
-    (js::max(LOB_NEAR, far - step * (VOLLEY_BALLS - 1.0)) + step * i - LOB_NEAR)
+    (js::max(near, far - step * (VOLLEY_BALLS - 1.0)) + step * (VOLLEY_BALLS - 1.0 - i) - LOB_NEAR)
         / (LOB_FAR - LOB_NEAR)
 }
 
 /// Seconds a throw of this power takes to come back to the kart's level: `lobTime`.
-pub fn lob_time(power: f64) -> f64 {
-    0.35 + 0.78 * power
+pub fn lob_time(power: f64, weapon: Weapon) -> f64 {
+    let time = 0.35 + 0.78 * power;
+    if weapon == Weapon::Sticky {
+        time * STICKY_TIME
+    } else {
+        time
+    }
+}
+
+/// How hard a throw of this weapon falls: `lobGravity`.
+///
+/// Cannonballs rise about 20% higher than other lobs, to get onto ledges from below. They
+/// are thrown up harder and fall harder, so they land in the same spot after the same time.
+/// A Lob-Grenuke falls harder to match its shorter flight.
+pub fn lob_gravity(weapon: Weapon) -> f64 {
+    let weapons = &rules().weapons;
+    match weapon {
+        Weapon::Cannon => weapons.projectile(ProjKind::Shell).grav,
+        Weapon::Sticky => weapons.projectile(ProjKind::Sticky).grav,
+        _ => weapons.lob_gravity,
+    }
 }
 
 /// The kart's own axes in the world: `kartFrame`.
@@ -164,10 +255,9 @@ pub fn kart_frame(k: &Kart) -> Frame {
 /// crossing the lip of a ramp would swing the landing by the length of the arena, and a
 /// lean to the side would start the throw beside the kart. The kart's own forward speed
 /// carries over, so it cannot outrun its shot. Each ball of a volley uses the kart's pose
-/// at that moment.
-pub fn lob_launch(k: &Kart, power: f64) -> Lob {
-    let gravity = rules().weapons.lob_gravity;
-    let time = lob_time(power);
+/// at that moment. `weapon` decides how long it flies and how hard it falls.
+pub fn lob_launch(k: &Kart, power: f64, weapon: Weapon) -> Lob {
+    let time = lob_time(power, weapon);
     let (sy, cy) = (js::sin(k.yaw), js::cos(k.yaw));
     let h = (lob_range(power) - LOB_AHEAD) / time;
     let own = or_zero(k.vx) * sy + or_zero(k.vz) * cy;
@@ -177,12 +267,43 @@ pub fn lob_launch(k: &Kart, power: f64) -> Lob {
             y: k.y + LOB_UP,
             z: k.z + cy * LOB_AHEAD,
             vx: sy * (h + own),
-            vy: gravity * time / 2.0 - LOB_UP / time,
+            vy: lob_gravity(weapon) * time / 2.0 - LOB_UP / time,
             vz: cy * (h + own),
         },
         arm: (LOB_CLEAR - LOB_AHEAD) / h,
         time,
     }
+}
+
+/// Ball `i` of a cannon volley: `ballLaunch`.
+///
+/// The kart drives on between the balls and would carry the later, shorter throws up to the
+/// first one. They leave slower by that much, so they land as far apart as from a standing
+/// kart. `weapon` is [`Weapon::Cannon`], or [`Weapon::Sticky`] when the cannon fires
+/// Lob-Grenukes, which fly their own arc.
+pub fn ball_launch(k: &Kart, power: f64, i: u32, weapon: Weapon) -> Lob {
+    let i = f64::from(i);
+    let mut s = lob_launch(k, volley_power(power, i), weapon);
+    let (sy, cy) = (js::sin(k.yaw), js::cos(k.yaw));
+    let own = or_zero(k.vx) * sy + or_zero(k.vz) * cy;
+    let lag = own
+        * (i * rules().weapons.seq.cannon_gap / 1000.0 + s.time
+            - lob_time(volley_power(power, 0.0), weapon))
+        / s.time;
+    s.flight.vx -= sy * lag;
+    s.flight.vz -= cy * lag;
+    s
+}
+
+/// Where an Airstrike comes down, as `[x, y, z]`: the aimed distance ahead, whatever
+/// stands in between. `strikeSpot`.
+pub fn strike_spot(k: &Kart, power: f64) -> [f64; 3] {
+    let s = lob_launch(k, power, Weapon::Airstrike);
+    [
+        s.flight.x + s.flight.vx * s.time,
+        k.y,
+        s.flight.z + s.flight.vz * s.time,
+    ]
 }
 
 /// Every projectile of one straight shot, as it leaves the muzzle: `shotLaunch`.
@@ -247,10 +368,110 @@ pub fn hits_terrain(arena: &Arena, s: &Flight, previous_y: f64) -> bool {
     arena.surfaces.solid_at(s.x, s.y, s.z) || s.y <= arena.surfaces.ground_at(s.x, s.z, previous_y)
 }
 
+/// Lets a Lob Sentry's ball find ground to stand on: `settle`. True once it has settled.
+///
+/// `s` has just entered something, coming from the free point `from`. It settles on the
+/// ground, or on top of a ledge up to 0.15 kart lengths above it. Off anything taller it
+/// bounces and drops down in front: it is put back at `from` with its speed turned.
+pub fn settle(arena: &Arena, s: &mut Flight, from: Vec3) -> bool {
+    let top = arena.surfaces.ground_at(s.x, s.z, from.y + LEDGE - STEP);
+    if top > f64::NEG_INFINITY && s.y <= top {
+        s.y = top;
+        return true;
+    }
+    let out = arena.surfaces.way_out(s.x, s.y, s.z);
+    (s.x, s.y, s.z) = (from.x, from.y, from.z);
+    let Some(out) = out else {
+        return true;
+    };
+    if out.y != 0.0 {
+        s.vy = -0.3 * s.vy.abs();
+        return false;
+    }
+    let into = s.vx * out.x + s.vz * out.z;
+    s.vx = 0.4 * (s.vx - into * out.x) + 0.12 * into.abs() * out.x;
+    s.vz = 0.4 * (s.vz - into * out.z) + 0.12 * into.abs() * out.z;
+    if s.vy > 0.0 {
+        s.vy *= 0.4;
+    }
+    false
+}
+
+/// Where a sentry hovers, and the ground below it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SentrySpot {
+    /// Where the gun is.
+    pub x: f64,
+    /// See [`SentrySpot::x`].
+    pub y: f64,
+    /// See [`SentrySpot::x`].
+    pub z: f64,
+    /// The height of the ground under it.
+    pub g: f64,
+}
+
+/// Where the sentry unfolds whose ball came to rest at `s`: `sentrySpot`.
+///
+/// The closest spot to its ball with room for the whole gun, hovering at full height, or
+/// lower under a roof. A ledge too thin for it sends it to the ground beside. Nothing where
+/// there is no ground at all.
+pub fn sentry_spot(arena: &Arena, s: Vec3) -> Option<SentrySpot> {
+    let surfaces = &arena.surfaces;
+    let sentry = &rules().weapons.sentry;
+    let fits = |x: f64, y: f64, z: f64| {
+        if surfaces.solid_at(x, y, z) {
+            return false;
+        }
+        for a in 0..12 {
+            let turn = f64::from(a) * PI / 6.0;
+            for h in [-0.9, 0.0, 0.9, 1.2] {
+                if surfaces.solid_at(
+                    x + js::cos(turn) * sentry.r,
+                    y + h,
+                    z + js::sin(turn) * sentry.r,
+                ) {
+                    return false;
+                }
+            }
+        }
+        true
+    };
+    for drop in [1.0, f64::INFINITY] {
+        for height in [sentry.height, 1.9, 1.3] {
+            // The JavaScript adds 0.3 each time round, rounding errors and all.
+            let mut r = 0.0;
+            while r <= 4.5 {
+                for a in 0..(if r != 0.0 { 16 } else { 1 }) {
+                    let turn = f64::from(a) * PI / 8.0;
+                    let (x, z) = (s.x + js::cos(turn) * r, s.z + js::sin(turn) * r);
+                    let g = surfaces.ground_at(x, z, s.y);
+                    if g > f64::NEG_INFINITY && s.y - g <= drop && fits(x, g + height, z) {
+                        return Some(SentrySpot {
+                            x,
+                            y: g + height,
+                            z,
+                            g,
+                        });
+                    }
+                }
+                r += 0.3;
+            }
+        }
+    }
+    let g = surfaces.ground_at(s.x, s.z, s.y + 0.5);
+    (g > f64::NEG_INFINITY).then_some(SentrySpot {
+        x: s.x,
+        y: g + sentry.height,
+        z: s.z,
+        g,
+    })
+}
+
 /// Damage of a blast to a kart at distance `d`, always a whole number: `blastDamage`.
 ///
-/// Rings give whole steps of damage. Otherwise the damage slides from one point of the
-/// falloff to the next, and only the lethal core kills outright.
+/// Rings give whole steps of damage. A fade kills up to its core and outside it follows
+/// one formula to the edge. Otherwise the damage slides from one point of the falloff to
+/// the next, and only the lethal core kills outright.
 ///
 /// A spec that has neither rings nor a falloff nor a splash is not a blast. The JavaScript
 /// answers `undefined` for it at distance zero, and this answers "not a number".
@@ -260,6 +481,18 @@ pub fn blast_damage(spec: &Blast, d: f64) -> f64 {
             .iter()
             .find(|[r, _]| d <= *r)
             .map_or(0.0, |[_, damage]| *damage);
+    }
+    let max_hp = rules().weapons.max_hp;
+    if let Some(fade) = spec.fade {
+        if d <= fade.core {
+            return max_hp;
+        }
+        return if d > spec.blast {
+            0.0
+        } else {
+            let share = (spec.blast - d) / (spec.blast - fade.core);
+            js::round(fade.far + (fade.near - fade.far) * js::pow(share, fade.curve))
+        };
     }
     let [near, far] = spec.splash.unwrap_or([f64::NAN; 2]);
     let plain = [[2.5, near], [spec.blast, far]];
@@ -273,12 +506,77 @@ pub fn blast_damage(spec: &Blast, d: f64) -> f64 {
     };
     let ([a, from], [b, to]) = (points[i - 1], points[i]);
     let damage = js::round(from + (to - from) * (d - a) / (b - a));
-    let max_hp = rules().weapons.max_hp;
     if damage == max_hp && to < from {
         max_hp - 1.0
     } else {
         damage
     }
+}
+
+/// Ground on fire, or a Frost Molotov's pool, which is found the same way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FirePool {
+    /// The middle of it, on the ground.
+    pub x: f64,
+    /// See [`FirePool::x`].
+    pub y: f64,
+    /// See [`FirePool::x`].
+    pub z: f64,
+    /// Its size next to a Molotov's own, which is 1. The Randomizer has small ones. The
+    /// JavaScript leaves `size` out of a fire of full size, and zero reads as that here.
+    pub size: f64,
+}
+
+/// How far a fire reaches from its middle: `fireRadius`.
+pub fn fire_radius(f: &FirePool) -> f64 {
+    // `f.size || 1`
+    let size = if f.size == 0.0 || f.size.is_nan() {
+        1.0
+    } else {
+        f.size
+    };
+    rules().weapons.fire.radius * size
+}
+
+/// Whether a kart at `k`, or a spot at that height, is in the fire: `inFire`. Walls keep
+/// the fire out, and a jump clears it.
+pub fn in_fire(arena: &Arena, f: &FirePool, k: Vec3) -> bool {
+    let surfaces = &arena.surfaces;
+    let d = js::hypot(k.x - f.x, k.z - f.z);
+    let y = f.y + 1.0;
+    let rise = k.y + 0.8 - y;
+    if d > fire_radius(f) + 0.5
+        || (k.y - f.y).abs() > rules().weapons.fire.tall
+        || k.y - surfaces.ground_at(k.x, k.z, k.y) > 1.2
+    {
+        return false;
+    }
+    let n = (d / 0.5).ceil();
+    let mut i = 1.0;
+    while i < n {
+        if surfaces.solid_at(
+            f.x + (k.x - f.x) * i / n,
+            y + rise * i / n,
+            f.z + (k.z - f.z) * i / n,
+        ) {
+            return false;
+        }
+        i += 1.0;
+    }
+    true
+}
+
+/// How fast a kart in the fire burns: `burnRate`.
+///
+/// Every unit driven through it costs the same, wherever and in whichever direction, so
+/// only the length of the way through counts. Standing still burns at 1. A kart that was
+/// already there when the fire broke out (`caught`) gets off lighter while it heads out.
+pub fn burn_rate(f: &FirePool, k: &Kart, caught: bool) -> f64 {
+    let leaving = caught && k.vx * (k.x - f.x) + k.vz * (k.z - f.z) >= 0.0;
+    js::max(
+        1.0,
+        (if leaving { 2.5 } else { 4.4 }) * js::hypot(k.vx, k.vz) / MAX_SPEED,
+    )
 }
 
 /// The way a Sonic Slash takes: `slashPath`, whose array carries the heading as a property.
@@ -348,6 +646,8 @@ pub fn slash_kart(arena: &Arena, k: &mut Kart) -> SlashPath {
         k.pitch_v = 0.0;
         k.roll_v = 0.0;
     }
+    k.climb = 0.0;
+    k.hop = 0.0;
     k.hops += 1;
     path
 }
@@ -398,6 +698,77 @@ pub fn slash_hits(arena: &Arena, path: &SlashPath, k: Pose, y: f64) -> bool {
     true
 }
 
+/// How far the middle of the glove is from the middle of the kart when it has gone as far
+/// as it goes. `GLOVE_FAR`.
+pub fn glove_far() -> f64 {
+    let punch = &rules().weapons.punch;
+    NOSE + punch.reach - punch.size
+}
+
+/// How far the middle of a Power Punch's glove is from the middle of the kart, `ms` after
+/// it was fired: `gloveAt`. Nothing once it is back.
+///
+/// The glove shoots out, stays out for a moment and snaps back, turning with the kart all
+/// the while. The browser draws it from the same numbers.
+pub fn glove_at(ms: f64) -> Option<f64> {
+    let punch = &rules().weapons.punch;
+    let back = ms - punch.out_ms - punch.hold_ms;
+    if back >= punch.back_ms {
+        return None;
+    }
+    let far = glove_far();
+    let out = if ms < punch.out_ms {
+        js::max(0.0, ms) / punch.out_ms
+    } else if back < 0.0 {
+        1.0
+    } else {
+        1.0 - back / punch.back_ms
+    };
+    Some(NOSE + (far - NOSE) * out)
+}
+
+/// Whether the glove of the kart `k` touches the kart standing at `e`, `y` high, while it
+/// moves between the distances `from` and `to`: `punchHits`. The JavaScript's defaults are
+/// [`NOSE`] and [`glove_far`]: anywhere on its way out.
+///
+/// A wall between the two karts stops the glove. Closer than the glove only its thin spring
+/// is in the way, measured from the nose, so a kart alongside is safe.
+pub fn punch_hits(arena: &Arena, k: &Kart, e: Pose, y: f64, from: f64, to: f64) -> bool {
+    let punch = &rules().weapons.punch;
+    let (sx, sz) = (js::sin(k.yaw), js::cos(k.yaw));
+    let slope = -js::tan(or_zero(k.pitch));
+    let (dx, dy, dz) = (e.x - k.x, y - k.y, e.z - k.z);
+    let n = (js::hypot3(dx, dy, dz) * 2.0).ceil();
+    if n > 2.0 * (glove_far() + 4.0) {
+        return false;
+    }
+    let mut i = 1.0;
+    while i < n - 1.0 {
+        if arena
+            .surfaces
+            .solid_at(k.x + dx * i / n, k.y + 0.9 + dy * i / n, k.z + dz * i / n)
+        {
+            return false;
+        }
+        i += 1.0;
+    }
+    let touches = |d: f64, size: f64| {
+        body_dist2(e, k.x + sx * d, k.z + sz * d) < (KART_RADIUS + size) * (KART_RADIUS + size)
+            && (y - k.y - slope * d).abs() < 1.8
+    };
+    let (near, far) = (js::min(from, to), js::max(from, to));
+    let mut d = NOSE;
+    loop {
+        if touches(d, if d >= near { punch.size } else { punch.spring }) {
+            return true;
+        }
+        if d >= far {
+            return false;
+        }
+        d = js::min(far, d + 0.4);
+    }
+}
+
 /// Where ball `i` of a Spiky-Go-Round is, `elapsed_ms` after it started around a kart at
 /// `(x, y, z)`: `orbitBall`.
 pub fn orbit_ball(x: f64, y: f64, z: f64, elapsed_ms: f64, i: u32) -> Vec3 {
@@ -416,8 +787,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_volley_is_as_long_as_the_rules_say() {
-        assert_eq!(VOLLEY_BALLS, f64::from(rules().weapons.seq.cannon_balls));
+    fn the_constants_are_those_of_the_rules() {
+        let weapons = &rules().weapons;
+        assert_eq!(VOLLEY_BALLS, f64::from(weapons.seq.cannon_balls));
+        assert_eq!(KART_LENGTH, weapons.kart_length);
+        assert_eq!(lob_gravity(Weapon::Cannon), weapons.lob_gravity * 1.22);
+        assert_eq!(
+            lob_gravity(Weapon::Sticky),
+            weapons.lob_gravity / (STICKY_TIME * STICKY_TIME)
+        );
+        assert_eq!(lob_gravity(Weapon::Molotov), weapons.lob_gravity);
     }
 
     #[test]
@@ -425,15 +804,18 @@ mod tests {
         assert_eq!(charge_power(60.0, Weapon::Cannon), 1.0);
         assert_eq!(lob_range(charge_power(60.0, Weapon::Cannon)), LOB_FAR);
         assert_eq!(charge_power(-1.0, Weapon::Sentry), 0.0);
-        assert!((lob_range(charge_power(60.0, Weapon::Sticky)) - 95.0).abs() < 1e-9);
-        assert!(charge_time(Weapon::Airstrike) > charge_time(Weapon::Cannon));
+        let sticky = lob_range(charge_power(60.0, Weapon::Sticky));
+        assert!((sticky - LOB_FAR * 0.95).abs() < 1e-9);
+        assert!(charge_full(Weapon::Airstrike) > charge_full(Weapon::Cannon));
+        let strike = lob_range(charge_power(60.0, Weapon::Airstrike));
+        assert!((strike - LOB_FAR * 1.2).abs() < 1e-9);
     }
 
     #[test]
-    fn the_last_ball_of_a_volley_lands_where_it_was_aimed() {
-        let last = volley_power(1.0, VOLLEY_BALLS - 1.0);
-        assert!((last - 1.0).abs() < 1e-12);
-        assert_eq!(volley_power(0.0, 0.0), 0.0);
+    fn the_first_ball_of_a_volley_lands_where_it_was_aimed() {
+        assert!((volley_power(1.0, 0.0) - 1.0).abs() < 1e-12);
+        assert!(volley_power(1.0, 3.0) < volley_power(1.0, 0.0));
+        assert!((lob_range(volley_power(0.0, 3.0)) - VOLLEY_NEAR).abs() < 1e-9);
     }
 
     #[test]
@@ -444,10 +826,37 @@ mod tests {
         assert_eq!(blast_damage(nuke, 3.0), weapons.max_hp);
         assert_eq!(blast_damage(nuke, 3.000_001), weapons.max_hp - 1.0);
         assert_eq!(blast_damage(nuke, 13.03), 0.0);
-        let ball = &weapons.projectile(ProjKind::Shell).blast;
-        assert_eq!(blast_damage(ball, 1.1), weapons.max_hp);
-        assert_eq!(blast_damage(ball, 6.82), 44.0);
-        assert_eq!(blast_damage(ball, 6.83), 0.0);
+        let grenuke = &weapons.projectile(ProjKind::Sticky).blast;
+        assert_eq!(blast_damage(grenuke, weapons.lethal), weapons.max_hp);
+        assert_eq!(blast_damage(grenuke, weapons.lethal + 1e-6), 70.0);
+        assert_eq!(blast_damage(grenuke, weapons.trip), 50.0);
+        assert_eq!(blast_damage(grenuke, grenuke.blast + 1e-6), 0.0);
+    }
+
+    #[test]
+    fn the_glove_goes_out_and_comes_back() {
+        let punch = &rules().weapons.punch;
+        assert_eq!(glove_at(0.0), Some(NOSE));
+        assert_eq!(glove_at(-5.0), Some(NOSE));
+        assert_eq!(glove_at(punch.out_ms), Some(glove_far()));
+        assert_eq!(glove_at(punch.out_ms + punch.hold_ms), Some(glove_far()));
+        assert_eq!(glove_at(punch.out_ms + punch.hold_ms + punch.back_ms), None);
+    }
+
+    #[test]
+    fn a_fire_burns_those_who_drive_through_it_faster() {
+        let fire = FirePool {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            size: 0.0,
+        };
+        assert_eq!(fire_radius(&fire), rules().weapons.fire.radius);
+        let mut kart = Kart::new(1.0, 0.0, 0.0, 0.0);
+        assert_eq!(burn_rate(&fire, &kart, false), 1.0);
+        kart.vx = MAX_SPEED;
+        assert_eq!(burn_rate(&fire, &kart, false), 4.4);
+        assert_eq!(burn_rate(&fire, &kart, true), 2.5);
     }
 
     #[test]

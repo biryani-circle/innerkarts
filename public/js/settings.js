@@ -31,6 +31,7 @@ export function bindSettings(form, settings, apply) {
       else el.value = settings[el.name];
     }
     form.querySelector('output').textContent = settings.volume + '%';
+    fillRange(form.elements.volume);
   };
   form.addEventListener('input', ({ target: el }) => {
     if (!(el.name in settings)) return;
@@ -41,4 +42,9 @@ export function bindSettings(form, settings, apply) {
   });
   show();
   return show;
+}
+
+// Colors the track of a slider up to its handle
+export function fillRange(el) {
+  el.style.setProperty('--fill', (el.value - el.min) / (el.max - el.min) * 100 + '%');
 }

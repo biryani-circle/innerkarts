@@ -11,51 +11,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #8fcaff; fon
 .hidden { display: none !important; }
 kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 2px; border-radius: 5px; background: #fff; color: var(--ink); font: 800 12px 'Nunito', sans-serif; box-shadow: 0 2px 0 #9bb; text-align: center; }
 
-/* Join screen */
-.screen { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px;
-  background: radial-gradient(ellipse at 50% 30%, #bfe6ff 0%, #6fb5f5 55%, #3a7fd6 100%); z-index: 10; }
-.card { width: min(440px, 100%); background: rgba(255, 255, 255, 0.95); color: var(--ink); border-radius: 22px; padding: 28px 28px 22px; box-shadow: 0 18px 0 rgba(20, 40, 80, 0.25), 0 30px 60px rgba(0, 0, 0, 0.25); text-align: center; }
-h1 { font: 400 54px/0.9 'Lilita One', sans-serif; margin: 0; color: var(--gold); -webkit-text-stroke: 2px var(--ink); text-shadow: 0 5px 0 var(--ink); letter-spacing: 1px; }
-h1 span { display: block; color: #fff; font-size: 40px; }
-.sub { margin: 12px 0 18px; font-weight: 800; color: #3a5a86; }
-.card label { display: block; text-align: left; font-weight: 800; font-size: 13px; color: #3a5a86; }
-#name { display: block; width: 100%; margin-top: 6px; padding: 12px 14px; font: 800 18px 'Nunito', sans-serif; border: 3px solid #cfe0f5; border-radius: 12px; outline: none; color: var(--ink); }
-#name:focus { border-color: var(--blue); }
-.teams { display: flex; gap: 8px; margin: 14px 0; }
-.teams label { flex: 1; text-align: center; cursor: pointer; }
-.teams input { display: none; }
-.teams span { display: block; padding: 10px 0; border-radius: 12px; border: 3px solid #cfe0f5; font: 400 18px 'Lilita One', sans-serif; color: #6a7f9c; }
-.t-red input:checked + span { background: var(--red); border-color: #b3261e; color: #fff; }
-.t-blue input:checked + span { background: var(--blue); border-color: #1f5bc0; color: #fff; }
-.t-auto input:checked + span { background: var(--ink); border-color: var(--ink); color: #fff; }
-#play { width: 100%; padding: 14px; border: 0; border-radius: 14px; background: var(--gold); color: var(--ink); font: 400 30px 'Lilita One', sans-serif; cursor: pointer; box-shadow: 0 6px 0 #c99a00; transition: transform 0.08s; }
-#play:hover { transform: translateY(-2px); }
-#play:active { transform: translateY(4px); box-shadow: 0 2px 0 #c99a00; }
-.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin: 18px 0 8px; font-size: 12px; font-weight: 800; color: #3a5a86; text-align: left; }
-.hint { font-size: 12px; color: #6a7f9c; margin: 8px 0 0; }
-
-#watch, #settings .pair button { padding: 10px; border: 3px solid #cfe0f5; border-radius: 12px; background: #fff; color: #3a5a86; font: 400 18px 'Lilita One', sans-serif; cursor: pointer; }
-#watch { width: 100%; margin-top: 14px; }
-#watch:hover, #settings .pair button:hover { border-color: var(--blue); }
-
-/* Settings */
-#settings { padding: 8px 8px 26px; border: 0; background: none; width: min(440px, 100%); max-height: 100%; overflow: auto; }
-#settings::backdrop { background: rgba(12, 22, 40, 0.55); }
-#settings h2 { margin: 0 0 12px; font: 400 34px 'Lilita One', sans-serif; }
-#settings .row { display: flex; align-items: center; gap: 8px; min-height: 48px; margin: 0; padding: 4px 0; border: 0; border-bottom: 2px solid #e4eefa; font-size: 16px; font-weight: 800; color: var(--ink); }
-#settings legend { float: left; margin-right: auto; padding: 0; }
-#settings label.row { justify-content: space-between; cursor: pointer; }
-#settings input[type=range] { flex: 1; margin-left: 16px; accent-color: var(--blue); }
-#settings output { min-width: 44px; text-align: right; }
-#settings input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--blue); }
-#settings fieldset label { position: relative; cursor: pointer; }
-#settings input[type=radio] { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-#settings fieldset span { display: block; padding: 6px 12px; border-radius: 10px; background: #e4eefa; color: #3a5a86; font-size: 15px; }
-#settings input[type=radio]:checked + span { background: var(--ink); color: #fff; }
-#settings :focus-visible, #settings input[type=radio]:focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px; }
-#settings .primary { width: 100%; margin-top: 18px; padding: 12px; border: 0; border-radius: 14px; background: var(--gold); color: var(--ink); font: 400 24px 'Lilita One', sans-serif; cursor: pointer; box-shadow: 0 5px 0 #c99a00; }
-#settings .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
-
 /* HUD */
 #hud.spectating #health, #hud.spectating #weapon { display: none; }
 #spectate { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); padding: 10px 20px; border-radius: 14px; background: var(--panel); text-align: center; }
@@ -67,14 +22,30 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 #scorebar .red { background: var(--red); border-radius: 14px 0 0 14px; }
 #scorebar .blue { background: var(--blue); border-radius: 0 14px 14px 0; }
 #timer { background: var(--ink); padding: 6px 14px; font: 400 26px 'Lilita One', sans-serif; display: flex; align-items: center; min-width: 86px; justify-content: center; }
-.flagstate { font: 800 15px system-ui; max-width: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 24px; text-align: center; }
+#timer.late { color: var(--gold); }
+#flagbar { position: absolute; top: 66px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
+.flagchip { width: 148px; padding: 3px 9px; border-radius: 9px; background: var(--panel); border-left: 5px solid var(--red); font-weight: 800; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flagchip::before { content: '⚑'; margin-right: 6px; color: #ff8a83; }
+.flagchip.blue { border-left-color: var(--blue); } .flagchip.blue::before { color: #8fbaff; }
+.flagchip[data-state=carried] { background: var(--gold); color: var(--ink); } .flagchip[data-state=carried]::before { content: '➜'; color: inherit; }
+.flagchip[data-state=dropped] { background: #fff; color: var(--ink); } .flagchip[data-state=dropped]::before { content: '↓'; color: inherit; }
+.flagchip[data-state=returning]::before { content: '↺'; }
+#team-id { position: absolute; left: 30px; top: 62px; padding: 2px 12px; border-radius: 9px; font: 400 16px 'Lilita One', sans-serif; }
+#team-id:empty { display: none; } #team-id.red { background: var(--red); } #team-id.blue { background: var(--blue); }
 #minimap { position: absolute; top: 12px; right: 12px; width: 216px; height: 132px; border-radius: 12px; background: rgba(12, 30, 60, 0.45); border: 2px solid rgba(255, 255, 255, 0.5); }
 #feed { position: absolute; top: 156px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .feed-item { background: var(--panel); padding: 4px 10px; border-radius: 8px; font-weight: 800; font-size: 14px; animation: fadein 0.2s; }
 .feed-item .r { color: #ff8a83; } .feed-item .b { color: #8fbaff; }
+.feed-item .combo { color: #ffd23f; font-size: 16px; }
 #announce { position: absolute; top: 22%; left: 0; right: 0; text-align: center; font: 400 40px 'Lilita One', sans-serif; text-shadow: 0 4px 0 rgba(0, 0, 0, 0.45); opacity: 0; transition: opacity 0.25s; padding: 0 16px; }
+#announce b { display: block; font-weight: 400; }
+#announce span { display: block; font-size: 22px; color: #fff; }
+#announce.pop { animation: pop 0.22s ease-out; }
 #announce.show { opacity: 1; }
-#carry { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); background: var(--gold); color: var(--ink); font: 400 20px 'Lilita One', sans-serif; padding: 6px 16px; border-radius: 10px; animation: pulse 0.8s infinite alternate; white-space: nowrap; }
+#objective { position: absolute; top: 100px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); background: var(--panel); font: 400 17px 'Lilita One', sans-serif; padding: 5px 14px; border-radius: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#objective[data-mode=go] { background: var(--gold); color: var(--ink); font-size: 20px; animation: pulse 0.8s infinite alternate; }
+#objective[data-mode=blocked], #objective[data-mode=alert] { background: #b3261e; }
+#countdown { position: absolute; top: 36%; left: 0; right: 0; text-align: center; font: 400 130px/1 'Lilita One', sans-serif; color: var(--gold); text-shadow: 0 8px 0 var(--ink); }
 #health { position: absolute; left: 30px; top: 20px; width: clamp(120px,16vw,222px); height: 30px;
   border-radius: 20px; background: #124998; border: 3px solid #1285ee; box-shadow: 0 3px 0 #10327755; }
 #health::before { content: '♥'; position:absolute; top: -14px; left: -20px; font: 900 42px/1.2 system-ui;
@@ -100,6 +71,7 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 #marker-blue b { background:#057dde; }
 .marker span { display:block; max-width:146px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font:900 13px system-ui;
   padding:3px 8px; margin-top:2px; border-radius:10px; background:var(--panel); }
+.marker.quiet { opacity: 0.75; }
 #respawn { position: absolute; top: 66%; left: 0; right: 0; text-align: center; font: 400 64px 'Lilita One', sans-serif; color: var(--gold); text-shadow: 0 5px 0 var(--ink); }
 #respawn span { display: block; font-size: 26px; color: #fff; }
 #dmg { position: absolute; inset: 0; box-shadow: inset 0 0 120px 30px rgba(255, 0, 0, 0.7); opacity: 0; transition: opacity 0.3s; }
@@ -113,9 +85,30 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 #scoreboard td { padding: 5px 8px; text-align: right; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
 #scoreboard tr.me td { background: rgba(255, 210, 63, 0.22); }
 #scoreboard .bot { font-size: 10px; background: rgba(255, 255, 255, 0.2); padding: 1px 5px; border-radius: 4px; margin-left: 4px; vertical-align: middle; }
+#scoreboard .has { color: var(--gold); }
+/* Big games: up to 16 drivers a side have to fit on one screen */
+#scoreboard { max-height: calc(100% - 16px); overflow-y: auto; }
+#scoreboard:has(tr:nth-child(11)) h2 { margin-bottom: 6px; font-size: 24px; }
+#scoreboard:has(tr:nth-child(11)) td { padding: 1px 8px; font-size: 13px; line-height: 1.35; }
+#sb-mvp { text-align: center; margin: 12px 0 0; font: 400 20px 'Lilita One', sans-serif; color: var(--gold); }
+#sb-mvp:empty { display: none; }
 #sb-foot { text-align: center; margin: 12px 0 0; font-weight: 800; opacity: 0.85; }
 @keyframes fadein { from { opacity: 0; transform: translateX(20px); } }
+@keyframes pop { from { transform: scale(1.25); } }
 @keyframes pulse { to { transform: translateX(-50%) scale(1.06); } }
+@media (max-width: 760px) {
+  #scoreboard { padding: 12px; }
+  #scoreboard table { font-size: 13px; }
+  #scoreboard th { font-size: 15px; }
+  #scoreboard th, #scoreboard td { padding: 4px 5px; }
+  #scoreboard .cols { gap: 10px; }
+}
+@media (max-width: 760px) and (min-height: 560px) {
+  #scoreboard .cols { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) and (max-height: 559px) {
+  #scoreboard .bot { display: none; }
+}
 @media (max-width: 700px) {
   #minimap { width: 144px; height: 88px; }
   #feed { top: 108px; }
@@ -123,7 +116,10 @@ h1 span { display: block; color: #fff; font-size: 40px; }
   #weapon { right: 12px; bottom: 12px; gap: 12px; }
   #w-name { font-size: 17px; }
   #w-ammo { max-width: 150px; text-align: right; }
-  .flagstate { max-width: 30px; }
+  .flagchip { width: 116px; font-size: 11px; }
+  #flagbar { top: 50px; }
+  #team-id { top: 104px; left: 14px; font-size: 13px; }
+  #announce span { font-size: 17px; }
   #announce { font-size: 28px; }
   #scorebar .team { font-size: 28px; padding: 2px 10px; }
 }
@@ -131,37 +127,97 @@ h1 span { display: block; color: #fff; font-size: 40px; }
 @media (max-width: 940px) {
   #minimap { width: 124px; height: 76px; top: 68px; }
   #feed { top: 148px; }
-  #carry { top: auto; bottom: 130px; font-size: 15px; }
+  #objective, #objective[data-mode=go] { top: auto; bottom: 130px; font-size: 15px; }
 }
 @media (max-width: 510px) {
   #feed { display:none; }
   #minimap { width: 98px; height: 60px; }
 }
 
+/* Live numbers for the super user */
+#stats { position: absolute; top: 104px; left: 16px; width: 190px; padding: 8px 11px; border-radius: 12px; background: var(--panel); font-size: 12px; font-weight: 800; line-height: 1.5; font-variant-numeric: tabular-nums; pointer-events: none; }
+#stats[hidden] { display: none; }
+#stats div { display: flex; justify-content: space-between; }
+#stats b { display: block; font-size: 14px; }
+#stats .good { color: #7ff0a0; } #stats .fair { color: #ffd65c; } #stats .bad { color: #ff8f85; }
 
-/* Game setup */
-#lobby [hidden] { display: none; }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-#mode label { position: relative; }
-#mode input { display: block; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-#mode input:checked + span { background: var(--ink); border-color: var(--ink); color: #fff; }
-#setup { margin: 0 0 14px; padding: 0; border: 0; min-width: 0; }
-#setup .rule { display: flex; align-items: center; gap: 12px; min-height: 40px; border-bottom: 2px solid #e4eefa; font-size: 15px; font-weight: 800; color: var(--ink); text-align: left; }
-#setup .rule > span { flex: 0 0 122px; }
-#setup input[type=range] { flex: 1; min-width: 0; accent-color: var(--blue); }
-#setup output { flex: 0 0 52px; text-align: right; }
-.levels { display: flex; flex: 1; justify-content: flex-end; gap: 6px; }
-.levels label { position: relative; cursor: pointer; }
-.levels input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.levels span { display: block; padding: 5px 11px; border-radius: 10px; background: #e4eefa; color: #3a5a86; font-size: 14px; }
-.levels input:checked + span { background: var(--ink); color: #fff; }
-#mode input:focus-visible + span, .levels input:focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px; }
-#invite { margin: 14px 0; }
-#invite .link { display: flex; gap: 8px; margin-top: 8px; }
-#invite-link { flex: 1; min-width: 0; padding: 10px 12px; border: 3px solid #cfe0f5; border-radius: 12px; font: 800 14px 'Nunito', sans-serif; color: var(--ink); user-select: text; }
-#invite [data-copy], #settings .copy { min-width: 112px; padding: 10px; border: 0; border-radius: 12px; background: var(--ink); color: #fff; font: 400 17px 'Lilita One', sans-serif; cursor: pointer; }
-#settings .copy { width: 100%; margin-top: 18px; }
-#settings .copy[hidden] { display: none; }
-#invite-leave { margin-top: 8px; padding: 6px; border: 0; background: none; color: #3a5a86; font: 800 13px 'Nunito', sans-serif; text-decoration: underline; cursor: pointer; }
-#room-status { margin: 0 0 10px; font-size: 14px; font-weight: 800; color: #b3261e; }
-#room-status:empty { display: none; }
+/* Emotes */
+#reactions button { border: 0; color: #fff; font: 800 14px 'Nunito', system-ui; min-height: 44px; border-radius: 11px; flex: 1; }
+#reactions :focus-visible { outline: 3px solid #ff942c; outline-offset: 2px; }
+#reactions {
+  position: absolute;
+  bottom: 20px;
+  left: 16px;
+  pointer-events: auto;
+}
+#reactions button {
+  background: #112951e6;
+  padding: 9px 12px;
+  cursor: pointer;
+  border: 2px solid #ffffff98;
+}
+#reactions button:hover,
+#reactions [aria-expanded='true'] {
+  background: #075dc3;
+}
+#enemies:not([hidden]) {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0;
+}
+#emotes:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-bottom: 8px;
+}
+#reactions button span {
+  display: block;
+  font-size: 26px;
+}
+#emotes.weapons:not([hidden]) {
+  grid-template-columns: repeat(5, 1fr);
+}
+#emotes.weapons img {
+  display: block;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 2px;
+}
+#reactions button:disabled {
+  opacity: 0.6;
+}
+#hud.spectating #reactions {
+  display: none;
+}
+@media (max-width: 550px) {
+  #reactions {
+    left: 8px;
+    bottom: 9px;
+  }
+  #reactions #emote-toggle {
+    font-size: 12px;
+    padding: 4px;
+  }
+  #reactions {
+    right: 8px;
+  }
+  #emotes:not([hidden]) {
+    gap: 4px;
+    margin-bottom: 106px;
+  }
+  #emotes button {
+    padding: 4px;
+    font-size: 12px;
+  }
+  #reactions #emotes span {
+    font-size: 20px;
+  }
+  #w-text {
+    max-width: 109px;
+  }
+  #w-name {
+    text-align: right;
+    font-size: 14px;
+  }
+}

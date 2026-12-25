@@ -5,15 +5,16 @@ import { once } from 'node:events';
 import WebSocket from 'ws';
 import { Game } from '../server/game.js';
 import { Rooms } from '../server/rooms.js';
-import { cleanSetup } from '../shared/setup.js';
+import { cleanSetup, describeSetup } from '../shared/setup.js';
+import { blocked, groundAt } from '../shared/map.js';
 
 const count = (game, team, bot) => [...game.players.values()].filter((p) => p.team === team && p.bot === bot).length;
 
 test('game rules are clamped to safe values', () => {
   assert.deepEqual(cleanSetup({ level: 'hard', bots: 500, captures: -3, minutes: 4.4 }),
-    { level: 'hard', bots: 11, captures: 1, minutes: 4 });
+    { level: 'hard', pickups: 'all', bots: 30, captures: 1, minutes: 4 });
   assert.deepEqual(cleanSetup({ level: '__proto__', bots: 'x', captures: NaN }),
-    { level: 'normal', bots: 7, captures: 3, minutes: 8 });
+    { level: 'normal', pickups: 'all', bots: 7, captures: 10, minutes: 0 });
   assert.deepEqual(cleanSetup(null), cleanSetup({}));
 });
 
@@ -27,6 +28,18 @@ test('a custom game keeps the chosen number of bots and evens out the teams', ()
   assert.deepEqual([count(game, 'red', false), count(game, 'red', true), count(game, 'blue', true)], [3, 1, 4]);
   game.removePlayer(c.id);
   assert.equal(count(game, 'red', true) + count(game, 'blue', true), 5);
+});
+
+test('only the chosen kinds of bots join, and none when no kind is chosen', () => {
+  const rooms = new Rooms();
+  const kinds = (raw) => { const { game, setup } = rooms.create(raw); game.addHuman(null, 'A', 'red'); return [setup, [...game.players.values()].filter((p) => p.bot).map((p) => p.brain.style.name)]; };
+  const [setup, some] = kinds({ bots: 6, styles: ['hunter', 'camper', 'nope'] });
+  assert.equal(some.length, 6);
+  assert.deepEqual([...new Set(some)].sort(), ['camper', 'hunter']);
+  assert.match(describeSetup(setup), /6 normal bots \(Hunter, Camper\)/);
+  assert.deepEqual(kinds({ bots: 6, styles: [] })[1], []);
+  assert.equal(new Set(kinds({ bots: 11 })[1]).size, 5, 'all kinds unless told otherwise');
+  assert.equal(new Set(kinds({ bots: 6, styles: ['runner'] })[1]).size, 1);
 });
 
 test('rooms are separate matches, and an abandoned link expires', (t) => {
@@ -47,6 +60,30 @@ test('rooms are separate matches, and an abandoned link expires', (t) => {
   a.game.removePlayer(p.id);
   rooms.tick();
   assert.equal(a.game.score.red, 0, 'the next visitor gets a fresh match');
+});
+
+test('lobs, melee and custom games hand out every weapon of theirs and nothing else', () => {
+  const rooms = new Rooms({ items: ['rocket'] });
+  for (const [raw, items, title] of [
+    [{ pickups: 'lobs' }, ['airstrike', 'cannon', 'molotov', 'sentry', 'sticky'], 'Lobs only'],
+    [{ pickups: 'melee' }, ['orbit', 'powerpunch', 'shield', 'slash'], 'Melee only'],
+    [{ pickups: 'custom', items: ['mine', 'heavy', 'nope'] }, ['heavy', 'mine'], '2 weapons'],
+    [{ pickups: 'custom', items: ['slash'] }, ['slash'], 'Sonic Slash only'],
+  ]) {
+    const { game, setup } = rooms.create({ ...raw, bots: 0 });
+    assert.ok(describeSetup(setup).startsWith(title), describeSetup(setup));
+    const p = game.addHuman(null, 'A', 'red'), box = game.boxes[0], got = new Set();
+    for (let i = 0; i < 400; i++) {
+      Object.assign(p.kart, { x: box.x, y: box.y, z: box.z });
+      Object.assign(p, { alive: true, weapon: null });
+      for (const b of game.boxes) b.active = b === box;
+      game.updateBoxes(1);
+      got.add(p.weapon);
+    }
+    assert.deepEqual([...got].sort(), items);
+  }
+  assert.deepEqual(rooms.create({}).game.itemPool, ['rocket'], 'other games keep the server\'s pickups');
+  for (const raw of [{ pickups: 'nukes' }, { pickups: 'custom' }, { pickups: 'custom', items: [] }, { pickups: 'custom', items: 'slash' }]) assert.equal(cleanSetup(raw).pickups, 'all');
 });
 
 test('create a game over HTTP and join it by code', async (t) => {
@@ -70,4 +107,18 @@ test('create a game over HTTP and join it by code', async (t) => {
   ws.close();
   const [code] = await once(new WebSocket(`ws://localhost:${port}/?room=NOPE`), 'close');
   assert.equal(code, 4404);
+});
+
+test('thirty bots all get a name and their own place to start', () => {
+  const game = new Game({ botCount: 30, countdownSeconds: 0 });
+  game.addHuman({ readyState: 1, send() {} }, 'me', 'red');
+  const all = [...game.players.values()];
+  assert.equal(all.filter((p) => p.bot).length, 30);
+  assert.ok(Math.abs(all.filter((p) => p.team === 'red').length - 15.5) < 1);
+  assert.equal(new Set(all.map((p) => p.name)).size, 31);
+  assert.ok(all.every((p) => !/^Bot/.test(p.name)));
+  for (const p of all) {
+    assert.ok(!blocked(p.kart.x, p.kart.z, p.kart.y, p.kart.yaw) && p.kart.y === groundAt(p.kart.x, p.kart.z, p.kart.y + 1));
+    for (const o of all) if (p !== o) assert.ok(Math.hypot(p.kart.x - o.kart.x, p.kart.z - o.kart.z) > 2.6, `${p.name} ${o.name}`);
+  }
 });

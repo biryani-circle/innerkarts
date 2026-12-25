@@ -1,15 +1,16 @@
 // Private games, each with its own rules, reached through a link with ?room=CODE.
 import { randomInt } from 'node:crypto';
-import { cleanSetup } from '../shared/setup.js';
+import { cleanSetup, pickupList } from '../shared/setup.js';
 import { Game } from './game.js';
 
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ23456789'; // no vowels or look-alikes
 const EMPTY_MS = 10 * 60 * 1000;
 
 export class Rooms {
-  constructor({ max = 40, items = null } = {}) {
+  constructor({ max = 40, items = null, pacing = {} } = {}) {
     this.max = max;
     this.items = items;
+    this.pacing = pacing; // countdown, overtime and flag timers, shared by every room
     this.all = new Map(); // code -> { code, setup, game, usedAt }
   }
 
@@ -20,8 +21,10 @@ export class Rooms {
     let code;
     do code = Array.from({ length: 5 }, () => LETTERS[randomInt(LETTERS.length)]).join(''); while (this.all.has(code));
     const game = new Game({
+      ...this.pacing,
       capLimit: setup.captures, matchSeconds: setup.minutes * 60,
-      bots: setup.bots > 0, botCount: setup.bots, botLevel: setup.level, items: this.items,
+      bots: setup.bots > 0, botCount: setup.bots, botLevel: setup.level, botStyles: setup.styles,
+      items: pickupList(setup) ?? this.items,
     });
     const room = { code, setup, game, usedAt: Date.now() };
     this.all.set(code, room);

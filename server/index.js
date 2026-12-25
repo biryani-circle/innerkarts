@@ -1,4 +1,5 @@
 import { ARENA } from '../shared/map.js';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,6 +7,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Game } from './game.js';
+import { DEBUG_TOOLS, isSuperUser } from './super.js';
 import { Rooms } from './rooms.js';
 import { readBuild } from './build.js';
 
@@ -15,15 +17,23 @@ const PORT = Number(process.env.PORT) || 3000;
 // PRESET=showdown: long 20-capture matches with bots off unless BOTS=1, for two-player tuning
 const showdown = process.env.PRESET === 'showdown';
 const items = process.env.ITEMS ? process.env.ITEMS.split(',').map((s) => s.trim()) : null;
+// A value of 0 is a real choice here, such as no overtime or no time limit
+const seconds = (name, fallback) => { const v = Number(process.env[name] || NaN); return v >= 0 ? v : fallback; };
+const pacing = {
+  countdownSeconds: seconds('COUNTDOWN_SECONDS', 3),
+  overtimeSeconds: seconds('OVERTIME_SECONDS', 120),
+  flagReturnSeconds: seconds('FLAG_RETURN_SECONDS', 20),
+};
 const game = new Game({
+  ...pacing,
   teamSize: Number(process.env.TEAM_SIZE) || 4,
-  capLimit: Number(process.env.CAPTURE_LIMIT) || (showdown ? 20 : 3),
-  matchSeconds: Number(process.env.MATCH_SECONDS) || (showdown ? 900 : 480),
+  capLimit: Number(process.env.CAPTURE_LIMIT) || (showdown ? 20 : 10),
+  matchSeconds: seconds('MATCH_SECONDS', showdown ? 900 : 0), // 0 is no time limit
   bots: process.env.BOTS ? process.env.BOTS !== '0' : !showdown,
   botLevel: process.env.BOT_LEVEL,
   items,
 });
-const rooms = new Rooms({ items });
+const rooms = new Rooms({ items, pacing });
 
 const lanAddress = () => Object.values(os.networkInterfaces()).flat()
   .find((n) => n.family === 'IPv4' && !n.internal)?.address;
@@ -72,6 +82,16 @@ const server = http.createServer((req, res) => {
   let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (urlPath === '/') urlPath = '/index.html';
   if (urlPath === '/health') { res.writeHead(200); res.end('ok'); return; }
+  if (DEBUG_TOOLS && urlPath === '/api/super' && req.method === 'POST') {
+    let text = '';
+    req.on('data', (part) => { if (text.length < 500) text += part; });
+    req.on('end', () => {
+      let ok = false;
+      try { const { name, password } = JSON.parse(text); ok = isSuperUser(name, password); } catch {}
+      res.writeHead(ok ? 204 : 403); res.end();
+    });
+    return;
+  }
   const api = urlPath.match(/^\/api\/rooms(?:\/(\w+))?$/);
   if (api) { try { roomApi(req, res, api[1]); } catch { res.writeHead(400); res.end(); } return; }
   for (const [prefix, dir] of MOUNTS) {
@@ -80,13 +100,20 @@ const server = http.createServer((req, res) => {
     if (!file.startsWith(dir)) break;
     fs.readFile(file, (err, data) => {
       if (err) { res.writeHead(404); res.end('Not found'); return; }
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      const head = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' };
+      if (urlPath !== '/index.html') {
+        // The browser asks each time but only downloads what changed
+        head.ETag = `W/"${crypto.createHash('sha1').update(data).digest('base64url')}"`;
+        if (req.headers['if-none-match']?.replace(/^W\//, '') === head.ETag.slice(2)) { res.writeHead(304, head); res.end(); return; }
+      }
+      res.writeHead(200, head);
       if (urlPath === '/index.html') {
         // The files on disk right now, which can be newer than this process
         let html = data.toString().replace('data-build=""', `data-build="${readBuild()}"`);
+        if (DEBUG_TOOLS) html = html.replace('<html ', '<html data-debug ');
         if (ARENA === 'stormspire') {
           html = html.replace('data-arena="showdown"', 'data-arena="stormspire"')
-            .replace('Showdown ·', 'Stormspire Isles ·');
+            .replace('Showdown arena', 'Stormspire Isles arena');
         }
         if (!game.botsEnabled) html = html.replace('Bots fill empty slots.', 'Bots are off.');
         res.end(html);
@@ -112,7 +139,7 @@ wss.on('connection', (ws, req) => {
     if (msg.t === 'join') {
       if (player) return;
       match.watchers.delete(ws);
-      player = match.addHuman(ws, msg.name, msg.team, msg.look);
+      player = match.addHuman(ws, msg.name, msg.team, msg.look, msg.login);
     } else if (msg.t === 'spectate') {
       if (match.watchers.has(ws)) return;
       if (player) match.removePlayer(player.id);
@@ -124,7 +151,20 @@ wss.on('connection', (ws, req) => {
   ws.on('error', () => {});
 });
 
-setInterval(() => { game.tick(); rooms.tick(); }, 1000 / 30);
+// A plain interval rounds to whole milliseconds and drifts, which slowly starves or
+// floods the input queues. Aim at fixed times, and catch up after a short stall.
+const TICK_MS = 1000 / 30;
+let nextTick = performance.now();
+(function run() {
+  const now = performance.now();
+  for (let i = 0; i < 3 && nextTick <= now; i++) {
+    nextTick += TICK_MS;
+    game.tick();
+    rooms.tick();
+  }
+  if (nextTick <= now) nextTick = now + TICK_MS; // a long stall: start over
+  setTimeout(run, Math.max(1, nextTick - performance.now()));
+})();
 
 // After a restart the previous copy can hold the port for a moment, so try again for a while.
 let tries = 0;

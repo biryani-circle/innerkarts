@@ -1,5 +1,7 @@
 // Start screen: quick match, or a private game with its own rules and invite link.
-import { LIMITS, cleanSetup, describeSetup } from '/shared/setup.js';
+import { BOT_TYPES, LIMITS, cleanSetup, describeSetup } from '/shared/setup.js';
+import { WEAPONS, WEAPON_LIST } from '/shared/weapons.js';
+import { fillRange } from './settings.js';
 
 const KEY = 'innerkarts-setup';
 const $ = (id) => document.getElementById(id);
@@ -12,23 +14,71 @@ export function bindLobby() {
 
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
-  const setup = cleanSetup(saved);
-  form.querySelector(`[value=${setup.level}]`).checked = true;
+  const setup = cleanSetup({ ...saved, styles: undefined }); // the slider keeps its number when no kind is chosen
+  for (const key of ['level', 'pickups']) form.querySelector(`[name=${key}][value=${setup[key]}]`).checked = true;
   for (const [key, { min, max }] of Object.entries(LIMITS)) Object.assign(field(key), { min, max, value: setup[key] });
 
+  // Custom weapons: click one to take it out of the boxes or put it back
+  const pool = $('pool'), kept = Array.isArray(saved.items) ? saved.items : WEAPON_LIST;
+  for (const w of WEAPON_LIST) {
+    const label = document.createElement('label'), input = document.createElement('input'), icon = document.createElement('img');
+    Object.assign(input, { type: 'checkbox', name: 'item', value: w, checked: kept.includes(w) });
+    input.setAttribute('aria-label', WEAPONS[w].label);
+    Object.assign(icon, { src: `icons/${w}.png`, alt: '' });
+    label.title = WEAPONS[w].label;
+    label.append(input, icon);
+    pool.append(label);
+  }
+  const chosenItems = () => [...pool.querySelectorAll('input:checked')].map((i) => i.value);
+  // Boxes always hold something, so a custom game needs at least one weapon
+  const noWeapon = () => picked('pickups') === 'custom' && !chosenItems().length;
+
+  // Kinds of bots: click one to keep it out. With none left, no bots join.
+  const types = $('bot-types'), welcome = Array.isArray(saved.styles) ? saved.styles : Object.keys(BOT_TYPES);
+  for (const [key, { label: name, about }] of Object.entries(BOT_TYPES)) {
+    const label = document.createElement('label'), input = document.createElement('input'), text = document.createElement('span');
+    Object.assign(input, { type: 'checkbox', name: 'style', value: key, checked: welcome.includes(key) });
+    text.textContent = name;
+    label.title = about;
+    label.append(input, text);
+    types.append(label);
+  }
+  const chosenTypes = () => [...types.querySelectorAll('input:checked')].map((i) => i.value);
+
+  // Each picker has a button that selects everything, or clears it when everything is selected
+  const flips = [...form.querySelectorAll('.flip')].map((button) => ({ button, boxes: [...$(button.dataset.flip).querySelectorAll('input')] }));
+  for (const { button, boxes } of flips) button.addEventListener('click', () => {
+    const on = !boxes.every((b) => b.checked);
+    for (const b of boxes) b.checked = on;
+    show();
+  });
+
   const custom = () => document.querySelector('[name=mode]:checked').value === 'custom';
+  const picked = (name) => form.querySelector(`[name=${name}]:checked`).value;
   const status = (text) => { $('room-status').textContent = text; };
 
   function show() {
     for (const key of Object.keys(LIMITS)) {
-      field(key).parentElement.querySelector('output').textContent = field(key).value + (key === 'minutes' ? ' min' : '');
+      field(key).parentElement.querySelector('output').textContent = key !== 'minutes' ? field(key).value : Number(field(key).value) ? field(key).value + ' min' : 'None';
+      fillRange(field(key));
     }
+    if (!chosenTypes().length) field('bots').parentElement.querySelector('output').textContent = 'None';
+    types.classList.toggle('off', field('bots').value === '0');
+    for (const { button, boxes } of flips) button.textContent = boxes.every((b) => b.checked) ? 'Deselect all' : 'Select all';
+    form.querySelector('[data-flip=pool]').hidden = picked('pickups') !== 'custom';
+    pool.hidden = picked('pickups') !== 'custom';
+    $('pool-count').textContent = pool.hidden ? '' : `${chosenItems().length} of ${WEAPON_LIST.length}`;
     $('mode').hidden = !!lobby.code;
     form.hidden = !!lobby.code || !custom();
     $('invite').hidden = $('copy-invite').hidden = !lobby.code;
     const creating = !lobby.code && custom();
     $('play').textContent = creating ? 'CREATE GAME' : 'PLAY';
     $('watch').hidden = creating;
+    if (!busy) {
+      const missing = creating && noWeapon();
+      if (missing || $('play').disabled) status(missing ? 'Pick at least one weapon.' : '');
+      $('play').disabled = missing;
+    }
   }
 
   function enter(room) {
@@ -50,7 +100,7 @@ export function bindLobby() {
   lobby.create = async () => {
     if (busy) return true;
     if (lobby.code || !custom()) return false;
-    const chosen = { level: form.querySelector('[name=level]:checked').value };
+    const chosen = { level: picked('level'), pickups: picked('pickups'), items: chosenItems(), styles: chosenTypes() };
     for (const key of Object.keys(LIMITS)) chosen[key] = Number(field(key).value);
     try { localStorage.setItem(KEY, JSON.stringify(chosen)); } catch {}
     busy = true;
@@ -92,6 +142,7 @@ export function bindLobby() {
 
   $('mode').addEventListener('change', () => { status(''); show(); });
   form.addEventListener('input', show);
+  form.addEventListener('change', show);
   show();
 
   const invited = params.get('room');

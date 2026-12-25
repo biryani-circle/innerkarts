@@ -154,12 +154,23 @@ function chassis(team, look, wrap) {
   oval(dark, [0, 1.07, -0.16], [0.425, 0.5, 0.38]);
   tube(ink, [0, 0.72, 0.85], [0, 1.16, 0.43], 0.065);
   add(new THREE.TorusGeometry(0.34, 0.055, 7, 20).rotateX(0.73), ink, [0, 1.16, 0.43]);
-  for (const s of sides) {
-    tube(paint, [s * 0.25, 1.26, -0.21], [s * 0.49, 1.03, 0.13], 0.166, 0.14);
-    tube(pearl, [s * 0.49, 1.03, 0.13], [s * 0.32, 1.17, 0.41], 0.146, 0.115);
-    oval(ink, [s * 0.317, 1.18, 0.41], [0.133, 0.145, 0.135]);
-  }
+  arm(kit, paint, 1);
   return finish();
+}
+
+function arm({ tube, oval }, paint, s, elbow = [s * 0.49, 1.03, 0.13], wrist = [s * 0.32, 1.17, 0.41], hand = [s * 0.317, 1.18, 0.41]) {
+  tube(paint, [s * 0.25, 1.26, -0.21], elbow, 0.166, 0.14);
+  tube(pearl, elbow, wrist, 0.146, 0.115);
+  oval(ink, hand, [0.133, 0.145, 0.135]);
+}
+// Where the right hand holds a sword, out beside the helmet. +x is the driver's left.
+export const HAND = [-0.93, 1.5, 0.34];
+// The right arm is a part of its own: on the wheel, or holding something up
+function rightArm({ paint }, raised) {
+  const kit = parts();
+  if (raised) arm(kit, paint, -1, [-0.72, 1.12, -0.02], [-0.91, 1.42, 0.28], HAND);
+  else arm(kit, paint, -1);
+  return kit.finish();
 }
 
 function helmet(team, look) {
@@ -260,7 +271,7 @@ export function createRacer(team, input) {
   const palette = teams[team], tint = palette.paint;
   const key = [team, wrap, ...SLOTS.map((slot) => look[slot])].join(':');
   if (!models.has(key)) {
-    models.set(key, { shell: chassis(palette, look, wrap), head: helmet(palette, look), wheel: wheel(palette, look), users: 0 });
+    models.set(key, { shell: chassis(palette, look, wrap), head: helmet(palette, look), wheel: wheel(palette, look), rest: rightArm(palette), raised: rightArm(palette, true), users: 0 });
   }
   const geo = models.get(key);
   geo.users++;
@@ -280,7 +291,9 @@ export function createRacer(team, input) {
   };
   const shell = mesh(geo.shell, body);
   if (wrap) shell.material = [paint, decal];
-  const head = mesh(geo.head, body);
+  const head = mesh(geo.head, body), rest = mesh(geo.rest, body), raised = mesh(geo.raised, body);
+  const reach = (on) => { rest.visible = !on; raised.visible = on; };
+  reach(false);
   head.position.set(0, 1.785, -0.145);
   if (decal && !wrap) {
     const hood = new THREE.Mesh(stickerPlane, decal);
@@ -307,7 +320,7 @@ export function createRacer(team, input) {
     decal?.dispose();
     if (--geo.users) return;
     models.delete(key);
-    for (const part of [geo.shell, geo.head, geo.wheel]) part.dispose();
+    for (const part of [geo.shell, geo.head, geo.wheel, geo.rest, geo.raised]) part.dispose();
   }
-  return { body, paint, wheels, fronts, head, dispose };
+  return { body, paint, wheels, fronts, head, reach, dispose };
 }

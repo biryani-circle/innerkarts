@@ -44,7 +44,7 @@ One kart width is 2.72 world units, measured across the outside of the rear tire
 
 The server advances two 60 Hz movement steps per tick. The client sends sequenced controls, predicts each step and reconciles unacknowledged commands against its own snapshot. The server ignores client position reports. After 250 ms without fresh controls the kart coasts.
 
-Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and camera fit. In the local model, holding W for 1.25 seconds covers 12.61 units. Coasting for another two seconds brings the total to 30.88. The recordings do not establish the original game's exact acceleration.
+Run `node docs/showdown/check-scale.mjs` for the steering-free launch test and camera fit. In the local model, holding W for 1.25 seconds covers 8.3 units. Coasting for another two seconds brings the total to 22.36. The recordings do not establish the original game's exact acceleration.
 
 ## Combat and movement
 
@@ -56,11 +56,11 @@ The Sky Arena Showdown CTF recording shows a near-range cannon volley at 0:27.5�
 
 These browser previews use staged player positions and inventory to show the controls. The [mine preview](mines.png) shows the three equipped mines alongside a green friendly mine and a red enemy mine. The octagonal casing, metal cap and red button follow the equipped mines visible at 0:08.5.
 
-Both arenas use a straight-line cap of 24 units/s in forward and reverse. The motor accelerates at 20 units/s². Grip lets the wheels build speed gradually. Spiky increases both by 25% for six seconds and Invincibility by 45% for five. Stormspire retains its jump pads.
+Both arenas use a straight-line cap of 24 units/s in forward and reverse. The motor accelerates at 14.4 units/s². Grip lets the wheels build speed gradually. Spiky increases both by 10% for six seconds and Invincibility by 12% for five. Stormspire retains its jump pads.
 
 The pickup shadow at 0:07, 0:07.5 and 0:08 in the recording gives a rough estimate of 33 units/s using the fitted moving camera. The local game uses a slower pace to make short approaches and tight turns easier to control.
 
-Steering slides by default. There is no drift key. Hold **W+D** or **W+A** on open ground without power-ups. The wheels reach full lock in about a quarter second and grip drops as they do, so the tail swings out while short taps stay precise. Straightening the wheels brings the grip back. A sustained turn settles at 12.3 units/s and 2.79 radians/s with the nose about 45° inside the direction of travel. The center of the kart traces an 8.8-unit circle, about twice the 4.42-unit Classic body length. Frame matching on the held right turn at 11.2–14.4 seconds of the kart-scope recording gives a 2.25-second lap, which sets the turning rate. The slide angle is judged by eye from the same frames.
+Steering slides by default. Hold **W+D** or **W+A** on open ground without power-ups. The wheels reach full lock in about a quarter second and grip drops as they do, so the tail swings out while short taps stay precise. Straightening the wheels brings the grip back. A sustained turn settles at about 12 units/s and 2.79 radians/s with the nose about 53° inside the direction of travel. The center of the kart traces an 8-unit circle, 1.8 times the 4.42-unit Classic body length. Frame matching on the held right turn at 11.2–14.4 seconds of the kart-scope recording gives a 2.25-second lap, which sets the turning rate. The slide angle is judged by eye from the same frames.
 
 ![Overhead view of one W+D turn on the Showdown court](turn.png)
 
@@ -70,7 +70,7 @@ This test view uses a fixed overhead camera and a scripted W+D input from rest. 
 
 The key log for `kart-scope-1797943326768.webm` records D down at 37.701 seconds and W up at 37.746. D stays down as the kart rolls and turns. A similar left turn starts at 44.077 seconds. At 58.051 seconds the driver releases W and waits 250 ms before pressing D.
 
-Replaying those inputs at full speed on open ground in the local model gives about 153° of rotation on the first two turns and 112° on the delayed turn. Coasting takes about 1.45 seconds to stop. Steering fades to zero as the kart slows. The log measures screen motion, which includes camera rotation, so these are estimates. The regression tests use the key timings and measure the kart directly.
+Replaying those inputs at full speed on open ground in the local model gives about 217° of rotation on the first two turns and 177° on the delayed turn. Coasting takes about 2 seconds to stop. Steering fades to zero as the kart slows. The log measures screen motion, which includes camera rotation, so these are estimates. The regression tests use the key timings and measure the kart directly.
 
 The reverse maneuver at 23.218–25.749 seconds informed the step at the blue pillars. The glancing contact near 55 seconds and the head-on contact near 65 seconds informed wall handling. A glancing hit preserves motion along the wall. A head-on hit stops forward travel.
 
@@ -78,18 +78,20 @@ The reverse maneuver at 23.218–25.749 seconds informed the step at the blue pi
 
 [CrazyGames](https://www.crazygames.com/game/smash-karts) describes the core pickup effects, including the four cannonballs, lethal spinning spikes and the three-second freeze. [NamuWiki's weapon section](https://namu.moe/w/Smash%20Karts) gives community estimates for rockets, bullets, Spiky and the Machine Gun. A community weapons guide supplied for the project takes priority over these where they differ, including lethal cannon hits, splash limits and speed boosts. A [player guide](https://teletype.in/%40mcntshblog/smashkartsguide) reports 40 damage per cannonball, and [Game Attomix](https://gameattomix-vg.blogspot.com/2021/02/smashkarts-tips-and-tricks-you-need-to.html) describes steering during a volley. The [CTF guide](https://igre.games/en/smash-karts-weapons-power-ups/) describes the pickup restriction for flag carriers. The [earlier input log](fire-log.csv) shows a long grenade press starting at 97.031 s with an empty slot by 97.83 s.
 
-The [pickup table](../../README.md#pickups) lists the values used by this server. Ten items come from the Showdown recording. The [Smash Karts wiki](https://smash-karts.fandom.com/wiki/Weapons) lists the Fake Loot Box and Lob Sentry as well, and its rarity groups set the drop weights. An Arms Race recording informed how both look, the mid-air burst of a cannon volley and the snowballs' flight of about 1.4 seconds. Sentry damage, range and lifetime are estimates. Damage, speed, range, charge curves, hit radii, knockback, drop lockout and effect durations are local tuning choices. No official physics constants were available.
+The [pickup table](../../README.md#pickups) lists the values used by this server. Ten items come from the Showdown recording. The [Smash Karts wiki](https://smash-karts.fandom.com/wiki/Weapons) lists the Fake Loot Box and Lob Sentry as well, though the drop tiers are our own, and so are the Airstrike and the Sonic Slash. An Arms Race recording informed how both look, the mid-air burst of a cannon volley and the snowballs' flight of about 1.4 seconds. Sentry damage, range and lifetime are estimates. Damage, speed, range, charge curves, hit radii, knockback, drop lockout and effect durations are local tuning choices. No official physics constants were available.
 
 | Attack | Local travel on level ground | Blast radius |
 | --- | --- | --- |
-| Cannonballs | About 10–78 units from the kart center depending on charge | 7.6 |
-| Lob-Grenuke | About 10–37 units depending on charge | 10 |
-| Rockets | 82 units/s for up to 5 s | 4.5 |
-| Nuke | 45 units/s for up to 7 s | 10 |
-| Bullets | 100 units/s for up to 1.25 s | None |
-| Snowball Blaster | 52 units/s for up to 1.4 s | None |
-| Machine Gun | 35 units with line of sight | None |
-| Lob Sentry | 30 units with line of sight, for 10 s | None |
+| Cannonballs | About 15–95 units from the kart center depending on charge, plus the kart's own speed | 6.8 from the body |
+| Lob-Grenuke | Same as the cannon but up to 95, then sticks to the ground or a wall for up to 5.5 s | 9 from the body |
+| Rockets | 55.5 units/s for up to 5 s | 4.5 |
+| Nuke | 40.5 units/s plus the kart's forward speed, for up to 7 s | 13 from the body, twice that in height |
+| Bullets | 90 units/s for up to 1.39 s | None |
+| Snowball Blaster | 52 units/s for up to 1.19 s | None |
+| Machine Gun | 33.6 units with line of sight | None |
+| Lob Sentry | 33.6 units with line of sight, for 10 s | None |
+| Airstrike | Flare thrown like the other lobs. Rockets fall within 12.7 units of it | 4.5 from the body, per rocket |
+| Sonic Slash | 17.7 units (four kart lengths) at once, or up to the next wall. Cuts karts whose body comes within 1.37 units of the line, also up or down a slope in plain sight. The kart cannot be hit for 0.14 s | None |
 | Mines and Fake Loot Box | Drop 2.8 units behind the kart. A mine is 0.38 of a kart wide and goes off when a kart's body touches it | 5 |
 
 ## Repeatable checks

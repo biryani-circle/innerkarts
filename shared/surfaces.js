@@ -30,6 +30,15 @@ export function bodyDist2(k, p) {
   const t = clamp(dx * fx + dz * fz, -KART_REACH, KART_REACH);
   return (dx - fx * t) ** 2 + (dz - fz * t) ** 2;
 }
+// Do two karts touch, counting their full length? pad is the extra room allowed.
+export function bodiesTouch(a, b, pad = 0) {
+  const r2 = (KART_RADIUS * 2 + pad) ** 2;
+  for (const [k, o] of [[a, b], [b, a]]) {
+    const fx = Math.sin(o.yaw) * KART_REACH, fz = Math.cos(o.yaw) * KART_REACH;
+    for (const t of [-1, 0, 1]) if (bodyDist2(k, { x: o.x + fx * t, z: o.z + fz * t }) < r2) return true;
+  }
+  return false;
+}
 function touches(p, x, z, yaw) {
   const r = KART_RADIUS + KART_REACH;
   if (x < p.x0 - r || x > p.x1 + r || z < p.z0 - r || z > p.z1 + r) return false;
@@ -157,11 +166,51 @@ export function surfaceQueries(platforms, walls) {
       if (!moved) break;
     }
   }
+  // Where on its body a kart touches the solids in its way: [ahead of its middle, beside it (+ is the
+  // side yaw grows toward)], averaged over the parts that are about as deep in as the deepest one.
+  function touchPoint(k) {
+    const sy = Math.sin(k.yaw), cy = Math.cos(k.yaw), long = KART_RADIUS + KART_REACH, points = [];
+    let most = -Infinity;
+    for (const p of near(k.x, k.z)) {
+      if ((p.bottom ?? p.y0) >= k.y + KART_HEIGHT || !stops(p, k.x, k.z, k.y, k.yaw)) continue;
+      const { face } = exit(p, k);
+      for (let i = -4; i <= 4; i++) for (let j = -2; j <= 2; j++) {
+        const a = i / 4 * long, b = j / 2 * KART_RADIUS, x = k.x + sy * a + cy * b, z = k.z + cy * a - sy * b;
+        // How far it is past the face the kart hit. Parts that pass beside the solid do not count.
+        let outside = 0;
+        for (const e of p.edges ?? box(p)) if ((e.nx !== face.nx || e.nz !== face.nz) && e.nx * face.nx + e.nz * face.nz > -0.7) outside = Math.max(outside, e.c - x * e.nx - z * e.nz);
+        const depth = x * face.nx + z * face.nz - face.c - 4 * outside;
+        points.push([a, b, depth]);
+        most = Math.max(most, depth);
+      }
+    }
+    let ahead = 0, beside = 0, sum = 0;
+    for (const [a, b, depth] of points) {
+      const w = Math.max(0, depth - most + 0.4);
+      ahead += a * w; beside += b * w; sum += w;
+    }
+    return sum ? [ahead / sum, beside / sum] : [0, 0];
+  }
   function solidAt(x, y, z) {
     for (const p of near(x, z)) {
       if (y >= (p.bottom ?? p.y0) && y <= topAt(p, x, z) && contains(p, x, z, 0)) return true;
     }
     return false;
   }
-  return { groundAt, blocked, solidAt, separateKart, reverseLedge, slideOff };
+  // The way out of the solid a point has just entered: the outward direction of its nearest side,
+  // or straight down for its underside. null outside of solids.
+  function wayOut(x, y, z) {
+    for (const p of near(x, z)) {
+      const bottom = p.bottom ?? p.y0;
+      if (y < bottom || y > topAt(p, x, z) || !contains(p, x, z, 0)) continue;
+      let depth = Infinity, face;
+      for (const e of p.edges ?? box(p)) {
+        const d = x * e.nx + z * e.nz - e.c;
+        if (d < depth) { depth = d; face = e; }
+      }
+      return y - bottom < depth ? { x: 0, y: -1, z: 0 } : { x: -face.nx, y: 0, z: -face.nz };
+    }
+    return null;
+  }
+  return { wayOut, groundAt, blocked, solidAt, separateKart, touchPoint, reverseLedge, slideOff };
 }

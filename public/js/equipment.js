@@ -176,11 +176,14 @@ function belt(s, points) {
   }));
 }
 
-function minigun(s) {
-  s.turn(leaf, [[0, -0.86], [0.34, -0.84], [0.5, -0.74], [0.57, -0.55], [0.57, -0.12], [0.53, 0.04], [0.42, 0.1]], 32).turn(dark, [[0.44, 0.08], [0.44, 0.08], [0.44, 0.26], [0.44, 0.26], [0, 0.26]], 28);
-  s.turn(sun, [[0.55, -0.5], [0.59, -0.5], [0.59, -0.5], [0.59, -0.3], [0.59, -0.3], [0.55, -0.3]], 32);
+function barrels(s) {
   gatling(s, 0.2, 1.62, 0.29, 0.115);
   for (const z of [0.62, 1.24]) s.rod(dark, z, z + 0.15, 0.45, 0.03, 28);
+}
+
+function gunbody(s) {
+  s.turn(leaf, [[0, -0.86], [0.34, -0.84], [0.5, -0.74], [0.57, -0.55], [0.57, -0.12], [0.53, 0.04], [0.42, 0.1]], 32).turn(dark, [[0.44, 0.08], [0.44, 0.08], [0.44, 0.26], [0.44, 0.26], [0, 0.26]], 28);
+  s.turn(sun, [[0.55, -0.5], [0.59, -0.5], [0.59, -0.5], [0.59, -0.3], [0.59, -0.3], [0.55, -0.3]], 32);
   s.wire(dark, [[0, 0.5, -0.62], [0, 0.82, -0.56], [0, 0.86, -0.2], [0, 0.54, -0.08]], 0.075);
   s.box(moss, [0.7, -0.14, -0.3], [0.36, 0.56, 0.62], 0.06);
   belt(s, [[0.68, 0.2, -0.3, 0.2], [0.55, 0.36, -0.3, 0.7], [0.4, 0.47, -0.3, 1]]);
@@ -279,6 +282,44 @@ function crate(s) {
 }
 
 const three = (s, draw) => { for (const i of [-1, 0, 1]) draw(i, i ? 0 : 0.36); };
+// The hand closes around the origin. The blade runs up +Z and curves away from its edge.
+function katana(s) {
+  s.rod(ink, -0.52, 0.36, 0.085, 0.02, 16).rod(gold, -0.57, -0.5, 0.1, 0.02, 16);
+  for (let i = 0; i < 5; i++) for (const a of [0, Math.PI]) // the wrapped grip shows a row of diamonds
+    s.at([0, 0, -0.4 + i * 0.165], [Math.PI / 2, a, 0], 1, () => s.plate(white, [[0, -0.065], [0.05, 0], [0, 0.065], [-0.05, 0]], 0.03, 0.004, [0, 0, 0.082]));
+  s.rod(ink, 0.35, 0.42, 0.33, 0.02, 40).ring(gold, 0.385, 0.33, 0.035, 40).rod(gold, 0.42, 0.56, 0.11, 0.02, 16); // round tsuba
+  // 0.2 wide, and centered on the guard where it starts
+  const n = 14, bend = (t) => 0.26 * t * t, z = (t) => 0.5 + 2.15 * t;
+  const strip = (from, to, tip) => { // between two distances from the back of the blade
+    const run = Array.from({ length: n + 1 }, (_, i) => i / n), side = (d, end) => run.map((t) => [bend(t * end) + 0.1 - d, z(t * end)]);
+    return [...side(to, tip[1]), ...side(from, tip[0]).reverse()];
+  };
+  s.at([0, 0, 0], [Math.PI / 2, 0, 0], 1, () => {
+    s.plate(silver, strip(0, 0.13, [1.04, 0.96]), 0.075, 0.018);
+    s.plate(0xffffff, strip(0.12, 0.2, [0.965, 0.915]), 0.04, 0.012);
+  });
+}
+
+// A bottle of fuel with a burning rag
+function molotov(s) {
+  s.at([0, -0.25, 0], [-Math.PI / 2, 0, 0], 1.25, () => { // +Z is up
+    s.turn(0x2f8f4e, [[0, -0.62], [0.34, -0.62], [0.38, -0.55], [0.38, 0.12], [0.32, 0.3], [0.15, 0.48], [0.13, 0.78]]).ring(0x2f8f4e, 0.76, 0.135, 0.035, 20);
+    s.rod(sun, -0.42, 0.02, 0.39, 0.01).rod(ember, -0.32, -0.08, 0.395, 0.01);
+    s.wire(white, [[0, 0, 0.7], [0, 0, 0.9], [0.12, 0, 1], [0.24, 0, 0.86], [0.27, 0, 0.66]], 0.075);
+    s.turn(ember, [[0, 0.8], [0.17, 0.95], [0.2, 1.08], [0.12, 1.32], [0, 1.56]], 12).turn(sun, [[0, 0.86], [0.21, 1.02], [0.1, 1.2], [0, 1.3]], 12);
+  });
+}
+// Fingers toward +Z, thumb on top
+function glove(s) {
+  s.ball(red, [0, -0.06, 0.42], 0.52, [1, 0.96, 0.92]).ball(red, [0, 0.02, 0.05], 0.44, [1, 1, 1.15]);
+  s.ball(0xb81d18, [0, 0.4, 0.28], 0.27, [1.05, 0.7, 1.35]).ball(red, [0, 0.5, 0.3], 0.25, [0.95, 0.8, 1.45]); // thumb, with a dark fold under it
+  for (const z of [-0.2, -0.08, 0.04]) s.box(white, [0, -0.44, z], [0.34, 0.06, 0.05], 0.02); // laces
+  s.rod(white, -0.62, -0.28, 0.4, 0.06).rod(gold, -0.5, -0.4, 0.415, 0.01);
+}
+function coil(s) { // one unit long, stretched to the length needed
+  s.wire(silver, Array.from({ length: 49 }, (_, i) => [Math.cos(i * TAU / 8) * 0.2, Math.sin(i * TAU / 8) * 0.2, i / 48]), 0.045);
+}
+
 const builders = {
   heavy: nuke, cannon: (s) => s.at([0, 0.12, 0.05], [-0.72, 0, 0], 1, () => {
     cannon(s);
@@ -303,10 +344,28 @@ const builders = {
     }
   },
   frost: (s) => [[-0.58, 0, 0], [0.58, 0, 0.02], [0, 0.6, 0.08]].forEach((c, i) => snowball(s, c, 0.52, i * 2.3 + 1)),
-  minigun, sticky: dynamite,
+  minigun: (s) => { gunbody(s); barrels(s); }, sticky: (s) => s.at([0, 0, 0], undefined, 1.05, () => dynamite(s)),
+  // Three rockets diving at a target
+  airstrike: (s) => {
+    s.at([0, -0.95, 0], [-Math.PI / 2, 0, 0], 1, () => {
+      s.rod(0xc4121c, 0, 0.08, 1.05, 0.03, 40).rod(white, 0.07, 0.11, 0.78, 0.01, 40).rod(0xc4121c, 0.1, 0.14, 0.5, 0.01, 40).rod(white, 0.13, 0.17, 0.2, 0.01, 32);
+    });
+    for (const [x, y, z] of [[-0.62, 0.45, -0.1], [0.62, 0.5, -0.1], [0, 0.95, 0.25]]) s.at([x, y, z], [Math.PI / 2, 0, 0], 0.8, () => missile(s));
+  },
+  slash: katana,
   sentry: (s) => pod(s, green),
+  molotov,
+  powerpunch: (s) => {
+    s.box(0x2456c8, [0, 0, -0.62], [1.25, 1.05, 0.9], 0.12).box(gold, [0, 0, -0.2], [1.05, 0.85, 0.1], 0.03);
+    s.at([0, 0, -0.18], undefined, 1, () => { for (const z of [0.05, 0.16]) s.ring(silver, z, 0.26, 0.05, 20); });
+    s.at([0, 0, 0.62], undefined, 1.05, () => glove(s));
+  },
   // Parts below are not held on a kart
-  missile, bullet: round, spikes, crate, rotor,
+  flare: (s) => {
+    s.rod(0xd3202a, -0.5, 0.4, 0.27, 0.04).rod(white, -0.16, 0.06, 0.28, 0.01).rod(dark, 0.4, 0.54, 0.2, 0.03);
+    s.ball(0xff6a3a, [0, 0, 0.6], 0.2);
+  },
+  glove, coil, missile, gunbody, barrels, bullet: round, spikes, crate, rotor,
   snowball: (s) => snowball(s, [0, 0, 0], 0.6, 1.7),
   shell: (s) => s.ball(0x2f7466, [0, 0, 0], 0.57),
   'mine:friend': (s) => mine(s, green), 'mine:enemy': (s) => mine(s, 0xe5392d),

@@ -1,3 +1,6 @@
+// Shortest time between two of the same sound, in seconds. Several at once only add up to noise.
+const GAPS = { gun: 0.045, explode: 0.05, boom: 0.08, hit: 0.07, bump: 0.18, land: 0.15, tick: 0.03, beep: 0.03, crackle: 0.11, count: 0.4 };
+
 // Tiny synthesized sound effects (no audio files needed).
 export class Sfx {
   constructor() {
@@ -13,7 +16,9 @@ export class Sfx {
     const ctx = (this.ctx = new AC());
     this.master = ctx.createGain();
     this.applyVolume();
-    this.master.connect(ctx.destination);
+    // Evens out a big fight instead of letting it clip
+    this.master.connect(ctx.createDynamicsCompressor()).connect(ctx.destination);
+    this.playedAt = {};
 
     this.eng = ctx.createOscillator();
     this.eng.type = 'sawtooth';
@@ -27,8 +32,31 @@ export class Sfx {
 
     const len = ctx.sampleRate;
     this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    this.starAt = 0;
+    this.starStep = 0;
     const d = this.noiseBuf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+
+  // A bright, racing arpeggio for as long as someone nearby is invincible
+  star(vol) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (vol <= 0.03) {
+      if (this.starOn) { this.tone(1175, 0.12, 'triangle', 0.12, 880); this.tone(784, 0.25, 'triangle', 0.12, 392, 0.1); }
+      this.starOn = false;
+      return;
+    }
+    if (!this.starOn) { this.starOn = true; this.starAt = now; this.starStep = 0; }
+    this.starAt = Math.max(this.starAt, now - 0.05); // skip what a hidden tab missed
+    while (this.starAt < now + 0.12) {
+      const root = [349, 392, 440, 523][(this.starStep >> 3) % 4], n = this.starStep++ % 8;
+      const f = root * [1, 1.5, 2, 2.5, 3, 2.5, 2, 1.5][n], at = Math.max(0, this.starAt - now);
+      this.tone(f, 0.09, 'square', 0.055 * vol, 0, at);
+      this.tone(f * 2, 0.07, 'triangle', 0.06 * vol, 0, at + 0.02);
+      if (n % 4 === 0) this.tone(root / 2, 0.14, 'triangle', 0.14 * vol, 0, at);
+      this.starAt += 0.075;
+    }
   }
 
   // 70% matches the original loudness
@@ -70,6 +98,28 @@ export class Sfx {
     o.stop(t + dur + 0.02);
   }
 
+  // Air rushing past a blade: a narrow band of noise that swells, sweeps and is gone
+  swish(dur, from, to, vol, delay = 0) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + delay, s = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+    s.buffer = this.noiseBuf;
+    f.type = 'bandpass';
+    f.Q.value = 1.6;
+    f.frequency.setValueAtTime(from, t);
+    f.frequency.exponentialRampToValueAtTime(to, t + dur * 0.7);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.4);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f).connect(g).connect(this.master);
+    s.start(t, Math.random() * 0.5);
+    s.stop(t + dur + 0.02);
+  }
+
+  // Steel rings in tones that do not fit together, the high ones dying first
+  steel(dur, vol, delay = 0) {
+    [2790, 4130, 5710, 7480].forEach((f, i) => this.tone(f, dur / (1 + i * 0.45), i ? 'sine' : 'triangle', vol / (1 + i * 0.3), f * 0.992, delay));
+  }
+
   noise(dur, freq, vol = 0.3, delay = 0) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime + delay;
@@ -89,6 +139,10 @@ export class Sfx {
 
   play(name, vol = 1) {
     if (!this.ctx || vol <= 0.02) return;
+    const now = this.ctx.currentTime;
+    if (now - (this.playedAt[name] ?? -1) < (GAPS[name] ?? 0.02)) return;
+    this.playedAt[name] = now;
+    const tune = (notes, step, dur, type, v) => notes.forEach((f, i) => this.tone(f, dur, type, v * vol, 0, i * step));
     switch (name) {
       case 'explode': this.noise(0.8, 900, 0.7 * vol); this.tone(90, 0.45, 'sine', 0.5 * vol, 30); break;
       case 'rocket': this.noise(0.4, 2400, 0.35 * vol); this.tone(500, 0.3, 'sawtooth', 0.05 * vol, 150); break;
@@ -103,14 +157,43 @@ export class Sfx {
       case 'flag': [523, 659, 784].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.18 * vol, 0, i * 0.08)); break;
       case 'alarm': [700, 500, 700, 500].forEach((f, i) => this.tone(f, 0.12, 'square', 0.1 * vol, 0, i * 0.13)); break;
       case 'capture': [523, 659, 784, 1046, 784, 1046].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.2 * vol, 0, i * 0.1)); break;
+      case 'drop': this.tone(520, 0.28, 'triangle', 0.2 * vol, 180); this.noise(0.12, 700, 0.15 * vol, 0.2); break;
+      case 'return': tune([392, 587, 784], 0.09, 0.18, 'sine', 0.2); break;
+      case 'concede': tune([523, 440, 349, 262], 0.13, 0.22, 'triangle', 0.18); break;
+      case 'denied': tune([220, 175], 0.13, 0.13, 'square', 0.12); break;
+      case 'count': this.tone(660, 0.12, 'triangle', 0.2 * vol); break;
+      case 'go': tune([880, 1320], 0.1, 0.32, 'triangle', 0.2); break;
+      case 'warn': tune([880, 660, 880], 0.16, 0.15, 'triangle', 0.17); break;
+      case 'victory': tune([523, 659, 784, 1046, 784, 1046, 1318], 0.13, 0.3, 'triangle', 0.2); break;
+      case 'defeat': tune([392, 349, 311, 262], 0.22, 0.35, 'triangle', 0.18); break;
+      case 'draw': tune([440, 523, 440], 0.18, 0.28, 'triangle', 0.17); break;
+      case 'bump': this.noise(0.12, 420, 0.4 * vol); this.tone(95, 0.12, 'sine', 0.25 * vol, 55); break;
       case 'land': this.noise(0.12, 500, 0.15 * vol); break;
       case 'heavy': this.noise(0.5, 700, 0.14 * vol); this.tone(110, 0.4, 'sine', 0.1 * vol, 55); break;
       case 'frost': this.tone(1800, 0.25, 'sine', 0.12 * vol, 900); this.noise(0.2, 6000, 0.08 * vol); break;
       case 'shatter': this.noise(0.35, 7000, 0.3 * vol); [2200, 1700, 2600].forEach((f, i) => this.tone(f, 0.12, 'triangle', 0.08 * vol, 0, i * 0.04)); break;
+      case 'slash': // a sword drawn and swung: the swish, then the steel ringing on
+        this.swish(0.2, 1300, 8500, 0.9 * vol);
+        this.steel(0.65, 0.075 * vol, 0.05); break;
+      case 'cut': // and the blade going through a kart
+        this.swish(0.13, 9000, 1800, 1.1 * vol);
+        this.steel(0.3, 0.06 * vol, 0.02); this.tone(170, 0.14, 'triangle', 0.3 * vol, 60, 0.03); break;
+      case 'punch': // the spring lets go
+        this.tone(130, 0.22, 'triangle', 0.3 * vol, 640); this.swish(0.14, 500, 2600, 0.5 * vol); break;
+      case 'pow': // and lands
+        this.tone(150, 0.3, 'sine', 0.8 * vol, 38); this.noise(0.14, 1900, 0.7 * vol); this.noise(0.05, 7000, 0.3 * vol); break;
+      case 'ignite': // glass breaks, then the fuel catches
+        this.noise(0.14, 8000, 0.3 * vol); [2900, 3700, 2300].forEach((f, i) => this.tone(f, 0.09, 'triangle', 0.07 * vol, 0, i * 0.03));
+        this.swish(0.7, 260, 900, 1.3 * vol, 0.05); break;
+      case 'crackle': this.noise(0.16, 500 + Math.random() * 500, 0.16 * vol); if (Math.random() < 0.5) this.noise(0.02, 6000, 0.25 * vol, Math.random() * 0.08); break;
       case 'saw': this.tone(90, 0.5, 'sawtooth', 0.1 * vol, 220); break;
-      case 'beep': [0, 0.08, 0.16].forEach((at) => this.tone(1500, 0.05, 'square', 0.12 * vol, 0, at)); break;
+      case 'tick': this.tone(1900, 0.035, 'square', 0.16 * vol, 1300); this.noise(0.02, 7000, 0.12 * vol); break;
+      case 'beep': this.tone(2700, 0.035, 'square', 0.24 * vol); break; // a Lob-Grenuke about to go off
+      case 'boom': this.noise(1.1, 1300, 0.8 * vol); this.tone(75, 0.8, 'sine', 0.65 * vol, 24); this.noise(0.12, 6000, 0.35 * vol); break;
       case 'lob': this.tone(220, 0.18, 'sine', 0.2 * vol, 110); this.noise(0.12, 900, 0.15 * vol); break;
-      case 'charge': this.tone(300, 1.2, 'triangle', 0.06 * vol, 900); break;
+      case 'spin': this.tone(150, 0.13, 'triangle', 0.07 * vol, 165); this.noise(0.1, 1900, 0.05 * vol); break;
+      case 'strike': for (const d of [0, 0.3]) this.tone(620, 0.28, 'sawtooth', 0.1 * vol, 930, d); this.tone(1500, 0.9, 'sine', 0.09 * vol, 420, 0.25); break;
+      case 'charge': this.tone(300, 1.1, 'triangle', 0.06 * vol, 900); break;
     }
   }
 }

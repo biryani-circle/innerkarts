@@ -9,20 +9,35 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
-  <link rel="stylesheet" href="/garage.css" />
-  <script type="importmap">{ "imports": { "three": "/vendor/three.module.js" } }</script>
+  <link rel="stylesheet" href="/menu.css" />
+  <script type="importmap">{ "imports": { "three": "/vendor/three.module.min.js" } }</script>
 </head>
 <body>
   <canvas id="game"></canvas>
 
   <div id="join" class="screen">
+    <svg id="scene" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1"><stop class="sky-a" /><stop class="sky-b" offset=".55" /><stop class="sky-c" offset="1" /></linearGradient>
+        <pattern id="strata" width="1600" height="150" patternUnits="userSpaceOnUse"><rect class="rock-a" width="1600" height="150" /><path class="rock-b" d="M0 0h1600v46q-400 16-800 0T0 46z" /><path class="rock-c" d="M0 96q400-14 800 0t800 0v24q-400 14-800 0T0 120z" /></pattern>
+      </defs>
+      <rect width="1600" height="900" fill="url(#sky)" />
+      <g class="rays"><path d="M620 560-300-200H60zM620 560 260-200h260zM620 560 760-200h260zM620 560 1240-200h420zM620 560 1900 40v340zM620 560-400 120v300z" /></g>
+      <g transform="translate(0 -290)">
+      <g class="far"><path d="M-20 640V420l40-26h150l34 30 20 216zM330 640l14-150 30-22h90l26 26 16 146zM900 640l10-190 34-30h130l30 24 22 196zM1350 640l16-270 40-30h170l50 34v266z" /></g>
+      <g fill="url(#strata)"><path d="M-20 720V250q0-26 30-30h120q36 2 42 36l40 464zM1120 720l26-330q4-30 36-32h96q30 2 36 32l34 330zM1420 720l30-500q4-34 40-36h160v536z" /></g>
+      <path class="wall" d="M0 690q800-60 1600 0v60H0z" /><path class="wall-top" d="M0 690q800-60 1600 0v14q-800-60-1600 0z" />
+      <path class="ground" d="M0 738q800-60 1600 0v462H0z" />
+      <path class="lane" d="M560 712h130L300 1200H-260zM840 710h70l860 490h-560z" />
+      </g>
+    </svg>
     <div id="lobby">
       <section id="garage" aria-label="Kart garage">
         <h1>INNER <span>KARTS</span></h1>
         <div id="stage">
           <canvas id="preview" aria-label="Kart preview. Drag to rotate."></canvas>
-          <button id="turn-left" aria-label="Rotate kart left">‹</button>
-          <button id="turn-right" aria-label="Rotate kart right">›</button>
+          <button id="turn-left" aria-label="Rotate kart left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg></button>
+          <button id="turn-right" aria-label="Rotate kart right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></button>
         </div>
         <div id="customize">
           <div id="tabs" role="tablist" aria-label="Garage sections"></div>
@@ -44,20 +59,33 @@
         </div>
       </section>
       <div class="card">
-        <h2>Join match</h2>
-        <p class="sub">Showdown · Capture the Flag</p>
-        <label>Your name<input id="name" maxlength="16" placeholder="Racer" autocomplete="off" /></label>
-        <div class="teams">
-          <label class="t-auto"><input type="radio" name="team" value="auto" checked /><span>Auto</span></label>
-          <label class="t-red"><input type="radio" name="team" value="red" /><span>Red</span></label>
-          <label class="t-blue"><input type="radio" name="team" value="blue" /><span>Blue</span></label>
+        <header>
+          <h2>Capture the Flag</h2>
+          <p class="sub">Showdown arena</p>
+        </header>
+        <label class="field">Your name<input id="name" maxlength="16" placeholder="Racer" autocomplete="off" /></label>
+        <label class="field" hidden>Password<input id="password" type="password" maxlength="64" autocomplete="off" /></label>
+        <label class="field" hidden>Nickname shown in the game<input id="nickname" maxlength="16" placeholder="Racer" autocomplete="off" /></label>
+        <div class="teams" role="radiogroup" aria-label="Team">
+          <label class="t-red"><input type="radio" name="team" value="red" /><span><svg viewBox="0 0 32 32" aria-hidden="true"><path class="pole" d="M8 3v27" /><path class="cloth" d="M9 5q8-4 18 5-8 1-18 7z" /></svg>Red</span></label>
+          <label class="t-auto"><input type="radio" name="team" value="auto" checked /><span><svg viewBox="0 0 40 32" aria-hidden="true"><path class="pole" d="M20 3v27" /><path class="cloth r" d="M19 5Q11 1 1 10q8 1 18 7z" /><path class="cloth b" d="M21 5q8-4 18 5-8 1-18 7z" /></svg>Auto</span></label>
+          <label class="t-blue"><input type="radio" name="team" value="blue" /><span><svg viewBox="0 0 32 32" aria-hidden="true"><path class="pole" d="M24 3v27" /><path class="cloth" d="M23 5Q15 1 5 10q8 1 18 7z" /></svg>Blue</span></label>
         </div>
-        <div id="mode" class="teams" role="group" aria-label="Match type">
+        <div id="mode" class="switcher" role="radiogroup" aria-label="Match type">
           <label><input type="radio" name="mode" value="quick" checked /><span>Quick match</span></label>
           <label><input type="radio" name="mode" value="custom" /><span>Create game</span></label>
         </div>
         <fieldset id="setup" hidden>
           <legend class="sr">Game rules</legend>
+          <div class="rule weapons"><span>Weapons</span><button type="button" class="flip" data-flip="pool"></button><output id="pool-count"></output>
+            <div class="levels" role="radiogroup" aria-label="Weapons">
+              <label><input type="radio" name="pickups" value="all" checked /><span>All</span></label>
+              <label><input type="radio" name="pickups" value="lobs" /><span>Lobs</span></label>
+              <label><input type="radio" name="pickups" value="melee" /><span>Melee</span></label>
+              <label><input type="radio" name="pickups" value="custom" /><span>Custom</span></label>
+            </div>
+            <div id="pool" role="group" aria-label="Weapons in the boxes" hidden></div>
+          </div>
           <div class="rule"><span>Bot difficulty</span>
             <div class="levels" role="radiogroup" aria-label="Bot difficulty">
               <label><input type="radio" name="level" value="easy" /><span>Easy</span></label>
@@ -66,8 +94,10 @@
             </div>
           </div>
           <label class="rule"><span>Bots</span><input type="range" name="bots" /><output></output></label>
+          <div class="kinds"><span>Kinds of bots</span><button type="button" class="flip" data-flip="bot-types"></button></div>
+          <div id="bot-types" role="group" aria-label="Kinds of bots"></div>
           <label class="rule"><span>Captures to win</span><input type="range" name="captures" /><output></output></label>
-          <label class="rule"><span>Match length</span><input type="range" name="minutes" /><output></output></label>
+          <label class="rule"><span>Time limit</span><input type="range" name="minutes" /><output></output></label>
         </fieldset>
         <div id="invite" hidden>
           <b id="invite-rules"></b>
@@ -78,31 +108,43 @@
         <button id="play">PLAY</button>
         <button id="watch" type="button">Spectate</button>
         <div class="controls">
-          <div><kbd>Q</kbd> emotes · <kbd>1</kbd>–<kbd>=</kbd> quick send</div>
-          <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows drive</div>
-          <div><kbd>Space</kbd> / click use · hold to aim lobs</div>
-          <div><kbd>Tab</kbd> scores</div>
-          <div><kbd>R</kbd> respawn · <kbd>M</kbd> mute · <kbd>Esc</kbd> settings</div>
+          <h3>How to drive</h3>
+          <div><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>Drive</div>
+          <div><span><kbd>Space</kbd></span>Use, hold to aim</div>
+          <div><span><kbd>Tab</kbd></span>Scores</div>
+          <div><span><kbd>Q</kbd></span>Emotes</div>
+          <div><span><kbd>R</kbd></span>Respawn</div>
+          <div><span><kbd>Esc</kbd></span>Settings</div>
+          <div><span><kbd>M</kbd></span>Mute</div>
+          <p class="hint">Grab the enemy flag and bring it to your base while your own flag is home. Bots fill empty slots.</p>
         </div>
-        <p class="hint">Grab the enemy flag and bring it to your base while your own flag is home. Bots fill empty slots.</p>
       </div>
     </div>
   </div>
 
   <div id="hud" class="hidden">
     <div id="scorebar">
-      <div class="team red"><span class="flagstate" id="fs-red"></span><b id="sc-red">0</b></div>
+      <div class="team red"><b id="sc-red">0</b></div>
       <div id="timer">8:00</div>
-      <div class="team blue"><b id="sc-blue">0</b><span class="flagstate" id="fs-blue"></span></div>
+      <div class="team blue"><b id="sc-blue">0</b></div>
+    </div>
+    <div id="flagbar">
+      <div class="flagchip red" id="fs-red" aria-label="Red flag"></div>
+      <div class="flagchip blue" id="fs-blue" aria-label="Blue flag"></div>
     </div>
     <canvas id="minimap" width="216" height="132"></canvas>
     <div id="feed"></div>
+    <div id="stats" aria-label="Performance" hidden></div>
     <div id="reactions">
       <div id="emotes" role="group" aria-label="Emotes" hidden></div>
       <button id="emote-toggle" aria-expanded="false" aria-controls="emotes"><kbd>Q</kbd> Emotes</button>
+      <div id="enemies" role="group" aria-label="Enemies" hidden></div>
+      <button id="enemy-toggle" aria-expanded="false" aria-controls="enemies" hidden><kbd>E</kbd> Enemies</button>
     </div>
-    <div id="announce"></div>
-    <div id="carry" class="hidden"></div>
+    <div id="announce" role="status"><b></b><span></span></div>
+    <div id="objective" class="hidden"></div>
+    <div id="countdown"></div>
+    <div id="team-id"></div>
     <div class="marker" id="marker-red" hidden><b></b><span></span></div>
     <div class="marker" id="marker-blue" hidden><b></b><span></span></div>
     <div id="bottom">
@@ -115,9 +157,10 @@
     <div id="scoreboard" class="hidden">
       <h2 id="sb-title">Scoreboard</h2>
       <div class="cols">
-        <table class="red"><thead><tr><th>Red</th><th>Caps</th><th>K</th><th>D</th></tr></thead><tbody id="sb-red"></tbody></table>
-        <table class="blue"><thead><tr><th>Blue</th><th>Caps</th><th>K</th><th>D</th></tr></thead><tbody id="sb-blue"></tbody></table>
+        <table class="red"><thead><tr><th>Red</th><th title="Captures">Caps</th><th title="Flags returned">Ret</th><th title="Wrecks">K</th><th title="Assists">A</th><th title="Times wrecked">D</th></tr></thead><tbody id="sb-red"></tbody></table>
+        <table class="blue"><thead><tr><th>Blue</th><th title="Captures">Caps</th><th title="Flags returned">Ret</th><th title="Wrecks">K</th><th title="Assists">A</th><th title="Times wrecked">D</th></tr></thead><tbody id="sb-blue"></tbody></table>
       </div>
+      <p id="sb-mvp"></p>
       <p id="sb-foot"></p>
     </div>
   </div>
@@ -126,17 +169,17 @@
     <form class="card" method="dialog">
       <h2 id="settings-title">Settings</h2>
       <label class="row">Volume <input type="range" name="volume" min="0" max="100" step="5" /><output></output></label>
-      <fieldset class="row"><legend>Graphics</legend>
+      <fieldset class="row"><legend>Graphics</legend><div class="track">
         <label><input type="radio" name="quality" value="auto" /><span>Auto</span></label>
         <label><input type="radio" name="quality" value="high" /><span>High</span></label>
         <label><input type="radio" name="quality" value="low" /><span>Low</span></label>
-      </fieldset>
-      <fieldset class="row"><legend>Chase camera</legend>
+      </div></fieldset>
+      <fieldset class="row"><legend>Chase camera</legend><div class="track">
         <label><input type="radio" name="camera" value="far" /><span>Far</span></label>
         <label><input type="radio" name="camera" value="close" /><span>Close</span></label>
-      </fieldset>
-      <label class="row">Camera shake <input type="checkbox" name="shake" /></label>
-      <label class="row">Minimap <input type="checkbox" name="minimap" /></label>
+      </div></fieldset>
+      <label class="row">Camera shake <input type="checkbox" role="switch" name="shake" /></label>
+      <label class="row">Minimap <input type="checkbox" role="switch" name="minimap" /></label>
       <button class="primary" autofocus>Resume</button>
       <button type="button" class="copy" id="copy-invite" data-copy hidden>Copy invite link</button>
       <div class="pair">

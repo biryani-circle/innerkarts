@@ -35,7 +35,7 @@ export class Shots {
   // e: an impact that came with the muzzle it was fired from
   trace(e, clock) {
     const kind = PROJ_KINDS[e.ki], [x, y, z] = e.a, way = Math.hypot(e.x - x, e.y - y, e.z - z);
-    this.tracers.push({ kind, team: e.tm, fx: e.fx, stuck: 0, tracer: true, a: { x, y, z }, b: { x: e.x, y: e.y, z: e.z }, vx: e.x - x, vy: e.y - y, vz: e.z - z,
+    this.tracers.push({ kind, team: e.tm, fx: HITS[e.fx - 1] ?? null, stuck: 0, tracer: true, a: { x, y, z }, b: { x: e.x, y: e.y, z: e.z }, vx: e.x - x, vy: e.y - y, vz: e.z - z,
       born: clock, ms: Math.min(120, way / (PROJ[kind].speed || 40) * 1000), draw: { x, y, z } });
   }
 

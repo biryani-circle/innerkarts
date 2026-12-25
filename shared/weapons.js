@@ -208,6 +208,18 @@ export function lobLaunch(k, power, weapon) {
   };
 }
 
+// Ball i of a cannon volley. The kart drives on between the balls and would carry the later, shorter
+// throws up to the first one. They leave slower by that much, so they land as far apart as from a standing kart.
+// weapon: 'sticky' when the cannon fires Lob-Grenukes, which fly their own arc.
+export function ballLaunch(k, power, i, weapon = 'cannon') {
+  const s = lobLaunch(k, volleyPower(power, i), weapon), sy = Math.sin(k.yaw), cy = Math.cos(k.yaw);
+  const own = (k.vx || 0) * sy + (k.vz || 0) * cy;
+  const lag = own * (i * SEQ.cannonGap / 1000 + s.time - lobTime(volleyPower(power, 0), weapon)) / s.time;
+  s.vx -= sy * lag;
+  s.vz -= cy * lag;
+  return s;
+}
+
 // Where an Airstrike comes down: the aimed distance ahead, whatever stands in between.
 export function strikeSpot(k, power) {
   const s = lobLaunch(k, power, 'airstrike');

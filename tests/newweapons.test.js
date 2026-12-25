@@ -116,11 +116,21 @@ test('a kart that got out burns on: once after a touch, three times at most, alw
   assert.equal(red.kills, 1);
 });
 
-test('two fires burn like one, spare friends, and stop at a jump or an invincible kart', (t) => {
+test('two fires burn twice as fast, a bunch of small ones like one, they spare friends, and stop at a jump or an invincible kart', (t) => {
   const { g, blue, tick, fire } = game(t);
-  fire(); fire({ x: X + 1 });
-  tick(26); // one hit from one fire, two if both counted
-  assert.equal(blue.hp, 80);
+  const kill = (...fires) => {
+    g.fires = [];
+    Object.assign(blue, { alive: true, hp: 100, burn: null, shieldUntil: 0, kart: newKart(X, 0, Z, EAST) });
+    for (const f of fires) fire(f);
+    let n = 0;
+    while (blue.alive && n < 200) { tick(); n++; }
+    return n / 30;
+  };
+  const one = kill({}), two = kill({}, { x: X + 1 }), three = kill({}, { x: X + 1 }, { x: X - 1 });
+  assert.ok(Math.abs(two - one / 2) < 0.1 && Math.abs(three - one / 3) < 0.1, `${one} ${two} ${three}`);
+  assert.equal(kill({ size: 0.5 }, { size: 0.5 }, { size: 0.5 }), one);
+  g.fires = [];
+  Object.assign(blue, { alive: true, shieldUntil: 0, kart: newKart(X, 0, Z, EAST) });
   blue.burn = null;
   blue.hp = 100;
   g.fires = [];

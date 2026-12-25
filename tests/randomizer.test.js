@@ -44,7 +44,7 @@ test('every weapon has its mixes, and the game knows how to play them', () => {
   assert.deepEqual(Object.keys(MIXES).sort(), [...WEAPON_LIST].sort());
   for (const [w, list] of Object.entries(MIXES)) {
     assert.equal(new Set(list.map((m) => m.key)).size, list.length, w);
-    assert.ok(list.length >= 2, w);
+    assert.ok(list.length >= 1, w);
     for (const m of list) {
       assert.ok(m.label && m.unit && m.label !== WEAPONS[w].label, w);
       for (const fx of [m.hit, m.touch, m.punch, m.trail]) if (fx) assert.ok(HITS.includes(fx), `${w} ${fx}`);
@@ -64,7 +64,8 @@ test('only a Randomizer game mixes its weapons, and only their owner is told', (
     const snap = inbox.filter((m) => m.t === 's').at(-1);
     assert.equal(snap.self.mix, p.mix?.key);
     assert.equal(snap.p.length, 1);
-    assert.equal(snap.p[0].length, 12);
+    assert.equal(snap.p[0].length, random ? 14 : 12);
+    if (random) assert.equal(MIXES.orbit[snap.p[0][13] - 1], p.mix);
   }
 });
 
@@ -83,7 +84,7 @@ test('every mix does something, and nothing of it hurts its own driver', (t) => 
       effect = blue.hp < 100 || !blue.alive || frozen || (m.hit === 'mines' && g.mines.length > 0);
     }
     const shown = log.map((e) => e.k + (e.w ? ':' + e.w : ''));
-    assert.ok(effect || log.some((e) => e.k === 'slam' || e.k === 'swap'), `${w} ${m.key}: ${[...new Set(shown)]}`);
+    assert.ok(effect || log.some((e) => e.k === 'slam'), `${w} ${m.key}: ${[...new Set(shown)]}`);
     assert.ok(red.alive && red.hp === 100, `${w} ${m.key} hurts its driver`);
     t.mock.restoreAll();
   }
@@ -115,29 +116,72 @@ test('the Flamethrower and the Freeze Ray aim by themselves and hurt less than t
   }
 });
 
-test('Swap Snowballs trade places once', (t) => {
-  const { red, blue, tick, use, log } = match(t);
-  use('frost', 'swap');
-  tick(15);
-  assert.ok(red.kart.x > X - 3 && blue.kart.x < X - 9, `${red.kart.x} ${blue.kart.x}`);
-  assert.equal(log.filter((e) => e.k === 'swap').length, 1);
-  assert.ok(blue.alive && blue.hp === 100);
+test('a Mine Punch makes the kart it hits drop mines of the puncher', (t) => {
+  const { g, red, blue, tick, use } = match(t);
+  red.kart = newKart(X - 5, 0, Z, EAST);
+  use('powerpunch', 'mines');
+  tick(33);
+  assert.ok(blue.kart.x > X + 4, 'it flies');
+  assert.ok(g.mines.length > 2 && g.mines.every((m) => m.team === 'red' && m.owner === red.id));
+  assert.ok(blue.alive, 'its own trail does not kill it');
 });
 
-test('a Freeze Punch sends a frozen kart flying, a Mine Punch makes it drop mines of the puncher', (t) => {
-  for (const key of ['freeze', 'mines']) {
-    const { g, red, blue, tick, use, now } = match(t);
-    red.kart = newKart(X - 5, 0, Z, EAST);
-    use('powerpunch', key);
-    tick(8);
-    assert.ok(blue.kart.x > X + 4, 'it flies');
-    assert.equal(blue.frozenUntil > now(), key === 'freeze');
-    tick(25);
-    assert.equal(g.mines.length > 2, key === 'mines');
-    assert.ok(g.mines.every((m) => m.team === 'red' && m.owner === red.id));
-    assert.ok(blue.alive, 'its own trail does not kill it');
+test('a mixed nuke still kills whoever it hits, at once', (t) => {
+  for (const key of ['strike', 'scatter']) {
+    const { red, blue, tick, use, log } = match(t);
+    use('heavy', key);
+    for (let i = 0; i < 30 && !log.some((e) => e.k === 'spark'); i++) tick();
+    assert.ok(!blue.alive && red.alive, key);
     t.mock.restoreAll();
   }
+  const { g, red, blue } = match(t);
+  g.unleash('nuke', X - 4.8, 0.6, Z, { owner: red.id, team: 'red' });
+  assert.ok(!blue.alive, 'so does one that lands a kart length away');
+});
+
+test('a Boxing Grenuke punches harder the closer it is', (t) => {
+  const speed = [1.5, 4, 6.5].map((d) => {
+    const { g, red, blue } = match(t);
+    g.unleash('punch', X - d, 0.6, Z, { owner: red.id, team: 'red' });
+    t.mock.restoreAll();
+    return blue.kart.vx;
+  });
+  assert.ok(speed[0] > 1.3 * speed[1] && speed[1] > 1.3 * speed[2] && speed[2] > 5, String(speed));
+});
+
+test('a Boxing Sentry throws karts back again and again, without killing in the open', (t) => {
+  const { g, red, blue, tick, log } = match(t);
+  g.deploySentry({ x: X - 14, y: 1, z: Z, owner: red.id, team: 'red', mix: mixOf('sentry', 'punch') }, Date.now());
+  for (let i = 0; i < 180; i++) { if (blue.kart.x > X + 12 && !(blue.kart.slideT > 0)) blue.kart = newKart(X, 0, Z, EAST); tick(); }
+  assert.ok(log.filter((e) => e.k === 'slam').length >= 3);
+  assert.ok(blue.alive);
+});
+
+test('a Triple Slash cuts three times, then it is gone', (t) => {
+  const { g, red, blue, tick, use } = match(t);
+  red.kart = newKart(X - 5, 0, Z, EAST);
+  use('slash', 'triple');
+  assert.ok(!blue.alive);
+  for (const left of [2, 1]) {
+    assert.deepEqual([red.weapon, red.mix?.key, red.ammo], ['slash', 'triple', left]);
+    tick(6);
+    red.kart = newKart(X - 5, 0, Z, EAST);
+    g.press(red);
+  }
+  assert.equal(red.weapon, null);
+});
+
+test('the Airstrike Cannon throws nothing and bombs a line, the Grenuke Cannon throws real Lob-Grenukes', (t) => {
+  const { g, tick, use } = match(t);
+  use('cannon', 'strike');
+  assert.equal(g.projectiles.length, 0);
+  assert.equal(g.strikes.length, 4);
+  const at = g.strikes.map((s) => s.x);
+  assert.ok(at.every((x, i) => !i || x > at[i - 1]) && at.every((x) => x > X), String(at));
+  g.clearField();
+  use('cannon', 'lay');
+  tick(18);
+  assert.ok(g.projectiles.length > 0 && g.projectiles.every((s) => s.kind === 'sticky' && !s.fx));
 });
 
 test('ten nukes, five airstrikes, three sentries and seven mines come out where they should', (t) => {
@@ -148,6 +192,7 @@ test('ten nukes, five airstrikes, three sentries and seven mines come out where 
   assert.equal(g.strikes.length, 5);
   g.unleash('sentries', X, 0.5, Z, by);
   assert.equal(g.sentries.length, 3);
+  assert.ok(g.sentries.every((s) => s.expire - Date.now() === 5000), 'half as long as a normal one');
   g.unleash('mines', X, 0.5, Z, by);
   assert.ok(ARENA === 'showdown' ? g.mines.length === 7 : g.mines.length >= 5); // those over the void are left out
   g.clearField();

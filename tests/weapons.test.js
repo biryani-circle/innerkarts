@@ -2,7 +2,7 @@ import { ARENA } from '../shared/map.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { WEAPONS, lobLaunch, flyShot, shownPower, ARROW, arrowBlocks, lobArrow, lobRange, chargeFull, LOB_LIST, CHARGE_FULL, chargePower, lobPath } from '../shared/weapons.js';
+import { WEAPONS, SEQ, PROJ, ballLaunch, advanceProjectile, lobLaunch, flyShot, shownPower, ARROW, arrowBlocks, lobArrow, lobRange, chargeFull, LOB_LIST, CHARGE_FULL, chargePower, lobPath } from '../shared/weapons.js';
 
 // Drive the game on a fake clock at 30 Hz.
 function setup() {
@@ -246,5 +246,22 @@ test('cannonballs rise higher than other lobs but land in the same spot at the s
     const ball = fly(power, 'cannon', 'shell'), other = fly(power, 'sentry', 'sentry');
     assert.ok(Math.abs(ball.z - other.z) < 0.3 && Math.abs(ball.time - other.time) < 0.01, `${ball.z} ${other.z}`);
     assert.ok(ball.peak > other.peak * 1.12 && ball.peak < other.peak * 1.22, `${ball.peak} ${other.peak}`);
+  }
+});
+
+test('cannonballs land as far apart from a driving kart as from a standing one', () => {
+  const lands = (speed, power) => Array.from({ length: SEQ.cannonBalls }, (_, i) => {
+    const s = ballLaunch({ x: 0, y: 0, z: speed * i * SEQ.cannonGap / 1000, yaw: 0, vx: 0, vz: speed }, power, i);
+    advanceProjectile(s, PROJ.shell.grav, s.time);
+    assert.ok(Math.abs(s.y) < 1e-6);
+    return s.z;
+  });
+  for (const power of [0, 0.25, 0.5, 1]) {
+    const still = lands(0, power);
+    assert.ok(still[0] - still[3] > 9);
+    for (const speed of [-10, 12, 24, 40]) lands(speed, power).forEach((z, i, all) => {
+      assert.ok(Math.abs(all[0] - z - (still[0] - still[i])) < 1e-6, `${speed} ${power} ${i}`);
+    });
+    assert.ok(lands(24, power)[3] > 24 * 3 * SEQ.cannonGap / 1000 + 4, 'still in front of the kart that threw it');
   }
 });

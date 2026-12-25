@@ -1,8 +1,12 @@
+import { PROJ, MAX_HP } from './weapons.js';
+
 // The Randomizer: every loot box hands out a weapon that does something else. Each weapon has a few of
 // these mixes, and every pickup draws one of them.
 //   hit    what happens where its projectile lands, instead of its own blast (see HITS)
 //   touch  what the balls around a Spiky do to whoever they touch. Each ball works once.
-//   cut    what happens to everyone a Sonic Slash goes through
+//   times  how often it can be used
+//   fires  what a cannon throws instead of its balls
+//   carpet how many airstrikes come down along the aimed line, without anything being thrown
 //   punch  what happens to everyone the glove hits
 //   shoot  what a sentry fires instead of its own rounds, one every gap ms
 //   gun    what the rounds of the Machine Gun do, which still aims by itself. power: its damage next to the usual
@@ -21,7 +25,6 @@ export const MIXES = {
   ],
   frost: [
     { key: 'fire', label: 'Fireball Blaster', unit: 'Set the ground on fire', hit: 'fire' },
-    { key: 'swap', label: 'Swap Blaster', unit: 'Trade places with whoever you hit', hit: 'swap' },
   ],
   burst: [
     { key: 'punch', label: 'Flying Punches', unit: 'Nine boxing gloves · steer the burst', hit: 'punch', single: true },
@@ -41,12 +44,11 @@ export const MIXES = {
   ],
   sticky: [
     { key: 'punch', label: 'Boxing Grenuke', unit: 'Punches everyone near it away', hit: 'punch' },
-    { key: 'strike', label: 'Airstrike Grenuke', unit: 'Calls an airstrike when it goes off', hit: 'strike' },
     { key: 'sentries', label: 'Lob Sentry Grenuke', unit: 'Goes off into three Lob Sentries', hit: 'sentries' },
   ],
   cannon: [
-    { key: 'strike', label: 'Airstrike Cannon', unit: 'Every ball calls an airstrike', hit: 'strike' },
-    { key: 'lay', label: 'Grenuke Cannon', unit: 'Every ball leaves a Lob-Grenuke', hit: 'lay' },
+    { key: 'strike', label: 'Airstrike Cannon', unit: 'Carpet bombs the line you aim along', carpet: 4 },
+    { key: 'lay', label: 'Grenuke Cannon', unit: 'Fires four Lob-Grenukes', fires: 'sticky' },
   ],
   shield: [
     { key: 'fire', label: 'Burning Star', unit: 'Leaves a trail of fire', trail: 'fire', gap: 400 },
@@ -57,7 +59,7 @@ export const MIXES = {
     { key: 'ice', label: 'Ice Box', unit: 'Cracks open when someone is near', open: 'ice' },
   ],
   sentry: [
-    { key: 'rockets', label: 'Rocket Sentry', unit: 'Fires rockets', shoot: 'rocket', gap: 1500 },
+    { key: 'punch', label: 'Boxing Sentry', unit: 'Keeps punching karts back', shoot: 'bullet', hit: 'punch', gap: 1400 },
     { key: 'snow', label: 'Snow Sentry', unit: 'Fires snowballs', shoot: 'frost', gap: 900 },
   ],
   airstrike: [
@@ -65,15 +67,13 @@ export const MIXES = {
     { key: 'fire', label: 'Firestorm', unit: 'Fire falls from the sky', hit: 'fire', rockets: 8 },
   ],
   slash: [
-    { key: 'fire', label: 'Fire Slash', unit: 'Leaves a line of fire behind you', cut: 'fire' },
-    { key: 'freeze', label: 'Frost Slash', unit: 'Freezes everyone in a line', cut: 'freeze' },
+    { key: 'triple', label: 'Triple Slash', unit: 'Three slashes, one after another', times: 3 },
   ],
   molotov: [
     { key: 'ice', label: 'Frost Molotov', unit: 'Frostbite · then frozen solid', hit: 'ice' },
     { key: 'mines', label: 'Bottle of Mines', unit: 'Scatters seven mines', hit: 'mines' },
   ],
   powerpunch: [
-    { key: 'freeze', label: 'Freeze Punch', unit: 'Freezes them in mid-air', punch: 'freeze' },
     { key: 'mines', label: 'Mine Punch', unit: 'They drop your mines as they fly', punch: 'mines' },
     { key: 'strike', label: 'Airstrike Punch', unit: 'Rockets fall where they come to rest', punch: 'strike' },
   ],
@@ -83,12 +83,17 @@ export const mixOf = (w, key) => MIXES[w]?.find((m) => m.key === key) ?? null;
 
 // What a mixed shot or ball does. Snapshots carry the place in this list, so other browsers know that a
 // shot will not go off the way it looks.
-export const HITS = ['nuke', 'lob', 'shell', 'strike', 'fire', 'ice', 'freeze', 'lay', 'scatter', 'punch', 'sentry', 'strikes', 'swap', 'sentries', 'mines'];
+export const HITS = ['nuke', 'lob', 'shell', 'strike', 'fire', 'ice', 'freeze', 'lay', 'scatter', 'punch', 'sentry', 'strikes', 'sentries', 'mines'];
 // Smaller than the real thing, since several come at once
 export const SMALL_STRIKE = { radius: 6.5, rockets: 9, ms: 900 };
 export const SMALL_FIRE = { size: 0.5, ms: 4000 };
 export const FREEZE_BURST = { radius: 4.5, dmg: 7 };
-export const PUNCH_BURST = { radius: 7, bullet: 2.5 };
+// keep: how much of the punch is left at the edge of the burst
+export const PUNCH_BURST = { radius: 7, bullet: 2.5, keep: 0.3 };
+// Nukes that come out of a mix kill within a kart length
+export const MIX_NUKE = { ...PROJ.heavy, falloff: [[5, MAX_HP], ...PROJ.heavy.falloff.slice(1)] };
+export const NUKE_CORE = { ...PROJ.heavy, blast: 5, falloff: [[5, MAX_HP]], silent: true }; // for a nuke that does something else besides
+export const BURST_SENTRY_MS = 5000; // three at once, so they last half as long
 export const OPENS = 8; // how close an enemy has to come for a mixed box to crack open
 
 // A Frost Molotov's pool. Touching it gives frostbite, which slows a kart until biteS after it is out. Whoever

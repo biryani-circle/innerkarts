@@ -318,7 +318,7 @@ function cloth(s, at, nu, nv, color) {
 // above it. The top is charred, with a glowing edge.
 // Held on a kart its flames are drawn apart, so they can move.
 const CHAR = [0xf4ead2, 0xe8d3a6, 0x8a5426, 0x2a1810, 0x1a100c].map((c) => new THREE.Color(c)), GLOW = new THREE.Color(0xff6a1c);
-function rag(s) {
+function rag(s, tip = GLOW) {
   const wave = (a) => Math.cos(a * 3 + 0.5), pleat = (a) => Math.cos(a * 8);
   const height = (a) => 0.56 + 0.05 * wave(a) + 0.02 * Math.cos(a * 5 + 2);
   cloth(s, (u, v) => {
@@ -326,19 +326,20 @@ function rag(s) {
     return [Math.cos(a) * r, 0.68 + v * height(a), Math.sin(a) * r];
   }, 64, 12, (p) => {
     const a = Math.atan2(p.z, p.x), v = (p.y - 0.68) / height(a), burnt = Math.max(0, Math.min(3.99, (v - 0.36) / 0.09)), i = Math.floor(burnt);
-    if (v > 0.97) return GLOW;
+    if (v > 0.97) return tip;
     return CHAR[i].clone().lerp(CHAR[i + 1], burnt - i).multiplyScalar(0.9 + 0.1 * pleat(a)); // darker down in the folds
   });
 }
-function molotov(s, glass = 0x2f8f4e, label = ember, lit = true) {
+const COLD = [0xd8f6ff, 0x2f9dff];
+function molotov(s, glass = 0x2f8f4e, label = ember, lit = true, flame = [sun, ember]) {
   s.at([0, -0.25, 0], [-Math.PI / 2, 0, 0], 1.25, () => { // +Z is up
     s.turn(glass, [[0, -0.62], [0.34, -0.62], [0.38, -0.55], [0.38, 0.12], [0.32, 0.3], [0.15, 0.48], [0.13, 0.78]]).ring(glass, 0.76, 0.135, 0.035, 20);
     s.rod(sun, -0.42, 0.02, 0.39, 0.01).rod(label, -0.32, -0.08, 0.395, 0.01);
   });
-  rag(s);
+  rag(s, new THREE.Color(flame === COLD ? COLD[1] : 0xff6a1c));
   if (!lit) return;
   // Flames around the top of the rag, yellow at the foot and orange toward the tip
-  const low = new THREE.Color(sun), high = new THREE.Color(ember);
+  const low = new THREE.Color(flame[0]), high = new THREE.Color(flame[1]);
   for (const [x, y, wide, tall] of [[0, 0.92, 1.55, 1.35], [0.15, 0.95, 0.85, 0.75], [-0.15, 0.96, 0.8, 0.8]]) {
     const drop = [[0, 0], [0.17, 0.1], [0.24, 0.28], [0.22, 0.42], [0.17, 0.58], [0.1, 0.8], [0, 1.1]].map(([r, h]) => new THREE.Vector2(r * wide, h * tall));
     s.add(new THREE.LatheGeometry(drop, 14).translate(x, y, 0), (v) => low.clone().lerp(high, Math.min(1, Math.max(0, (v.y - y) / tall / 0.75 - 0.15))));
@@ -433,6 +434,7 @@ const builders = {
   'sticky:ally': (s) => dynamites(s, 0x3fae35, 0x2a7a25, 0x6dff4a), 'sticky:enemy': (s) => dynamites(s),
   'sentry:ally': (s) => pod(s, green), 'sentry:enemy': (s) => pod(s, red),
   'molotov:ally': (s) => molotov(s, 0x2f8f4e, leaf), 'molotov:enemy': (s) => molotov(s, 0xc4281f, 0x8a1410),
+  'molotov:ice:ally': (s) => molotov(s, 0x2f8f4e, leaf, true, COLD), 'molotov:ice:enemy': (s) => molotov(s, 0xc4281f, 0x8a1410, true, COLD), 'molotov:ice': (s) => molotov(s, undefined, undefined, true, COLD), 'molotov:ice:held': (s) => molotov(s, undefined, undefined, false, COLD),
   'mine:friend': (s) => mine(s, green), 'mine:enemy': (s) => mine(s, 0xe5392d),
   'drone:friend': (s) => drone(s, green), 'drone:enemy': (s) => drone(s, red),
 };

@@ -17,7 +17,7 @@ import { FLAG, PHASES, isLive } from '/shared/ctf.js';
 import { newKart, freezeKart, knockKart, punchKart, ramming, MAX_SPEED, BOOST_SPEED } from '/shared/physics.js';
 import { KART_RADIUS, bodyDist2, bodiesTouch } from '/shared/surfaces.js';
 import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS } from '/shared/map.js';
-import { WEAPONS, WEAPON_LIST, MAX_HP, PROJ, STICKY, LETHAL, SEQ, STRIKE, SLASH, slashHits, PUNCH, gloveAt, punchHits, chargePower, shownPower, ARROW, arrowBlocks, lobArrow, volleyPower, chargeFraction, strikeSpot, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
+import { WEAPONS, WEAPON_LIST, MAX_HP, PROJ, STICKY, LETHAL, SEQ, STRIKE, SLASH, slashHits, PUNCH, gloveAt, punchHits, chargePower, shownPower, ARROW, arrowBlocks, lobArrow, ballLaunch, volleyPower, chargeFraction, strikeSpot, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
 const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
@@ -518,12 +518,13 @@ function ram(mine, foes, t) {
 function stamp() { return { i: prediction?.sequence ?? 0, v: Math.round(serverClock()), b: Math.round(timing.delay) }; }
 
 function launch(kind, state) {
-  shots.launch(kind, state, pressSeq * 64 + ++shotN, myTeam === 'red' ? 0 : 1, serverClock(), mix?.hit);
+  shots.launch(kind, state, pressSeq * 64 + ++shotN, myTeam === 'red' ? 0 : 1, serverClock(), kind === 'sentry' ? null : mix?.hit);
 }
 
 function throwLob(held) {
   const w = me.weapon, power = chargePower(held, w);
   spentPid = firePid;
+  if (mix?.carpet) { sfx.play('radio'); return; } // called in, so nothing flies
   if (w === 'cannon') { volley = { w, power, next: performance.now(), i: 0 }; return; }
   sfx.play(SHOOT_SOUND[w]);
   const s = lobLaunch(kart, power, w);
@@ -541,7 +542,7 @@ function updateVolley(t) {
   if (!meAlive || !kart || !isLive(phase)) { volley = null; return; }
   const cannon = volley.w === 'cannon';
   while (volley && t >= volley.next) {
-    if (cannon) { launch('shell', lobLaunch(kart, volleyPower(volley.power, volley.i), 'cannon')); world.recoil(myId); sfx.play('lob'); }
+    if (cannon) { launch(mix?.fires ?? 'shell', ballLaunch(kart, volley.power, volley.i, mix?.fires)); world.recoil(myId); sfx.play('lob'); }
     else for (const s of mix?.single ? [shotLaunch(kart, 'bullet')[1]] : shotLaunch(kart, 'bullet')) launch('bullet', s);
     if (!cannon && volley.i) sfx.play(mix?.single ? 'punch' : 'gun');
     volley.next += cannon ? SEQ.cannonGap : SEQ.burstGap;
@@ -695,12 +696,12 @@ function onSnap(m) {
 
   const seen = new Set(), slashed = new Set(m.e.filter((e) => e.k === 'slash').map((e) => e.p));
   for (const a of m.p) {
-    const [id, x, y, z, yaw, hp, fl, w, am, rs, pid, ox, om] = a;
+    const [id, x, y, z, yaw, hp, fl, w, am, rs, pid, ox, om, mi] = a;
     seen.add(id);
     let r = remote.get(id);
     if (!r) { r = { buf: [] }; remote.set(id, r); }
     Object.assign(r, { fl, hp, w, am, rs, ox, om, oxT: now });
-    world.setEquipment(id, WEAPON_NAMES[w], hp, fl);
+    world.setEquipment(id, WEAPON_NAMES[w], hp, fl, MIXES[WEAPON_NAMES[w]]?.[mi - 1]);
     if (id === myId) {
       me = { hp, weapon: WEAPON_NAMES[w], ammo: am, respawnIn: rs, fl, pid, mix: m.self?.mix };
       if (chargeT0 && (pid !== firePid || !w || (fl & 16))) chargeT0 = 0;
@@ -828,14 +829,6 @@ function handleEvent(e) {
       break;
     case 'cold':
       if (e.v === myId) { sfx.play('frost'); announce(e.ray ? 'Frostbite! Get out of its sight' : 'Frostbite! Get out of the ice', '#bfefff', 1300, { rank: RANK.personal }); }
-      break;
-    case 'swap':
-      for (const [x, y, z] of e.d) world.sparkle(x, y, z);
-      sfx.play('slash', Math.max(...e.d.map(([x, , z]) => volAt(x, z))));
-      if (kart && meAlive && (e.p === myId || e.v === myId)) {
-        world.snapCamera(kart);
-        announce(`Swapped places with ${nameOf(e.p === myId ? e.v : e.p)}!`, '#ffd23f', 1300, { rank: RANK.personal });
-      }
       break;
     case 'aim': world.aimSentry(e.i, e.x, e.z); break;
     case 'charge': if (e.p === myId) sfx.play('charge'); break;
@@ -1029,7 +1022,7 @@ function updateHud() {
     txt = percent + '% · release to fire';
   }
   setText('w-ammo', txt);
-  setText('w-count', def && def.count > 1 ? me.ammo : '');
+  setText('w-count', def && (def.count > 1 || own?.times) ? me.ammo : '');
   const mineI = myTeam === 'red' ? 0 : 1;
   const goal = !spectating && flags && myTeam && (meAlive || !isLive(phase)) ? objective({ phase, team: myTeam, carrying, own: flags[mineI], enemy: flags[1 - mineI], nameOf }) : null;
   $('objective').classList.toggle('hidden', !goal);
@@ -1248,7 +1241,7 @@ function loop(t) {
     else {
       // A volley is aimed by its first and furthest ball
       const power = shownPower(held, w), blocks = arrowBlocks(held, w);
-      world.setAimArc(lobArrow(from, w === 'cannon' ? volleyPower(power, 0) : power, w, blocks * ARROW.block + ARROW.head), null, blocks);
+      world.setAimArc(lobArrow(from, w === 'cannon' ? volleyPower(power, 0) : power, mixOf(w, me.mix)?.fires ?? w, blocks * ARROW.block + ARROW.head), null, blocks);
     }
   } else world.setAimArc(null);
 

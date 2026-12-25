@@ -95,10 +95,11 @@ export const TRIP = STICKY_BLAST - (STICKY_BLAST - LETHAL) * ((50 - STICKY_FADE.
 // survives has more left than further in, and from the sixth hit on it is as deadly as further in.
 // Damage adds up in fractions and is dealt in whole points.
 export const FIRE = { radius: 12.375, ms: Math.round((STICKY.quietMs + STICKY.fuseMs) * 1.43), dmg: 20, gap: 0.727, quicken: 0.8, min: 0.1615, tall: 3.2, outer: { from: 0.75, taken: [7, 26, 50, 73, 95] }, after: { hits: 3, dmg: 6.5, gap: 0.5, per: 0.4 } };
+export const fireRadius = (f) => FIRE.radius * (f.size || 1); // the Randomizer has small ones
 // Is a kart (or a spot at that height) in the fire? Walls keep it out, and a jump clears it.
 export function inFire(f, k) {
   const d = Math.hypot(k.x - f.x, k.z - f.z), y = f.y + 1, rise = k.y + 0.8 - y;
-  if (d > FIRE.radius + 0.5 || Math.abs(k.y - f.y) > FIRE.tall || k.y - groundAt(k.x, k.z, k.y) > 1.2) return false;
+  if (d > fireRadius(f) + 0.5 || Math.abs(k.y - f.y) > FIRE.tall || k.y - groundAt(k.x, k.z, k.y) > 1.2) return false;
   for (let i = 1, n = Math.ceil(d / 0.5); i < n; i++) if (solidAt(f.x + (k.x - f.x) * i / n, y + rise * i / n, f.z + (k.z - f.z) * i / n)) return false;
   return true;
 }

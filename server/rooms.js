@@ -24,7 +24,7 @@ export class Rooms {
       ...this.pacing,
       capLimit: setup.captures, matchSeconds: setup.minutes * 60,
       bots: setup.bots > 0, botCount: setup.bots, botLevel: setup.level, botStyles: setup.styles,
-      items: pickupList(setup) ?? this.items,
+      items: pickupList(setup) ?? this.items, random: setup.pickups === 'random',
     });
     const room = { code, setup, game, usedAt: Date.now() };
     this.all.set(code, room);

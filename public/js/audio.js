@@ -1,5 +1,5 @@
 // Shortest time between two of the same sound, in seconds. Several at once only add up to noise.
-const GAPS = { gun: 0.045, explode: 0.05, boom: 0.08, hit: 0.07, bump: 0.18, land: 0.15, tick: 0.03, beep: 0.03, crackle: 0.11, count: 0.4 };
+const GAPS = { gun: 0.045, explode: 0.05, boom: 0.08, hit: 0.07, bump: 0.18, land: 0.15, tick: 0.03, beep: 0.03, crackle: 0.11, mist: 0.09, count: 0.4 };
 
 // Tiny synthesized sound effects (no audio files needed).
 export class Sfx {
@@ -199,6 +199,7 @@ export class Sfx {
       case 'ignite': // glass breaks, then the fuel catches
         this.noise(0.14, 8000, 0.3 * vol); [2900, 3700, 2300].forEach((f, i) => this.tone(f, 0.09, 'triangle', 0.07 * vol, 0, i * 0.03));
         this.swish(0.7, 260, 900, 1.3 * vol, 0.05); break;
+      case 'mist': this.noise(0.14, 5200, 0.12 * vol); break; // the Freeze Ray
       case 'crackle': this.noise(0.16, 500 + Math.random() * 500, 0.16 * vol); if (Math.random() < 0.5) this.noise(0.02, 6000, 0.25 * vol, Math.random() * 0.08); break;
       case 'saw': this.tone(90, 0.5, 'sawtooth', 0.1 * vol, 220); break;
       case 'tick': this.tone(1900, 0.035, 'square', 0.16 * vol, 1300); this.noise(0.02, 7000, 0.12 * vol); break;

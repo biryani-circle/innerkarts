@@ -2,6 +2,7 @@
 // hand over to the server's copy when it arrives. Impacts show the moment they
 // happen on screen, while damage stays the server's decision.
 import { PROJ, PROJ_KINDS, STICKY, MAX_CATCH_UP_MS, flyShot, hitsTerrain, settle } from '../../shared/weapons.js';
+import { HITS } from '../../shared/mixes.js';
 import { solidAt } from '../../shared/map.js';
 import { bodyDist2 } from '../../shared/surfaces.js';
 
@@ -16,12 +17,14 @@ export class Shots {
   clear() {
     this.live = new Map();
     this.shown = new Map(); // impacts already on screen, by id and tag
+    this.goneUntil = 0;
     this.tracers = []; // shots of others that hit before the first update about them
   }
 
   // Draw a shot before the server knows about it. clock is server time on this screen.
-  launch(kind, state, tag, team, clock) {
-    this.live.set(ghost(tag), { ...state, kind, tag, team, own: true, ghost: true, born: clock, t: clock, life: PROJ[kind].life, stuck: 0, off: null });
+  // fx: a Randomizer shot, whose effect the server will tell about
+  launch(kind, state, tag, team, clock, fx = null) {
+    this.live.set(ghost(tag), { ...state, kind, tag, team, fx, own: true, ghost: true, born: clock, t: clock, life: PROJ[kind].life, stuck: 0, off: null });
   }
 
   // The server refused the press with this number, so nobody else will ever see its shots
@@ -32,13 +35,14 @@ export class Shots {
   // e: an impact that came with the muzzle it was fired from
   trace(e, clock) {
     const kind = PROJ_KINDS[e.ki], [x, y, z] = e.a, way = Math.hypot(e.x - x, e.y - y, e.z - z);
-    this.tracers.push({ kind, team: e.tm, stuck: 0, tracer: true, a: { x, y, z }, b: { x: e.x, y: e.y, z: e.z }, vx: e.x - x, vy: e.y - y, vz: e.z - z,
+    this.tracers.push({ kind, team: e.tm, fx: e.fx, stuck: 0, tracer: true, a: { x, y, z }, b: { x: e.x, y: e.y, z: e.z }, vx: e.x - x, vy: e.y - y, vz: e.z - z,
       born: clock, ms: Math.min(120, way / (PROJ[kind].speed || 40) * 1000), draw: { x, y, z } });
   }
 
   sync(rows, st, myId, myTeam) {
     const seen = new Set();
-    for (const [id, ki, x, y, z, vx, vy, vz, stuck, team, owner, tag, arm, from] of rows) {
+    for (const [id, ki, x, y, z, vx, vy, vz, stuck, team, owner, tag, bits, from] of rows) {
+      const arm = bits & 1, fx = HITS[(bits >> 1) - 1] ?? null;
       seen.add(id);
       const own = owner === myId;
       let s = this.live.get(id);
@@ -53,12 +57,24 @@ export class Shots {
         s.enemy = !own && team !== myTeam;
         s.ghost = false;
         s.id = id;
+        if (s.enemy && st < this.goneUntil) this.loses(s);
         this.live.set(id, s);
       }
       if (stuck && !s.stuck) s.stuckAt = st;
-      Object.assign(s, { x, y, z, vx, vy, vz, stuck, arm, t: st });
+      Object.assign(s, { x, y, z, vx, vy, vz, stuck, arm, fx, t: st });
     }
     for (const [key, s] of this.live) if (!s.ghost && !seen.has(key)) this.live.delete(key);
+  }
+
+  // I just slashed to k. The straight shots behind me have lost me, exactly as on the server.
+  dodge(k, until) {
+    this.exit = k;
+    this.goneUntil = until;
+    for (const s of this.live.values()) if (s.enemy) this.loses(s);
+  }
+  loses(s) {
+    const k = this.exit, dx = s.x - k.x, dz = s.z - k.z;
+    if (!PROJ[s.kind].grav && dx * s.vx + dz * s.vz < 0 && dx * Math.sin(k.yaw) + dz * Math.cos(k.yaw) < 0) s.lost = true;
   }
 
   // The server ended a shot. Returns true when its impact was already drawn here.
@@ -73,7 +89,7 @@ export class Shots {
     const hits = [];
     this.tracers = this.tracers.filter((s) => {
       const f = (clock - s.born) / s.ms;
-      if (!(f < 1)) { hits.push({ ...s.b, kind: s.kind, team: s.team, own: false }); return false; }
+      if (!(f < 1)) { hits.push({ ...s.b, kind: s.kind, fx: s.fx, team: s.team, own: false }); return false; }
       for (const k of ['x', 'y', 'z']) s.draw[k] = s.a[k] + (s.b[k] - s.a[k]) * Math.max(0, f);
       return true;
     });
@@ -98,7 +114,7 @@ export class Shots {
         }
         else continue;
       }
-      if (s.stuck || s.missed || s.arm > 0 || !d.r || !(s.own || (s.enemy && s.near === 1 && !s.landed))) continue;
+      if (s.stuck || s.missed || s.lost || s.arm > 0 || !d.r || !(s.own || (s.enemy && s.near === 1 && !s.landed))) continue;
       this.touch(s, d, from || s.draw, s.own ? foes : me ? [me] : [], clock, key, hits);
     }
     return hits;
@@ -108,7 +124,7 @@ export class Shots {
     s.popped = clock;
     this.shown.set(key, clock);
     if (s.own) this.shown.set(ghost(s.tag), clock);
-    hits.push({ ...at, kind: s.kind, team: s.team, own: s.own, victim });
+    hits.push({ ...at, kind: s.kind, fx: s.fx, team: s.team, own: s.own, victim });
   }
 
   // Sweep the drawn path, so a fast shot cannot skip a kart between frames

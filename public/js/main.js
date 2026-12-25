@@ -10,6 +10,7 @@ import { icons } from './icons.js';
 import { loadSettings, saveSettings, bindSettings } from './settings.js';
 import { Announcer, RANK, flagStatus, flagBanner, objective, mvp } from './ctf-hud.js';
 import { isSuperName as superName } from '/shared/setup.js';
+import { MIXES, mixOf } from '/shared/mixes.js';
 import { ServerClock } from './clock.js';
 import { Stats, verdict, rows } from './stats.js';
 import { FLAG, PHASES, isLive } from '/shared/ctf.js';
@@ -204,7 +205,7 @@ function openEmotes(open) {
   openEnemies(false); // one menu at a time
 }
 function react(index) {
-  if (superUser) { takeWeapon(WEAPON_LIST[index]); return; }
+  if (superUser) { if (picks[index]) takeWeapon(...picks[index]); return; }
   if (dialog.open || spectating || !meAlive || !isLive(phase) || $('emote-toggle').disabled) return;
   openEmotes(false);
   send({ t: 'emote', index });
@@ -231,13 +232,13 @@ function spawnEnemy(k) {
   if (!dialog.open && meAlive && isLive(phase)) send({ t: 'dummy', k, i: prediction?.sequence ?? 0 });
 }
 let lastPick = null;
-function takeWeapon(w) {
+function takeWeapon(w, x = null) { // x: which mix of the Randomizer, null for the normal weapon
   if (dialog.open || !meAlive || !isLive(phase)) return;
-  lastPick = w;
+  lastPick = [w, x];
   openEmotes(false);
-  if (early) { nextWeapon = w; return; } // the last one still has to fire
+  if (early) { nextWeapon = [w, x]; return; } // the last one still has to fire
   if (firePid >= 0) endFire(true);
-  send({ t: 'give', w, i: prediction?.sequence ?? 0 });
+  send({ t: 'give', w, x, i: prediction?.sequence ?? 0 });
   gaveN++;
 }
 // A press right after picking a weapon waits until that weapon is really there
@@ -249,7 +250,7 @@ function weaponArrived(gives) {
   early = null;
   beginFire();
   if (tap) endFire(false);
-  if (nextWeapon) takeWeapon(nextWeapon);
+  if (nextWeapon) takeWeapon(...nextWeapon);
   nextWeapon = null;
 }
 const stats = new Stats();
@@ -271,19 +272,36 @@ function showStats(t, ms) {
     return row;
   }));
 }
+// The normal weapons, or every mix of the Randomizer. Both work in any game.
+let mixed = false, picks = [];
+function listWeapons() {
+  picks = mixed ? WEAPON_LIST.flatMap((w) => MIXES[w].map((m) => [w, m.key])) : WEAPON_LIST.map((w) => [w, null]);
+  const tabs = document.createElement('div');
+  tabs.className = 'tabs';
+  for (const [label, on] of [['Normal', false], ['Randomizer', true]]) {
+    const tab = document.createElement('button');
+    tab.textContent = label;
+    tab.setAttribute('aria-pressed', String(mixed === on));
+    tab.onclick = () => { mixed = on; listWeapons(); };
+    tabs.append(tab);
+  }
+  $('emotes').classList.toggle('mixes', mixed);
+  $('emotes').replaceChildren(tabs, ...picks.map(([w, x], index) => {
+    const button = document.createElement('button'), key = document.createElement('kbd'), m = mixOf(w, x);
+    key.textContent = EMOTE_KEYS[index] ?? '';
+    key.hidden = !key.textContent; // more weapons than keys
+    button.append(icons[w].cloneNode(), key, ' ' + (m || WEAPONS[w]).label);
+    if (m) button.title = `${WEAPONS[w].label}: ${m.unit}`;
+    button.onclick = () => takeWeapon(w, x);
+    return button;
+  }));
+}
 function showWeaponMenu() {
   $('stats').hidden = false;
   superUser = true;
   $('emotes').classList.add('weapons');
   $('emotes').setAttribute('aria-label', 'Weapons');
-  $('emotes').replaceChildren(...WEAPON_LIST.map((w, index) => {
-    const button = document.createElement('button'), key = document.createElement('kbd');
-    key.textContent = EMOTE_KEYS[index] ?? '';
-    key.hidden = !key.textContent; // more weapons than keys
-    button.append(icons[w].cloneNode(), key, ' ' + WEAPONS[w].label);
-    button.onclick = () => takeWeapon(w);
-    return button;
-  }));
+  listWeapons();
   $('emote-toggle').lastChild.textContent = ' Weapons';
   $('enemies').replaceChildren(...ENEMIES.map(([kind, label], index) => {
     const button = document.createElement('button'), key = document.createElement('kbd');
@@ -332,7 +350,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'KeyQ' && !spectating && meAlive) {
     // A super user's second Q takes the same weapon as last time
-    if (superUser && lastPick && !$('emotes').hidden) takeWeapon(lastPick);
+    if (superUser && lastPick && !$('emotes').hidden) takeWeapon(...lastPick);
     else if (!$('emote-toggle').disabled) openEmotes($('emotes').hidden);
     return;
   }
@@ -392,6 +410,7 @@ function firePress(src) {
   else if (first) beginFire();
 }
 
+let mix = null; // what the Randomizer made of the weapon I pressed last
 function beginFire() {
   if (!meAlive || (!me.weapon && !(me.fl & 8)) || (me.fl & 16) || !isLive(phase)) return;
   firePid = me.pid;
@@ -401,6 +420,7 @@ function beginFire() {
   pressSeq = fireSeq;
   shotN = 0;
   const w = me.weapon, family = WEAPONS[w]?.family;
+  mix = mixOf(w, me.mix);
   if (family === 'lob') { chargeT0 = performance.now(); return; }
   spentPid = me.pid;
   if (w !== 'mine') sfx.play(SHOOT_SOUND[w], 1); // each mine clicks as it drops
@@ -441,9 +461,10 @@ function pow(id, at) {
 let foes = []; // enemy karts in the last frame
 function slash() {
   const path = prediction.slash(kart);
+  shots.dodge({ x: kart.x, z: kart.z, yaw: kart.yaw }, serverClock() + SLASH.awayMs);
   world.slash(myId, path, SLASH.awayMs);
   const hit = foes.filter((foe) => !(remote.get(foe.id)?.fl & 2) && slashHits(path, foe));
-  for (const foe of hit) {
+  if (mix?.cut !== 'freeze') for (const foe of hit) {
     rammed.set(foe.id, performance.now());
     cutKart(foe.id);
   }
@@ -487,6 +508,7 @@ function ram(mine, foes, t) {
       hit = bodyDist2(foe, orbitBall(mine.x, mine.y, mine.z, mr.ox + (t - mr.oxT), i)) < 2.15 ** 2;
     }
     if (!hit) continue;
+    if (spiky && mr.om) continue; // its nukes or airstrikes come from the server
     send({ t: 'ram', v: foe.id });
     wreck(foe);
   }
@@ -496,7 +518,7 @@ function ram(mine, foes, t) {
 function stamp() { return { i: prediction?.sequence ?? 0, v: Math.round(serverClock()), b: Math.round(timing.delay) }; }
 
 function launch(kind, state) {
-  shots.launch(kind, state, pressSeq * 64 + ++shotN, myTeam === 'red' ? 0 : 1, serverClock());
+  shots.launch(kind, state, pressSeq * 64 + ++shotN, myTeam === 'red' ? 0 : 1, serverClock(), mix?.hit);
 }
 
 function throwLob(held) {
@@ -520,8 +542,8 @@ function updateVolley(t) {
   const cannon = volley.w === 'cannon';
   while (volley && t >= volley.next) {
     if (cannon) { launch('shell', lobLaunch(kart, volleyPower(volley.power, volley.i), 'cannon')); world.recoil(myId); sfx.play('lob'); }
-    else for (const s of shotLaunch(kart, 'bullet')) launch('bullet', s);
-    if (!cannon && volley.i) sfx.play('gun');
+    else for (const s of mix?.single ? [shotLaunch(kart, 'bullet')[1]] : shotLaunch(kart, 'bullet')) launch('bullet', s);
+    if (!cannon && volley.i) sfx.play(mix?.single ? 'punch' : 'gun');
     volley.next += cannon ? SEQ.cannonGap : SEQ.burstGap;
     if (++volley.i >= (cannon ? SEQ.cannonBalls : WEAPONS.burst.count)) volley = null;
   }
@@ -530,7 +552,8 @@ function updateVolley(t) {
 // Show a hit the moment it lands on screen. Health follows from the server.
 function showImpact(h) {
   const d = PROJ[h.kind];
-  if (d.blast) blast(h.x, h.y, h.z, d.blast, h.kind);
+  if (h.fx) world.spark(h.x, h.y, h.z, 0); // the server says what it does
+  else if (d.blast) blast(h.x, h.y, h.z, d.blast, h.kind);
   else world.spark(h.x, h.y, h.z, h.kind === 'frost' ? 1 : 0);
   if (h.victim === undefined) return;
   world.flashKart(h.victim);
@@ -585,7 +608,7 @@ function onMsg(m) {
       // Also arrives when switching between driving and spectating, so start clean
       myId = m.id; myTeam = m.team; capLimit = m.capLimit;
       spectating = !myId;
-      if (m.su && !superUser) showWeaponMenu();
+      if (m.su && !superUser) { mixed = !!m.random; showWeaponMenu(); }
       kart = prediction = deathPos = watchPos = null;
       meAlive = false;
       watchId = chargeT0 = 0;
@@ -672,14 +695,14 @@ function onSnap(m) {
 
   const seen = new Set(), slashed = new Set(m.e.filter((e) => e.k === 'slash').map((e) => e.p));
   for (const a of m.p) {
-    const [id, x, y, z, yaw, hp, fl, w, am, rs, pid, ox] = a;
+    const [id, x, y, z, yaw, hp, fl, w, am, rs, pid, ox, om] = a;
     seen.add(id);
     let r = remote.get(id);
     if (!r) { r = { buf: [] }; remote.set(id, r); }
-    Object.assign(r, { fl, hp, w, am, rs, ox, oxT: now });
+    Object.assign(r, { fl, hp, w, am, rs, ox, om, oxT: now });
     world.setEquipment(id, WEAPON_NAMES[w], hp, fl);
     if (id === myId) {
-      me = { hp, weapon: WEAPON_NAMES[w], ammo: am, respawnIn: rs, fl, pid };
+      me = { hp, weapon: WEAPON_NAMES[w], ammo: am, respawnIn: rs, fl, pid, mix: m.self?.mix };
       if (chargeT0 && (pid !== firePid || !w || (fl & 16))) chargeT0 = 0;
       if (fl & 16 || pid !== spentPid) volley = null;
       if (!(fl & 1) && meAlive) meAlive = false;
@@ -771,8 +794,9 @@ function handleEvent(e) {
       sfx.play('strike', Math.max(0.15, volAt(e.x, e.z)));
       break;
     case 'tracer':
-      world.fireAt(e.p, e.v, e.a, e.b);
-      sfx.play('gun', volAt(e.a[0], e.a[2]));
+      world.fireAt(e.p, e.v, e.a, e.b, e.m);
+      if (e.m) sfx.play(e.m === 'burn' ? 'crackle' : 'mist', volAt(e.a[0], e.a[2]));
+      else sfx.play('gun', volAt(e.a[0], e.a[2]));
       break;
     case 'shoot': {
       const v = e.p === myId ? 1 : volAt(e.x, e.z);
@@ -798,7 +822,22 @@ function handleEvent(e) {
       if (e.c) feed(`<span class="${teamOf(e.p)[0]}">${esc(nameOf(e.p))}</span> 🥊 <b class="combo">COMBO x${e.c}</b> <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span>`);
       break;
     }
-    case 'ignite': sfx.play('ignite', volAt(e.x, e.z)); world.explosion(e.x, e.y + 0.3, e.z, 2.6); break;
+    case 'ignite':
+      if (e.ice) { sfx.play('shatter', volAt(e.x, e.z)); world.shatter(e.x, e.y, e.z); world.shockwave(e.x, e.y + 0.3, e.z, 6, 0x9fe4ff); break; }
+      sfx.play('ignite', volAt(e.x, e.z)); world.explosion(e.x, e.y + 0.3, e.z, 2.6);
+      break;
+    case 'cold':
+      if (e.v === myId) { sfx.play('frost'); announce(e.ray ? 'Frostbite! Get out of its sight' : 'Frostbite! Get out of the ice', '#bfefff', 1300, { rank: RANK.personal }); }
+      break;
+    case 'swap':
+      for (const [x, y, z] of e.d) world.sparkle(x, y, z);
+      sfx.play('slash', Math.max(...e.d.map(([x, , z]) => volAt(x, z))));
+      if (kart && meAlive && (e.p === myId || e.v === myId)) {
+        world.snapCamera(kart);
+        announce(`Swapped places with ${nameOf(e.p === myId ? e.v : e.p)}!`, '#ffd23f', 1300, { rank: RANK.personal });
+      }
+      break;
+    case 'aim': world.aimSentry(e.i, e.x, e.z); break;
     case 'charge': if (e.p === myId) sfx.play('charge'); break;
     case 'spark':
       if (e.i && shots.ended(e, myId)) break;
@@ -807,6 +846,7 @@ function handleEvent(e) {
       break;
     case 'freeze':
       sfx.play('frost', e.v === myId ? 1 : 0.5);
+      world.holdIce(e.v, e.d);
       if (e.v === myId) announce('Frozen! Watch out for rams', '#bfefff', 1500, { rank: RANK.personal });
       break;
     case 'shatter': world.shatter(e.x, e.y, e.z); sfx.play('shatter', volAt(e.x, e.z)); break;
@@ -819,7 +859,11 @@ function handleEvent(e) {
       if (e.v === myId) { flashDamage(); sfx.play('hit'); world.addShake(0.26); }
       break;
     case 'box':
-      if (e.p === myId) sfx.play('pickup');
+      if (e.p === myId) {
+        sfx.play('pickup');
+        const got = mixOf(e.w, me.mix);
+        if (got) announce(got.label + '!', '#ffd23f', 1500, { sub: got.unit });
+      }
       break;
     case 'flag': flagEvent(e); break;
     case 'join': feed(`<span class="${e.tm[0]}">${esc(e.n)}</span> joined`); break;
@@ -966,6 +1010,7 @@ function updateHud() {
     $('hp-fill').classList.toggle('low', hp <= 35);
     setText('hp-text', hp);
   }
+  $('cold').classList.toggle('on', meAlive && !!(kart?.coldT > 0));
   const carrying = !!(me.fl & 8) && meAlive;
   const w = carrying ? 'flag' : me.weapon;
   const def = WEAPONS[w];
@@ -976,8 +1021,9 @@ function updateHud() {
     slot.dataset.item = w || '';
     $('w-icon').replaceChildren(icons[w] || (carrying ? '⚑↘' : ''));
   }
-  setText('w-name', carrying ? 'Drop flag' : def?.label || 'No item');
-  let txt = carrying ? 'Space or click' : def?.unit || 'Drive through a ? box';
+  const own = !carrying && mixOf(w, me.mix) || def;
+  setText('w-name', carrying ? 'Drop flag' : own?.label || 'No item');
+  let txt = carrying ? 'Space or click' : own?.unit || 'Drive through a ? box';
   if (def && chargeT0) {
     const percent = Math.round(chargeFraction((performance.now() - chargeT0) / 1000, w) * 100);
     txt = percent + '% · release to fire';
@@ -1159,7 +1205,7 @@ function loop(t) {
     if (id === myId) continue;
     const p = sample(r.buf, rt);
     poses.set(id, p);
-    world.setKartPose(id, p, isRammed(id) ? r.fl & ~1 : r.fl, lastCarryTeam[id], dt, 0, r.ox + (t - r.oxT));
+    world.setKartPose(id, p, isRammed(id) ? r.fl & ~1 : r.fl, lastCarryTeam[id], dt, 0, r.ox + (t - r.oxT), r.om);
   }
 
   // Own kart: local prediction
@@ -1190,7 +1236,7 @@ function loop(t) {
   if (kart && meAlive) {
     poses.set(myId, prediction.pose(kart, dt, acc * 60));
     const mr = remote.get(myId);
-    world.setKartPose(myId, poses.get(myId), myFl, lastCarryTeam[myId], dt, kart.corner, mr ? mr.ox + (t - mr.oxT) : 0);
+    world.setKartPose(myId, poses.get(myId), myFl, lastCarryTeam[myId], dt, kart.corner, mr ? mr.ox + (t - mr.oxT) : 0, mr?.om);
   } else if (myId) {
     world.setKartPose(myId, null, 0, null, dt);
   }

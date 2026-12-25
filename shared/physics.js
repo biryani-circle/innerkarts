@@ -54,7 +54,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
 export function newKart(x, y, z, yaw) {
-  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, bite: 1, thrown: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, slideT: 0, spin: 0, padCd: 0, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0, hops: 0, climb: 0, climbY: 0, climbX: 0, climbZ: 0, hop: 0, hopY: 0 };
+  return { x, y, z, yaw, vx: 0, vy: 0, vz: 0, speed: 0, corner: 0, bite: 1, thrown: 0, grounded: true, boostT: 0, orbitT: 0, starT: 0, iceT: 0, coldT: 0, slideT: 0, spin: 0, padCd: 0, pitch: 0, roll: 0, pitchV: 0, rollV: 0, dip: 0, hops: 0, climb: 0, climbY: 0, climbX: 0, climbZ: 0, hop: 0, hopY: 0 };
 }
 
 export function freezeKart(k, seconds) {
@@ -295,6 +295,7 @@ function rollBack(s) {
   s.climb = 0;
 }
 
+const FROSTBITE = 0.55; // how fast a kart still goes with it. Only the Randomizer has it.
 // inp: { throttle: -1..1, steer: -1..1 (positive = right) }
 // Returns 'jump' / 'boostpad' / 'land' when something notable happens, else null.
 // crashed is told how hard a punched kart hits a wall.
@@ -308,7 +309,9 @@ export function stepKart(s, inp, dt, crashed = null) {
   if (spiky) s.orbitT = Math.max(0, s.orbitT - dt);
   const star = s.starT > 0;
   if (star) s.starT = Math.max(0, s.starT - dt);
-  const multiplier = star ? STAR_MULTIPLIER : spiky ? SPIKY_MULTIPLIER : 1;
+  const cold = s.coldT > 0;
+  if (cold) s.coldT = Math.max(0, s.coldT - dt);
+  const multiplier = (star ? STAR_MULTIPLIER : spiky ? SPIKY_MULTIPLIER : 1) * (cold ? FROSTBITE : 1);
 
   const sliding = s.slideT > 0;
   if (sliding) {

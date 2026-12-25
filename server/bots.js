@@ -1,7 +1,7 @@
 // CTF bot brains. TeamPlan hands out jobs (attack, defend, escort, return, hunt, kill, camp) from the
 // state of the match and each driver's personality. BotBrain drives: waypoint navigation, limited sight, fights, dodging and pickup use.
 import { waypoints, wpEdges, groundAt, blocked, solidAt, flagBases, spawns } from '../shared/map.js';
-import { WEAPONS, PROJ, GUN, SENTRY, STRIKE, FIRE, lobRange, lobTime, chargePower, volleyPower, chargeFull, SLASH, slashPath, slashHits, punchHits } from '../shared/weapons.js';
+import { WEAPONS, PROJ, GUN, SENTRY, STRIKE, fireRadius, lobRange, lobTime, chargePower, volleyPower, chargeFull, SLASH, slashPath, slashHits, punchHits } from '../shared/weapons.js';
 import { MAX_SPEED } from '../shared/physics.js';
 import { isScoring } from '../shared/ctf.js';
 
@@ -520,7 +520,7 @@ export class BotBrain {
       for (const s of this.g.sentries) if (s.team !== p.team) cost[i] += Math.max(0, SENTRY.range - gap(s, waypoints[i]));
       for (const s of this.g.strikes) if (s.team !== p.team && gap(s, waypoints[i]) < STRIKE.radius) cost[i] += 60;
       for (const m of traps) if (gap(m, waypoints[i]) < 5) cost[i] += 30;
-      for (const f of this.g.fires) if (f.team !== p.team && gap(f, waypoints[i]) < FIRE.radius + 2) cost[i] += 60;
+      for (const f of this.g.fires) if (f.team !== p.team && gap(f, waypoints[i]) < fireRadius(f) + 2) cost[i] += 60;
     }
     return cost;
   }
@@ -655,7 +655,7 @@ export class BotBrain {
     // Under an airstrike or in a fire, get out by the shortest way
     for (const s of [...this.g.strikes, ...this.g.fires]) {
       const from = gap(s, k);
-      if (s.team === p.team || from > (s.drops ? STRIKE.radius : FIRE.radius) + 2) continue;
+      if (s.team === p.team || from > (s.drops ? s.radius : fireRadius(s)) + 2) continue;
       const x = k.x + (k.x - s.x) / (from || 1) * 12, z = k.z + (k.z - s.z) / (from || 1) * 12;
       if (lineClear(k.x, k.y, k.z, x, z)) return { tx: x, tz: z };
     }

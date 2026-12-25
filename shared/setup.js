@@ -2,7 +2,7 @@ import { WEAPONS, WEAPON_LIST, LOB_LIST, MELEE_LIST } from './weapons.js';
 
 // Choices offered when creating a game. The server clamps whatever a client sends.
 export const LEVELS = ['easy', 'normal', 'hard'];
-export const PICKUPS = ['all', 'lobs', 'melee', 'custom'];
+export const PICKUPS = ['all', 'lobs', 'melee', 'random', 'custom'];
 export const BOT_TYPES = {
   runner: { label: 'Runner', about: 'Goes for the flag and avoids fights' },
   guard: { label: 'Guard', about: 'Protects its own flag and sets traps' },
@@ -41,7 +41,7 @@ export const pickupList = ({ pickups, items }) => ({ lobs: LOB_LIST, melee: MELE
 
 export function describeSetup({ level, pickups, items, styles, bots, captures, minutes }) {
   const crew = bots ? `${bots} ${level} bot${bots === 1 ? '' : 's'}${styles ? ` (${styles.map((s) => BOT_TYPES[s].label).join(', ')})` : ''}` : 'No bots';
-  const boxes = { lobs: 'Lobs only · ', melee: 'Melee only · ', custom: items?.length === 1 ? `${WEAPONS[items[0]].label} only · ` : `${items?.length} weapons · ` }[pickups] ?? '';
+  const boxes = { lobs: 'Lobs only · ', melee: 'Melee only · ', random: 'Randomizer · ', custom: items?.length === 1 ? `${WEAPONS[items[0]].label} only · ` : `${items?.length} weapons · ` }[pickups] ?? '';
   return `${boxes}${crew} · First to ${captures} · ${minutes ? `${minutes} min` : 'No time limit'}`;
 }
 

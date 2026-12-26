@@ -198,14 +198,26 @@ pub fn lob_range(power: f64) -> f64 {
 ///
 /// The first ball goes to the aimed range and the others walk back in from there, so the
 /// outer ones also land first. `i` is the ball in firing order. No ball lands closer than
-/// `VOLLEY_NEAR`, and the furthest throw is the same as the other lobs'. `i` is a number and
-/// not a count because a bot asks for the middle of a volley, ball 1.5.
+/// `VOLLEY_NEAR`, and the furthest throw is the same as the other lobs'. The further the
+/// throw, the further apart they land. `i` is a number and not a count because a bot asks
+/// for the middle of a volley, ball 1.5.
 pub fn volley_power(power: f64, i: f64) -> f64 {
     let near = VOLLEY_NEAR;
     let far = near + (LOB_FAR - near) * power;
-    let step = 2.5 + 0.055 * far;
+    let step = js::min(
+        3.5 + 0.14 * far,
+        js::max(3.5, (far - near) / (VOLLEY_BALLS - 1.0)),
+    );
     (js::max(near, far - step * (VOLLEY_BALLS - 1.0)) + step * (VOLLEY_BALLS - 1.0 - i) - LOB_NEAR)
         / (LOB_FAR - LOB_NEAR)
+}
+
+/// The power that lands strike `i` of a carpet of `count`, counted from the near end. The
+/// last one falls at the aimed range of a cannon volley and the others `gap` apart up to it.
+pub fn carpet_power(power: f64, i: u32, count: u32, gap: f64) -> f64 {
+    let far = VOLLEY_NEAR + (LOB_FAR - VOLLEY_NEAR) * power;
+    let first = js::max(VOLLEY_NEAR, far - gap * f64::from(count.saturating_sub(1)));
+    (first + gap * f64::from(i) - LOB_NEAR) / (LOB_FAR - LOB_NEAR)
 }
 
 /// Seconds a throw of this power takes to come back to the kart's level: `lobTime`.
@@ -337,13 +349,13 @@ pub fn shot_launch(k: &Kart, kind: ProjKind) -> Vec<Flight> {
         ProjKind::Heavy => vec![at(2.4, 0.0, 0.0, 1.0)],
         // Rockets drift apart.
         ProjKind::Rocket => [-1.4, 0.0, 1.4]
-            .map(|side| at(2.2, side, side * 0.016, 0.9))
+            .map(|side| at(2.2, side, side * 0.03, 0.9))
             .to_vec(),
-        ProjKind::Frost => [-0.07, 0.0, 0.07]
+        ProjKind::Frost => [-0.105, 0.0, 0.105]
             .map(|angle| at(2.2, 0.0, angle, 0.9))
             .to_vec(),
         _ => [-0.55, 0.0, 0.55]
-            .map(|side| at(2.0, side, side * 0.025, 0.9))
+            .map(|side| at(2.0, side, side * 0.05, 0.9))
             .to_vec(),
     }
 }

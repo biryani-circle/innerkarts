@@ -3,8 +3,8 @@
 //!
 //! Each weapon has a few mixes, and every pickup draws one of them. The table of them and
 //! the numbers of what they do are data and live in [`crate::rules`]: `MIXES`, `HITS`,
-//! `SMALL_STRIKE`, `SMALL_FIRE`, `FREEZE_BURST`, `PUNCH_BURST`, `MIX_NUKE`, `NUKE_CORE`,
-//! `BURST_SENTRY_MS`, `OPENS`, `ICE_POOL`, `FREEZE_RAY` and `LOOSE_MINES` are the fields of
+//! `SMALL_STRIKE`, `CARPET`, `SMALL_FIRE`, `FIREBALL`, `CHAIN`, `FREEZE_BURST`,
+//! `PUNCH_BURST`, `MIX_NUKE`, `NUKE_CORE`, `BURST_SENTRY_MS`, `OPENS`, `ICE_POOL`, `FREEZE_RAY` and `LOOSE_MINES` are the fields of
 //! [`Mixes`]. `tests/rules.rs` replays recorded JavaScript results.
 
 use crate::rng::Rng;

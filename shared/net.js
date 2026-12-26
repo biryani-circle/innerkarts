@@ -3,12 +3,12 @@
 
 // The server moves the karts this many times per second. A browser sends one command for
 // each of these steps and runs the same step itself to predict its own kart.
-export const TICK_HZ = 128;
+export const TICK_HZ = 60;
 export const STEP = 1 / TICK_HZ; // seconds one step moves a kart
 export const TICK_MS = 1000 / TICK_HZ;
 
-// Browsers get the state of the match after every second tick.
-export const SNAPSHOT_EVERY = 2;
+// Browsers get the state of the match after every tick.
+export const SNAPSHOT_EVERY = 1;
 export const SNAPSHOT_MS = TICK_MS * SNAPSHOT_EVERY;
 
 // Limits are chosen as times. This is how many ticks, or commands, fit into one.
@@ -38,8 +38,8 @@ export const SLASH_GIVE_UP = ticksIn(SLASH_GIVE_UP_MS);
 export const RAM_TRAIL_MS = 120;
 export const RAM_TRAIL = ticksIn(RAM_TRAIL_MS);
 
-// Bots decide on every fourth tick and hold the wheel in between.
-export const BOT_THINK_EVERY = 4;
+// Bots decide on every second tick and hold the wheel in between.
+export const BOT_THINK_EVERY = 2;
 export const BOT_THINK_HZ = TICK_HZ / BOT_THINK_EVERY;
 export const BOT_STEP = STEP * BOT_THINK_EVERY; // seconds between two decisions
 

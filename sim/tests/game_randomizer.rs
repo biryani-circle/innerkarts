@@ -2,7 +2,7 @@
 //! port of the tests of `tests/randomizer.test.js` that make a `Game`.
 //!
 //! Each test has the name the JavaScript gives it. Upstream's clock makes 30 ticks a
-//! second and this game 128, so every count of ticks is written here as the time it
+//! second and this game 60, so every count of ticks is written here as the time it
 //! stands for: `tick(12)` is `run(400.0)`.
 //!
 //! Not here:
@@ -544,6 +544,166 @@ fn a_rocket_behind_a_driver_loses_them_when_they_slash_one_that_comes_at_them_do
             d.table.pump();
             d.run(1500.0);
             assert_eq!(d.alive(red), safe, "{from}");
+        }
+    });
+}
+
+/// Blue, and three of blue's teammates in a row behind it, each `gap` from the next.
+fn with_teammates(arena: &'static Arena, gap: f64) -> (Match, Vec<Seat>) {
+    let mut d = Match::new(arena);
+    let (x, z) = (d.x, d.z);
+    let mates: Vec<Seat> = (1..=3)
+        .map(|i| {
+            // The sides stay even, so another red comes along each time and waits elsewhere.
+            if i > 1 {
+                let other = d.table.join("red");
+                let spawn = arena.spawns.red[i as usize];
+                d.put(other, Kart::new(spawn.x, spawn.y, spawn.z, 0.0));
+            }
+            let seat = d.table.join("blue");
+            assert!(d.driver(seat).team == Team::Blue);
+            d.table.lab().set_shield_until(seat.id, 0.0);
+            d.put(seat, Kart::new(x + gap * f64::from(i), 0.0, z, EAST));
+            seat
+        })
+        .collect();
+    (d, mates)
+}
+
+#[test]
+fn a_mixed_punch_does_the_same_to_everyone_the_kart_is_knocked_into() {
+    in_each_arena(|arena| {
+        // An airstrike for each kart that flies.
+        let (mut d, mates) = with_teammates(arena, 6.0);
+        let (red, x, z) = (d.red, d.x, d.z);
+        d.put(red, Kart::new(x - 5.0, 0.0, z, EAST));
+        d.use_mix(Weapon::Powerpunch, "strike", 0.0);
+        d.run(5000.0);
+        let thrown = d.log("slam").len();
+        assert!(thrown >= 2, "blue flies into the next one: {thrown}");
+        assert_eq!(d.log("strike").len(), thrown);
+
+        // Mines from each of them, all red's.
+        let (mut d, _) = with_teammates(arena, 6.0);
+        d.put(d.red, Kart::new(x - 5.0, 0.0, z, EAST));
+        d.use_mix(Weapon::Powerpunch, "mines", 0.0);
+        let mut alone = 0;
+        for _ in 0..net().ticks_in(3000.0) / net().snapshot_every {
+            d.update();
+            alone = alone.max(d.table.lab().traps().len());
+        }
+        let thrown = d.log("slam").len();
+        assert!(
+            thrown >= 2 && alone >= thrown,
+            "{thrown} karts, {alone} mines"
+        );
+        assert!(mates.len() == 3 && d.table.lab().trap_owners().iter().all(|o| *o == d.red.id));
+    });
+}
+
+#[test]
+fn an_airstrike_punch_goes_off_every_time_also_over_the_edge() {
+    in_each_arena(|arena| {
+        for turn in 0..16 {
+            let mut d = Match::new(arena);
+            let yaw = f64::from(turn) * PI / 8.0;
+            let (x, z) = (d.x, d.z);
+            d.put(
+                d.red,
+                Kart::new(x - yaw.sin() * 5.0, 0.0, z - yaw.cos() * 5.0, yaw),
+            );
+            d.use_mix(Weapon::Powerpunch, "strike", 0.0);
+            d.run(6000.0);
+            let strikes = d.log("strike");
+            assert_eq!(d.log("slam").len(), 1, "toward {yaw}");
+            assert_eq!(strikes.len(), 1, "toward {yaw}");
+            let drops = strikes[0]["d"].as_array().expect("its landing spots").len();
+            assert!(drops > 0, "toward {yaw} all of it fell into the void");
+        }
+    });
+}
+
+#[test]
+fn ice_and_fire_from_a_mix_jump_over_to_the_teammates_a_kart_touches() {
+    in_each_arena(|arena| {
+        for key in ["freeze", "burn"] {
+            // Within reach of each other, the next one in the sights of nobody's burst.
+            let (mut d, mates) = with_teammates(arena, 3.9);
+            d.use_mix(Weapon::Minigun, key, 0.0);
+            let mut caught = [false; 3];
+            for _ in 0..net().ticks_in(3000.0) / net().snapshot_every {
+                d.update();
+                for (i, mate) in mates.iter().enumerate() {
+                    let p = d.driver(*mate);
+                    caught[i] |= p.frozen_until > d.now() || (key == "burn" && p.hp < 100.0);
+                }
+            }
+            assert_eq!(caught, [true; 3], "{key}");
+        }
+        // An ordinary snowball stays with whoever it hits.
+        let (mut d, mates) = with_teammates(arena, 3.9);
+        let (red, now) = (d.red, d.now());
+        d.table.lab().give_weapon(red.id, Weapon::Frost, now);
+        d.table.lab().press(red.id, 0.0, now);
+        d.run(1000.0);
+        assert!(d.driver(d.blue).frozen_until > d.now());
+        assert!(
+            mates
+                .iter()
+                .all(|mate| d.driver(*mate).frozen_until <= d.now())
+        );
+    });
+}
+
+#[test]
+fn a_fireball_hurts_at_once_and_burns_the_ground_ahead_of_the_kart() {
+    in_each_arena(|arena| {
+        let hit = |speed: f64, stay: bool| {
+            let mut d = Match::new(arena);
+            let (red, blue, x, z) = (d.red, d.blue, d.x, d.z);
+            let mut k = Kart::new(x, 0.0, z, -EAST);
+            (k.vx, k.speed) = (-speed, speed);
+            d.put(blue, k);
+            // Far enough off that only one of the three hits, and out of the way.
+            d.put(red, Kart::new(x - 40.0, 0.0, z, EAST));
+            d.use_mix(Weapon::Frost, "fire", 0.0);
+            let mut before = 100.0;
+            for _ in 0..60 {
+                d.update();
+                if d.hp(blue) < 100.0 {
+                    before = d.hp(blue);
+                    break;
+                }
+            }
+            assert!(before <= 55.0, "the hit alone: {before}");
+            let k = d.kart(blue);
+            let fires = d.table.lab().fires();
+            assert!(!fires.is_empty(), "the ground burns");
+            if !stay {
+                d.table.lab().clear_field();
+            }
+            let ahead = (k.x - fires[0].at[0]) * speed.signum();
+            (ahead, before)
+        };
+        let (ahead, _) = hit(20.0, true);
+        assert!(ahead > 10.0, "{ahead}");
+    });
+}
+
+#[test]
+fn an_airstrike_cannon_covers_a_long_line_without_falling_on_one_spot() {
+    in_each_arena(|arena| {
+        let mut d = Match::new(arena);
+        d.use_mix(Weapon::Cannon, "strike", 0.35);
+        d.run(100.0);
+        let strikes = d.log("strike");
+        assert_eq!(strikes.len(), 4);
+        let spots: Vec<f64> = strikes
+            .iter()
+            .map(|s| s["x"].as_f64().expect("a place"))
+            .collect();
+        for pair in spots.windows(2) {
+            assert!((pair[1] - pair[0] - 16.0).abs() < 0.1, "{spots:?}");
         }
     });
 }

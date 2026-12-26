@@ -63,8 +63,8 @@ test('the small display follows what was measured', () => {
 });
 
 test('the server is too slow when a step takes most of its tick', () => {
-  const s = { ...new Stats().read(0), server: 6.5 };
-  assert.equal(verdict(s)[1], 'Server too slow'); // 128 steps a second leave 7.8 ms each
+  const s = { ...new Stats().read(0), server: 14 };
+  assert.equal(verdict(s)[1], 'Server too slow'); // 60 steps a second leave 16.7 ms each
   assert.equal(verdict(s, 1000 / 30)[1], 'All good');
   assert.equal(verdict({ ...s, server: 5 })[1], 'All good');
 });

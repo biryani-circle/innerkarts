@@ -10,8 +10,8 @@
 //!
 //! The Node server is no longer in this tree: the recorder takes its last version out of
 //! git and plays it on the `shared/` of this tree (`npm run reference`). That server ticks
-//! 30 times a second and its bots think on every tick, where the Rust game ticks 128 times
-//! and lets them think on every fourth. A brain is told the time and how much of it has
+//! 30 times a second and its bots think on every tick, where the Rust game ticks 60 times
+//! and lets them think on every second. A brain is told the time and how much of it has
 //! passed, so the match is replayed at the rate it was played at, which the recording
 //! names. `tools/export/retired/README.md` says what to do when the bots here are meant
 //! to part from that server's.

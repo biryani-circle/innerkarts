@@ -197,12 +197,13 @@ fn late_commands_are_covered_by_repeating_the_last_one_for_a_quarter_of_a_second
         }
         assert_eq!(t.driver().owed, owed_max);
         // The late ones are skipped when they come, all but the newest
-        t.inputs(40.0, 30);
+        let late = owed_max.min(net().input_queue - 1);
+        t.inputs(40.0, late);
         t.tick(1);
         let driver = t.driver();
         assert_eq!(
             (driver.ack, driver.owed, driver.queued),
-            (40.0, owed_max - 29, 0)
+            (40.0, owed_max - (late - 1), 0)
         );
         t.tick(net().ticks_in(400.0));
         assert_eq!(t.driver().owed, 0, "given up");
@@ -212,7 +213,7 @@ fn late_commands_are_covered_by_repeating_the_last_one_for_a_quarter_of_a_second
 }
 
 #[test]
-fn browsers_get_an_update_after_every_second_tick_with_all_that_happened_since_the_last() {
+fn browsers_get_an_update_after_every_tick_with_all_that_happened_since_the_last() {
     in_each_arena(|arena| {
         let mut t = Alone::new(arena);
         let every = net().snapshot_every;

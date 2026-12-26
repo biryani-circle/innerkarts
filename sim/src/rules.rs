@@ -630,6 +630,33 @@ pub struct SmallStrike {
     pub ms: f64,
 }
 
+/// `CARPET`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Carpet {
+    pub gap: f64,
+    pub delay_ms: f64,
+    pub every_ms: f64,
+}
+
+/// `FIREBALL`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fireball {
+    pub dmg: f64,
+    pub size: f64,
+    pub ms: f64,
+    pub ahead: f64,
+    pub lead: f64,
+}
+
+/// `CHAIN`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Chain {
+    pub strike_ms: f64,
+}
+
 /// `SMALL_FIRE`.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -690,7 +717,10 @@ pub struct Mixes {
     pub mixes: Table<Weapon, Vec<Mix>>,
     pub hits: Vec<Hit>,
     pub small_strike: SmallStrike,
+    pub carpet: Carpet,
     pub small_fire: SmallFire,
+    pub fireball: Fireball,
+    pub chain: Chain,
     pub freeze_burst: FreezeBurst,
     pub punch_burst: PunchBurst,
     /// A Nuke that kills within a kart length: `PROJ.heavy` with a wider core.

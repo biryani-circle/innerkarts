@@ -17,7 +17,7 @@ use super::sight::los;
 use super::traps::{StrikeCall, StrikeOver};
 use crate::arena::kill_y;
 use crate::js;
-use crate::mixes::{Hit, Mix, MixTrail, roll_mix};
+use crate::mixes::{Hit, Mix, MixTrail, mixes, roll_mix};
 use crate::net::net;
 use crate::physics::{freeze_kart, knock_kart};
 use crate::rules::{Family, ProjKind, Weapon, rules};
@@ -25,7 +25,7 @@ use crate::solid::KART_RADIUS;
 use crate::surfaces::{Pose, bodies_touch, body_dist2};
 use crate::team::Team;
 use crate::weapons::{
-    ball_launch, charge_power, lob_launch, orbit_ball, slash_hits, slash_kart, volley_power,
+    ball_launch, carpet_power, charge_power, lob_launch, orbit_ball, slash_hits, slash_kart,
 };
 
 /// Damage this recent earns credit for a wreck (`ASSIST_MS`).
@@ -39,10 +39,6 @@ const HELD_TRUST: f64 = 0.2;
 /// A katana driver who comes out this soon after a Spiky drove onto the exit dies with it,
 /// in ms.
 const EXIT_MS: f64 = 50.0;
-/// The first of a carpet of airstrikes falls after this long, and each further one this
-/// much later, in ms.
-const CARPET_DELAY_MS: f64 = 500.0;
-const CARPET_GAP_MS: f64 = 300.0;
 /// What a star or a Spiky leaves behind lies this far behind the middle of the kart.
 const TRAIL_BEHIND: f64 = 3.0;
 
@@ -310,12 +306,13 @@ impl Game {
         if let Some(carpet) = using.and_then(|mix| mix.carpet).filter(|n| *n != 0) {
             // A carpet of airstrikes along the aimed line, from the near end to the far
             // one, without anything being thrown.
+            let line = &mixes().carpet;
             self.shoot_event(slot, Weapon::Airstrike);
             self.spend(slot);
             for i in 0..carpet {
                 let p = &self.players[slot];
-                let ball = f64::from(carpet - 1 - i);
-                let s = lob_launch(&p.kart, volley_power(power, ball), Weapon::Cannon);
+                let aim = carpet_power(power, i, carpet, line.gap);
+                let s = lob_launch(&p.kart, aim, Weapon::Cannon);
                 let call = StrikeCall {
                     at: [
                         s.flight.x + s.flight.vx * s.time,
@@ -329,7 +326,7 @@ impl Game {
                     fx: None,
                 };
                 let over = StrikeOver {
-                    delay_ms: Some(CARPET_DELAY_MS + f64::from(i) * CARPET_GAP_MS),
+                    delay_ms: Some(line.delay_ms + f64::from(i) * line.every_ms),
                     ..StrikeOver::small()
                 };
                 self.call_strike(call, over, now);

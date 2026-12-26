@@ -18,7 +18,7 @@
 //! | `p.brain.reset()` in `spawn`                  | [`Bots::respawn`]   |
 //! | `plans[t].next = 0` in `resetMatch`           | [`Bots::restart`]   |
 //! | `plans[t].update(now)` each live tick         | [`Bots::plan`]      |
-//! | `p.brain.update(BOT_STEP, now)` every 4th tick| [`Bots::think`]     |
+//! | `p.brain.update(BOT_STEP, now)` every 2nd tick| [`Bots::think`]     |
 //!
 //! Every roll of the dice is a draw from the [`Rng`] the caller passes in, one for each
 //! `Math.random()` of the JavaScript and in the same order, and the time is the caller's
@@ -42,6 +42,7 @@ pub mod world;
 use std::collections::HashMap;
 
 use crate::arena::Arena;
+use crate::physics::Input;
 use crate::rng::Rng;
 use crate::setup::Level;
 use crate::team::{PerTeam, Team};
@@ -59,6 +60,9 @@ pub use world::{Act, Driver, DriverId, Flag, Hazard, LootBox, Shot, ShotId, Thou
 
 use brain::Scene;
 use plan::TeamPlan;
+
+/// How long a wedged bot drives off in one direction, in seconds.
+const ESCAPE_FOR: f64 = 1.2;
 
 /// Every bot of one game, and the plans of its two teams.
 #[derive(Clone, Debug)]
@@ -154,6 +158,19 @@ impl Bots {
     pub fn respawn(&mut self, id: DriverId, rng: &mut Rng) {
         if let Some(brain) = self.brains.get_mut(&id) {
             brain.reset(self.nav, rng);
+        }
+    }
+
+    /// The answer to [`Act::GiveUp`]: the bot forgets where it was going and drives off hard
+    /// in some direction for a moment, then decides afresh. It never starts over.
+    pub fn work_free(&mut self, id: DriverId, rng: &mut Rng) {
+        if let Some(brain) = self.brains.get_mut(&id) {
+            brain.reset(self.nav, rng);
+            brain.escape_for = ESCAPE_FOR;
+            brain.escape = Input {
+                throttle: if rng.random() < 0.6 { -0.8 } else { 1.0 },
+                steer: if rng.random() < 0.5 { -1.0 } else { 1.0 },
+            };
         }
     }
 

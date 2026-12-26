@@ -18,7 +18,6 @@
 
 use super::Game;
 use super::boxes::LootBox;
-use super::events::Cause;
 use super::fires::Blaze;
 use super::flags::Flags;
 use super::phase::MatchClock;
@@ -363,7 +362,8 @@ impl Game {
             match thought.act {
                 Some(Act::Press) => self.press(slot, 0.0, now),
                 Some(Act::Release) => self.release(slot, false, None, now),
-                Some(Act::GiveUp) => self.kill(slot, None, Cause::Reset, now),
+                // Unlike a human with R, a bot has to drive itself free.
+                Some(Act::GiveUp) => self.bots.work_free(id, &mut self.rng),
                 None => {}
             }
             self.players[slot].bot.as_mut()?.held = Some(thought.input);

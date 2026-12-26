@@ -38,11 +38,11 @@ test('rust server: on the manual clock nothing happens until it is stepped', asy
   assert.deepEqual(client.take('s'), [], 'no snapshot without a step');
 
   let ticks = 0;
-  for (const n of [1, 1, 2, 7, 64]) {
+  for (const n of [1, 1, 2, 7, 24]) {
     const { now, sent } = await step(client, n);
     const before = ticks;
     ticks += n;
-    assert.equal(now, EPOCH + ticks * TICK_MS, `the time after ${ticks} ticks`);
+    assert.equal(now, EPOCH + Math.round(ticks * TICK_MS), `the time after ${ticks} ticks`);
     const snapshots = sent.filter((m) => m.t === 's').length;
     assert.equal(snapshots, Math.floor(ticks / SNAPSHOT_EVERY) - Math.floor(before / SNAPSHOT_EVERY), `snapshots in ticks ${before + 1} to ${ticks}`);
   }
@@ -52,7 +52,7 @@ test('rust server: on the manual clock nothing happens until it is stepped', asy
   // A step counts once, a missing n is one tick, and a second socket moves the same clock
   const other = await connect(t, server.ws);
   other.send({ t: 'step' });
-  assert.equal((await other.next('stepped')).now, EPOCH + (ticks + 1) * TICK_MS);
+  assert.equal((await other.next('stepped')).now, EPOCH + Math.round((ticks + 1) * TICK_MS));
   assert.equal(client.take('stepped').length, 0, 'only the socket that asked is told');
 });
 

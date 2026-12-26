@@ -89,16 +89,16 @@ export default function surfaces(arena) {
     return k.x === x && k.z === z ? null : [k.x, k.z];
   });
 
-  // limit and pushed as shared/physics.js passes them: all at once after driving in, a little
+  // limit as shared/physics.js passes it: all at once after driving in, a little
   // per step after falling or turning in.
   rec.record('separateKart', 'close', 800, (rng) => {
     const k = kartBeside(rng, () => rng.between(0.4, 3));
     const slide = rng.chance(0.6);
     return [k.x, k.y, k.z, k.yaw, rng.between(-30, 30), rng.between(-30, 30), rng.between(-24, 36),
-      slide, rng.pick([Infinity, 12 * step, 12 / 60]), slide ? rng.pick([0, 20 * step, 20 / 60]) : 0];
-  }, (x, y, z, kyaw, vx, vz, speed, slide, limit, pushed) => {
+      slide, rng.pick([Infinity, 0.2])];
+  }, (x, y, z, kyaw, vx, vz, speed, slide, limit) => {
     const k = { x, y, z, yaw: kyaw, vx, vz, speed };
-    map.separateKart(k, slide, limit, pushed);
+    map.separateKart(k, slide, limit);
     return k.x === x && k.z === z ? null : [k.x, k.z, k.vx, k.vz, k.speed];
   });
 

@@ -19,10 +19,9 @@ use crate::solid::{
 };
 
 /// A kart held against a wall keeps enough wheel speed to steer at the full rate.
-/// The third is the motor's push in a step at 60 steps a second, as it was tuned.
-const WALL_SPEED: f64 = 7.0 + 1.0 / 3.0;
+const WALL_SPEED: f64 = 7.0;
 /// A kart that scrapes along a wall keeps this much more than the speed it makes along it.
-const WALL_SLACK: f64 = 1.5 + 1.0 / 3.0;
+const WALL_SLACK: f64 = 1.5;
 
 /// The side of a square of the index.
 const CELL: f64 = 24.0;
@@ -260,9 +259,9 @@ impl Surfaces {
     /// Move a kart out through the closest face. Overlap left by falling or turning is
     /// released at most `limit` units at a time, so it never jumps sideways.
     ///
-    /// `slide` also takes away the speed into the wall. `pushed` is the speed the motor
-    /// added in this step. The JavaScript's defaults are `false`, `Infinity` and `0`.
-    pub fn separate_kart(&self, k: &mut Kart, slide: bool, mut limit: f64, pushed: f64) {
+    /// `slide` also takes away the speed into the wall. The JavaScript's defaults are
+    /// `false` and `Infinity`.
+    pub fn separate_kart(&self, k: &mut Kart, slide: bool, mut limit: f64) {
         let heading = Heading::new(k.yaw);
         for _pass in 0..4 {
             let mut moved = false;
@@ -289,10 +288,7 @@ impl Surfaces {
                         k.vz -= into * face.nz;
                         let along = js::hypot(k.vx, k.vz);
                         k.speed = js::sign(k.speed)
-                            * js::min(
-                                k.speed.abs(),
-                                js::max(along + WALL_SLACK, WALL_SPEED) - pushed,
-                            );
+                            * js::min(k.speed.abs(), js::max(along + WALL_SLACK, WALL_SPEED));
                     }
                 }
                 moved = true;

@@ -17,12 +17,12 @@ test('a kart that drives into another shoves it along and is held back', () => {
   // Three quarters of the speed go to the kart that was hit
   assert.ok(Math.abs(a.vz - 5) < 1e-9 && Math.abs(b.vz - 15) < 1e-9, `${a.vz} ${b.vz}`);
   assert.ok(Math.abs(a.speed - 5) < 1e-9 && Math.abs(b.speed - 15) < 1e-9, 'and the wheels go along');
-  // A hit this hard is shared evenly, and so is the way back out: they end exactly apart
-  assert.ok(Math.abs(a.z - (FIELD.z - 0.25)) < 1e-9 && Math.abs(b.z - (FIELD.z + 2.25)) < 1e-9, 'half the overlap each');
-  // The order of the karts makes no difference, and a browser that moves only its own kart agrees
+  // The first one makes all the room, and the other then need not move: they end exactly apart
+  assert.ok(Math.abs(a.z - (FIELD.z - 0.5)) < 1e-9 && b.z === FIELD.z + 2, `${a.z} ${b.z}`);
+  // The order of the karts makes no difference to their speeds, and a browser that moves only its own kart agrees
   const [c, d] = pair();
   collideAll([d, c], () => true);
-  assert.deepEqual([c, d], [a, b]);
+  assert.deepEqual([c.vz, d.vz], [a.vz, b.vz]);
   const [mine, other] = pair();
   collideKarts(mine, [{ ...other }]);
   assert.deepEqual(mine, a);

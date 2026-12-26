@@ -33,14 +33,13 @@ impl Game {
         };
         let (x, z) = (p.kart.x, p.kart.z);
         let mix = p.using.and_then(|mix| mix.punch);
-        let flight = self.new_flight(by);
+        let flight = self.new_flight(by, mix);
         self.players[slot].glove = Some(Glove {
             t0: now,
             ms: 0.0,
             // `gloveAt(0)`, which is the nose.
             at: glove_at(0.0).unwrap_or(crate::weapons::NOSE),
             flight,
-            mix,
         });
         self.events.push(Event::Punch {
             player: by.owner,
@@ -101,25 +100,12 @@ impl Game {
             let (yaw, spin) = (k.yaw, punch_spin(Pose::from(k), seen.x, seen.z));
             self.players[e].combo = combo;
             self.send_flying(e, yaw, spin, 1.0, glove.flight, now, GAP_SHARE * gap);
-            let enemy = &mut self.players[e];
+            let enemy = &self.players[e];
             self.events.push(Event::Slam {
                 by: id,
                 victim: enemy.id,
                 combo: Some(enemy.combo).filter(|combo| *combo > 1),
             });
-            let by = By { owner: id, team };
-            match glove.mix {
-                // Goes off where the flight ends.
-                Some(MixPunch::Strike) => enemy.marked = Some(Marked::Strike(by)),
-                Some(MixPunch::Mines) => {
-                    enemy.marked = Some(Marked::Mines {
-                        drops: mixes().loose_mines.most,
-                        by,
-                        at: [enemy.kart.x, enemy.kart.y, enemy.kart.z],
-                    });
-                }
-                None => {}
-            }
         }
     }
 
@@ -137,9 +123,15 @@ impl Game {
         way: f64,
     ) {
         let arena = self.arena;
-        let by = (self.flights.iter())
-            .find(|f| f.id == flight)
-            .map_or(0, |f| f.by);
+        let punch = self.flights.iter().find(|f| f.id == flight);
+        let by = punch.map_or(0, |f| f.by);
+        let mark = punch.and_then(|f| {
+            let by = By {
+                owner: f.by,
+                team: f.team,
+            };
+            f.mix.map(|mix| (mix, by))
+        });
         let t = &mut self.players[e];
         // Written as the JavaScript's `!e.flight || !(e.kart.slideT > 0)`.
         #[allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -154,6 +146,21 @@ impl Game {
             z: t.kart.z,
             way,
         };
+        // Whoever a mixed punch throws, also at second hand, carries what it does.
+        let here = [t.kart.x, t.kart.y, t.kart.z];
+        match mark {
+            Some((MixPunch::Strike, by)) => {
+                t.marked = Some(Marked::Strike { by, ground: here });
+            }
+            Some((MixPunch::Mines, by)) => {
+                t.marked = Some(Marked::Mines {
+                    drops: mixes().loose_mines.most,
+                    by,
+                    at: here,
+                });
+            }
+            None => {}
+        }
         // A fall soon after counts as a wreck.
         t.last_attacker = by;
         t.last_attack_t = now;
@@ -194,6 +201,7 @@ impl Game {
     /// Both get hurt: `updateFlights`.
     pub(super) fn update_flights(&mut self, now: f64) {
         let loose = &mixes().loose_mines;
+        let arena = self.arena;
         for s in 0..self.players.len() {
             let p = &mut self.players[s];
             let Some(flight) = p.flight else {
@@ -203,11 +211,28 @@ impl Game {
             let here = [k.x, k.y, k.z];
             if !p.alive || k.slide_t <= 0.0 {
                 p.flight = None;
-                if let Some(Marked::Strike(by)) = p.marked.take() {
-                    let at = [here[0], here[1] + 0.6, here[2]];
-                    self.unleash(Hit::Strike, at, by, Unleashed::default(), now);
+                match p.marked.take() {
+                    Some(Marked::Strike { by, ground }) => {
+                        let over = arena.surfaces.ground_at(here[0], here[2], here[1] + 0.5);
+                        let [x, y, z] = if over > f64::NEG_INFINITY {
+                            here
+                        } else {
+                            ground
+                        };
+                        self.unleash(Hit::Strike, [x, y + 0.6, z], by, Unleashed::default(), now);
+                    }
+                    // It did not get far enough to lose one, so it leaves one where it stood.
+                    Some(Marked::Mines { drops, by, at }) if drops == loose.most => {
+                        self.loose_mine(at, by, now);
+                    }
+                    _ => {}
                 }
                 continue;
+            }
+            if let Some(Marked::Strike { ground, .. }) = &mut p.marked {
+                if arena.surfaces.ground_at(here[0], here[2], here[1] + 0.5) > f64::NEG_INFINITY {
+                    *ground = here;
+                }
             }
             if let Some(Marked::Mines { drops, by, at }) = &mut p.marked {
                 let far = js::hypot(here[0] - at[0], here[2] - at[2]);

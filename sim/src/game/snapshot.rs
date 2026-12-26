@@ -1,4 +1,4 @@
-//! The state of the match, as every browser gets it after every second tick.
+//! The state of the match, as every browser gets it after every tick.
 //!
 //! Nearly all of a snapshot is the same for everyone, so that part is written once. A
 //! spectator gets it as it is. A driver gets it with their own state (`self`) added at the

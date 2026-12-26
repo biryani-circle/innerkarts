@@ -11,7 +11,7 @@ export const BOT_TYPES = {
   allround: { label: 'All-rounder', about: 'Mixes attacking, fighting and defending' },
 };
 export const LIMITS = {
-  bots: { min: 0, max: 30, start: 7 },
+  bots: { min: 0, max: 100, start: 7 },
   captures: { min: 1, max: 20, start: 10 },
   minutes: { min: 0, max: 30, start: 0 }, // 0 is no time limit,
 };

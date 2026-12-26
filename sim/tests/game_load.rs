@@ -3,7 +3,7 @@
 //! Two things come out of it. Nothing in the game panics or sends what is not JSON however
 //! the karts happen to meet, and the time one tick costs is printed
 //! (`cargo test -j 3 --test game_load -- --nocapture`). The server runs every game on one
-//! thread at 128 ticks a second, so all its games together have 7.8 ms per tick.
+//! thread at 60 ticks a second, so all its games together have 16.7 ms per tick.
 //! No time is asserted: the machine running the tests may be busy with something else.
 
 mod support;

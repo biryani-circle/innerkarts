@@ -11,11 +11,11 @@ import {
 } from '../shared/net.js';
 
 test('the rates fit together', () => {
-  assert.equal(TICK_HZ, 128);
+  assert.equal(TICK_HZ, 60);
   assert.equal(STEP * TICK_HZ, 1);
-  assert.equal(TICK_MS * TICK_HZ, 1000);
-  assert.equal(1000 / SNAPSHOT_MS, 64);
-  assert.equal(BOT_THINK_HZ, 32);
+  assert.ok(Math.abs(TICK_MS * TICK_HZ - 1000) < 1e-9);
+  assert.equal(Math.round(1000 / SNAPSHOT_MS), 60);
+  assert.equal(BOT_THINK_HZ, 30);
   assert.equal(BOT_STEP, BOT_THINK_EVERY * STEP);
   // Limits are times. Their counts follow from the tick.
   assert.deepEqual([INPUT_QUEUE, OWED_MAX, BATCH_MAX, PENDING_MAX], [200, 265, 250, 1500].map(ticksIn));

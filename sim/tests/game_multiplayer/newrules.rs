@@ -191,8 +191,7 @@ fn a_punch_into_a_wall_right_behind_wrecks_and_from_further_away_it_only_hurts()
             .iter()
             .all(|e| e["how"] == "powerpunch" && e["a"] == red.id)
     );
-    // Further away the kart has lost force by the time it gets there. (At 128 steps a
-    // kart punched from 25.5 or more away clears this wall, so "far" is 20 here.)
+    // Further away the kart has lost force by the time it gets there.
     let (near, far) = (hit(&mut d, 12.0), hit(&mut d, 20.0));
     assert!(near < 100.0 && near > 50.0, "{near}");
     assert!(far < near && far > 0.0, "{near} {far}");

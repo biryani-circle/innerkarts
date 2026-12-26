@@ -253,7 +253,7 @@ fn the_balls_of_a_cannon_volley_land_apart_from_the_outside_in_the_first_at_the_
         assert!(far - near > 5.0, "{booms:?}");
         // The JavaScript test also holds the ball that hits the kart to this order. On
         // its 30 ticks that ball and the one before it go off in the same tick, the
-        // older first. At 128 ticks the hit is seen to come 20 ms before the landing.
+        // older first. Here the hit is seen to come 20 ms before the landing.
         assert!(landed.len() >= 3, "{booms:?}");
         for i in 1..landed.len() {
             assert!(

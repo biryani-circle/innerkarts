@@ -3,7 +3,7 @@
 
 use super::Game;
 use super::events::{Cause, Event};
-use super::player::{Burn, By};
+use super::player::{Burn, By, Catching};
 use crate::js;
 use crate::mixes::mixes;
 use crate::rules::rules;
@@ -140,6 +140,7 @@ impl Game {
             // burn as one.
             let k = &p.kart;
             let mut by = None;
+            let mut mixed = None;
             let (mut rate, mut top, mut small) = (0.0, 0.0, 0.0);
             for f in &mut self.fires {
                 if f.team == team || f.ice {
@@ -160,6 +161,10 @@ impl Game {
                 let r = burn_rate(&pool, k, caught);
                 if f.size.is_some_and(|size| size != 0.0) {
                     small = js::max(small, r);
+                    mixed = Some(By {
+                        owner: f.owner,
+                        team: f.team,
+                    });
                 } else {
                     rate += r;
                 }
@@ -194,6 +199,11 @@ impl Game {
                 }
                 continue;
             };
+            // The Randomizer's fires jump over to teammates.
+            if let Some(from) = mixed {
+                let ms = fire.after.hits * fire.after.gap * 1000.0;
+                self.catch(slot, Catching::Burn, from, now + ms);
+            }
             b.inside += dt;
             b.after = 0.0;
             let more = js::min(fire.after.hits, 1.0 + (b.inside / fire.after.per).floor());
@@ -257,8 +267,14 @@ impl Game {
             p.last_attack_t = now;
             p.chill += dt;
             let left = ice.until - now;
-            if p.chill >= pool.solid_s && left > MELTING_MS {
-                self.freeze(slot, left, now);
+            let by = By {
+                owner: ice.owner,
+                team: ice.team,
+            };
+            let solid = p.chill >= pool.solid_s && left > MELTING_MS;
+            self.catch(slot, Catching::Cold, by, now + pool.bite_s * 1000.0);
+            if solid {
+                self.freeze_on(slot, by, left, now);
             }
         }
     }

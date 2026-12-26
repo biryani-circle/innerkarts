@@ -52,7 +52,7 @@ use innerkarts_sim::team::{PerTeam, Team};
 use serde_json::Value;
 
 use crate::json::Json;
-use crate::{FNV, Options, START, arr, digest_text, hash, obj};
+use crate::{FNV, Options, START, arr, digest_text, hash, next_tick, obj};
 
 /// One whole snapshot in this many, per socket: every eight seconds.
 const FULL_EVERY: u64 = 512;
@@ -218,7 +218,7 @@ impl Stage {
     }
 
     pub fn tick(&mut self) {
-        self.now += net().tick_ms;
+        self.now = next_tick(self.now);
         match self.rows.last_mut() {
             Some(Row::Tick(n)) => *n += 1,
             _ => self.rows.push(Row::Tick(1)),

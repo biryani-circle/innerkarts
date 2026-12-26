@@ -8,7 +8,7 @@
 //! `RED` and `BLUE` set each team's bot level, `ARENA` the arena, and `SEED` the dice and
 //! the clock: the same seed plays the same match every time. `RANDOMIZER=1` turns the
 //! Randomizer on, so every pickup is a mix, and `ITEMS` names the weapons the loot boxes
-//! hold, between commas. How long a tick took to work out goes to standard error, so the
+//! hold, between commas. `BOTS` is how many bots there are in all, eight if left out. How long a tick took to work out goes to standard error, so the
 //! report itself stays comparable.
 
 use std::env;
@@ -113,6 +113,7 @@ fn main() {
         match_seconds: 99999.0,
         always_run: true,
         random: env::var("RANDOMIZER").is_ok_and(|value| value == "1"),
+        bot_count: env::var("BOTS").ok().and_then(|n| n.parse().ok()),
         items: items(&env::var("ITEMS").unwrap_or_default()),
         bot_level: PerTeam {
             red: level("RED"),
@@ -128,6 +129,7 @@ fn main() {
         [(); 5].map(|()| Tally::default());
     let ticks = (seconds * f64::from(net().tick_hz)) as u64;
     let (mut spent, mut worst) = (0.0_f64, 0.0_f64);
+    let mut sent = 0;
     let began = Instant::now();
     for _ in 0..ticks {
         now += net().tick_ms;
@@ -137,6 +139,7 @@ fn main() {
         spent += took;
         worst = worst.max(took);
         for (_, frame) in game.drain_outbox() {
+            sent += frame.len();
             let Ok(frame) = serde_json::from_str::<Value>(&frame) else {
                 continue;
             };
@@ -159,7 +162,13 @@ fn main() {
     let lab = game.lab();
     let score = lab.score();
     let mixed = if lab.random() { ", Randomizer on" } else { "" };
-    println!("Simulated {seconds}s of 4v4 bots on {}{mixed}", arena.name);
+    let crew = lab.drivers().len();
+    println!(
+        "Simulated {seconds}s of {}v{} bots on {}{mixed}",
+        crew.div_ceil(2),
+        crew / 2,
+        arena.name
+    );
     println!(
         "Score {}",
         object([
@@ -192,5 +201,9 @@ fn main() {
         1000.0 * spent / ticks.max(1) as f64,
         1000.0 * worst,
         1000.0 * net().tick_ms,
+    );
+    eprintln!(
+        "One spectator was sent {:.0} KB a second.",
+        sent as f64 / seconds / 1000.0
     );
 }

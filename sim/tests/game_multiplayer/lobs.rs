@@ -2,7 +2,7 @@
 //! Lob Sentry and the Airstrike's warning: where a thrown thing ends up, and who it gets.
 //!
 //! Each test is the JavaScript test of the same name. Their clock is 30 ticks a second.
-//! Here every count of ticks is the same time at 128.
+//! Here every count of ticks is the same time at 60.
 
 use std::f64::consts::PI;
 
@@ -43,7 +43,7 @@ fn lay_bomb(d: &mut Duel, at: [f64; 3]) {
 }
 
 /// The JavaScript steps each ball 1/30 s at a time, at most 150 times. The server here
-/// steps them 1/128 s at a time, so the test does both, for the same five seconds.
+/// steps them 1/60 s at a time, so the test does both, for the same five seconds.
 #[test]
 fn a_lob_sentry_never_ends_up_inside_a_wall_or_hanging_on_one_and_settles_on_low_ledges() {
     in_each_arena(|arena| {

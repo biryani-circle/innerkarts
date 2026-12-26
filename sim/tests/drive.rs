@@ -121,7 +121,7 @@ fn drives_stay_with_the_javascript() {
     in_each_arena("drive", |arena, golden| {
         for drive in golden.cases() {
             let (steps, gap) = follow(arena, golden, drive);
-            assert!(steps >= 256, "{drive}: at least two seconds");
+            assert!(steps >= 2 * net().tick_hz, "{drive}: at least two seconds");
             println!(
                 "  {:<11}{drive:<26}{steps:>5}  {:>10.1e}  {:>10.1e}  {:>10.1e}",
                 arena.name, gap.position, gap.heading, gap.any

@@ -374,7 +374,7 @@ impl Game {
         }
     }
 
-    /// One step of the match: `step`. Sends a snapshot on every second tick.
+    /// One step of the match: `step`. Sends a snapshot on every [`Net::snapshot_every`](crate::net::Net::snapshot_every)th tick.
     pub fn tick(&mut self, now_ms: f64) {
         let now = now_ms;
         let dt = self.advance_clock(now);

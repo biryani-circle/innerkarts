@@ -17,15 +17,9 @@ import { ARENA } from '../shared/map.js';
 import { digest } from '../tools/export/digest.mjs';
 import { startRustServer, connect, ROOT } from './support/rust-server.js';
 
-const EPOCH = 1_700_000_000_000; // MANUAL_EPOCH_MS in server/src/clock.rs
-const RECORDED_AT = 1e9; // where a recording's clock starts
-
-// Are two messages the same? Both come from the same Rust, so they are the same to the last
-// digit and to the order of their keys. Only the clocks start elsewhere: a number as large
-// as the start of the recording's clock is a time (when a snapshot was taken, when a fire
-// burns out), and nothing else in a message is nearly that large.
+// Are two messages the same? Both come from the same Rust and the same clock, so they are the same to the last
+// digit and to the order of their keys.
 function same(got, want, where = '') {
-  if (typeof want === 'number' && want >= RECORDED_AT) return assert.equal(got - EPOCH, want - RECORDED_AT, `${where}: a time`);
   if (want === null || typeof want !== 'object') return assert.equal(got, want, where);
   assert.equal(Array.isArray(got), Array.isArray(want), where);
   assert.deepEqual(Object.keys(got), Object.keys(want), where);

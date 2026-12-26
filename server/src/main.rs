@@ -13,7 +13,7 @@
 //!   between a match and a socket.
 //! * [`lan`] finds the address to print for other devices.
 //!
-//! Everything runs on one thread. A match is a few microseconds of arithmetic 128 times
+//! Everything runs on one thread. A match is a few microseconds of arithmetic 60 times
 //! a second, and the machine this is meant for has one small core to give. One thread
 //! also means no locks: whatever touches a match does so from the engine's task. Reading
 //! files is the one slow thing, and it is sent to Tokio's blocking threads.

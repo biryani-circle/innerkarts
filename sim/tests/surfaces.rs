@@ -107,17 +107,17 @@ fn karts_slide_off_edges_alike() {
 #[test]
 fn karts_are_pushed_out_of_walls_alike() {
     in_each_arena(|arena, golden| {
-        type Call = (f64, f64, f64, f64, f64, f64, f64, bool, Num, f64);
+        type Call = (f64, f64, f64, f64, f64, f64, f64, bool, Num);
         golden.replay(
             "separateKart",
-            |(x, y, z, yaw, vx, vz, speed, slide, limit, pushed): Call| {
+            |(x, y, z, yaw, vx, vz, speed, slide, limit): Call| {
                 let mut k = Kart {
                     vx,
                     vz,
                     speed,
                     ..Kart::new(x, y, z, yaw)
                 };
-                arena.surfaces.separate_kart(&mut k, slide, limit.0, pushed);
+                arena.surfaces.separate_kart(&mut k, slide, limit.0);
                 (k.x != x || k.z != z).then_some([k.x, k.z, k.vx, k.vz, k.speed].map(Num))
             },
         );

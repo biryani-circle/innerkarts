@@ -177,10 +177,12 @@ const LOB_CLEAR = 7.1;
 export const lobRange = (power) => LOB_NEAR + (LOB_FAR - LOB_NEAR) * power;
 // The first ball of a cannon volley goes to the aimed range and the others walk back in from there,
 // so the outer ones also land first. i is the ball in firing order. No ball lands closer than
-// VOLLEY_NEAR. The furthest throw is the same as the other lobs'.
+// VOLLEY_NEAR. The furthest throw is the same as the other lobs'. The further the throw, the further
+// apart they land: at full range there is a small gap between their blasts.
 const VOLLEY_BALLS = 4, VOLLEY_NEAR = 14.927;
 export function volleyPower(power, i) {
-  const near = VOLLEY_NEAR, far = near + (LOB_FAR - near) * power, step = 2.5 + 0.055 * far;
+  const near = VOLLEY_NEAR, far = near + (LOB_FAR - near) * power;
+  const step = Math.min(3.5 + 0.14 * far, Math.max(3.5, (far - near) / (VOLLEY_BALLS - 1)));
   return (Math.max(near, far - step * (VOLLEY_BALLS - 1)) + step * (VOLLEY_BALLS - 1 - i) - LOB_NEAR) / (LOB_FAR - LOB_NEAR);
 }
 export const lobTime = (power, weapon) => (0.35 + 0.78 * power) * (weapon === 'sticky' ? STICKY_TIME : 1);
@@ -243,9 +245,9 @@ export function shotLaunch(k, kind) {
     return { ...from, vx: d.x * speed, vy: d.y * speed, vz: d.z * speed };
   };
   if (kind === 'heavy') return [at(2.4, 0, 0, 1)];
-  if (kind === 'rocket') return [-1.4, 0, 1.4].map((side) => at(2.2, side, side * 0.016, 0.9)); // drift apart
-  if (kind === 'frost') return [-0.07, 0, 0.07].map((a) => at(2.2, 0, a, 0.9));
-  return [-0.55, 0, 0.55].map((side) => at(2, side, side * 0.025, 0.9)); // bullet
+  if (kind === 'rocket') return [-1.4, 0, 1.4].map((side) => at(2.2, side, side * 0.03, 0.9)); // drift apart
+  if (kind === 'frost') return [-0.105, 0, 0.105].map((a) => at(2.2, 0, a, 0.9));
+  return [-0.55, 0, 0.55].map((side) => at(2, side, side * 0.05, 0.9)); // bullet
 }
 
 export function advanceProjectile(s, gravity, dt) {
@@ -428,7 +430,7 @@ export function punchHits(k, e, from = NOSE, to = GLOVE_FAR) {
 export const SEQ = {
   burstGap: 200,
   minigunStartup: 150,
-  mineGap: 200,
+  mineGap: 300,
   orbitMs: WEAPONS.orbit.count * 1000,
   orbitBalls: 5,
   orbitRadius: 2.7,

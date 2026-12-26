@@ -32,7 +32,7 @@ So the old server plays by the rules as they are here now: its bots read the map
 weapons and the physics from `shared/` like everything else.
 
 That server ticks 30 times a second and has its own messages, where the Rust one ticks
-128 times. For the bots that does not matter: a brain is told the time and how much of it
+60 times. For the bots that does not matter: a brain is told the time and how much of it
 has passed, and `brains` is replayed at the rate it was recorded at. Whole games cannot be
 compared across that difference, which is why the match transcripts are no longer recorded
 here (see below).

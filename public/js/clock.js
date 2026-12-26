@@ -18,7 +18,7 @@ export class ServerClock {
   // st: the server's time when it sent this update
   arrived(now, st) {
     // The same updates twice: in the order they came, to drop the old ones, and by how far the
-    // server's clock seemed ahead, kept sorted so nothing has to be sorted 64 times a second
+    // server's clock seemed ahead, kept sorted so nothing has to be sorted 60 times a second
     const list = this.arrivals, sorted = this.sorted, off = st - now;
     list.push([now, off]);
     sorted.splice(place(sorted, off), 0, off);

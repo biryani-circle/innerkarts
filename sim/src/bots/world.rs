@@ -245,8 +245,8 @@ pub enum Act {
     Press,
     /// `game.release(p)`: let go of a throw that is charging.
     Release,
-    /// `game.kill(p, null, 'reset')`: the kart is hopelessly wedged, so start over from a
-    /// spawn, as a human would with R.
+    /// The kart has not got anywhere for a long time. The Node server put it back at a
+    /// spawn. Here the game answers with [`super::Bots::work_free`] and it drives on.
     GiveUp,
 }
 

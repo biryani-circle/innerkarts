@@ -56,7 +56,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The clock of a recording starts here.
-const START: f64 = 1e9;
+const START: f64 = 1_700_000_000_000.0; // `MANUAL_EPOCH_MS` of server/src/clock.rs
+
+/// When the tick after this one is: in whole milliseconds, as the server's clocks count.
+fn next_tick(now: f64) -> f64 {
+    let ticks = ((now - START) / net().tick_ms).round() + 1.0;
+    START + (ticks * net().tick_ms).round()
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -284,7 +290,7 @@ impl Replay {
 
     fn tick(&mut self, count: u64) {
         for _ in 0..count {
-            self.now += net().tick_ms;
+            self.now = next_tick(self.now);
             self.ticks += 1;
             self.game.tick(self.now);
         }

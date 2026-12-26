@@ -230,7 +230,7 @@ mod tests {
                 level: Level::Hard,
                 pickups: Pickups::All,
                 items: None,
-                bots: 30,
+                bots: 100,
                 captures: 5,
                 minutes: 4,
                 styles: None,

@@ -65,8 +65,7 @@ test('W builds speed progressively from rest', () => {
     stepKart(k, { throttle: 1, steer: 0 }, STEP);
     if (i === stepsIn(0.5)) assert.ok(-k.vz > 4 && -k.vz < 6.5);
   }
-  // 0.16 less than with 60 steps a second: shorter steps run less far ahead of the smooth curve
-  assert.ok(Math.abs(start - k.z - 10.09) < 0.05);
+  assert.ok(Math.abs(start - k.z - 10.25) < 0.05);
   assert.ok(k.speed > 20 && k.speed < 22);
   assert.ok(-k.vz > 17 && -k.vz < 19);
 });
@@ -192,8 +191,6 @@ test('karts tilt with a ramp whichever way they face, and lean out over an edge'
   assert.ok(Math.abs(groundTilt(ax, apron.top, az - 0.5, Math.PI / 2).roll) > 0.15 && Math.abs(lean.pitch) > 0.15, 'leans over the edge');
 });
 
-// The tests below that step at a plain 1 / 60 are upstream's, with the numbers their server gives. At this
-// game's 128 steps a kart rides a little higher up a wall and flies a little longer off an edge.
 test('a hard hit carries a kart a little way up the wall, then it drops and rolls back', { skip: ARENA !== 'stormspire' }, () => {
   // The high wall at x = 103
   const hit = (v, yaw = Math.PI / 2, throttle = 0) => {

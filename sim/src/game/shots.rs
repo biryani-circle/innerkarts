@@ -422,7 +422,12 @@ impl Game {
                 if let Some(target) = target {
                     self.damage(target, spec.blast.dmg, shot.owner, shot.how, now);
                     if let Some(ms) = spec.freeze.filter(|ms| *ms != 0.0) {
-                        self.freeze(target, ms, now);
+                        // A Snow Sentry's, and those only come out of a mix.
+                        if shot.free {
+                            self.freeze_on(target, shot.by(), ms, now);
+                        } else {
+                            self.freeze(target, ms, now);
+                        }
                     }
                 }
             }

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use crate::js;
 use crate::kart::Kart;
+use crate::physics::Input;
 use crate::rng::Rng;
 use crate::team::Team;
 
@@ -153,6 +154,9 @@ pub struct Brain {
     /// Seconds spent pushing without moving, and seconds of backing out left.
     pub(super) stuck_for: f64,
     pub(super) reverse_for: f64,
+    /// Seconds left of working itself free, and how. See [`super::Bots::work_free`].
+    pub(super) escape_for: f64,
+    pub(super) escape: Input,
     pub(super) patrol: Option<Point>,
     /// When to pick the next patrol point: `patrolT`.
     pub(super) patrol_until: f64,
@@ -218,6 +222,8 @@ impl Brain {
             corner_slow: false,
             stuck_for: 0.0,
             reverse_for: 0.0,
+            escape_for: 0.0,
+            escape: Input::STILL,
             patrol: None,
             patrol_until: 0.0,
             spot: None,
@@ -256,6 +262,7 @@ impl Brain {
         self.corner_slow = false;
         self.stuck_for = 0.0;
         self.reverse_for = 0.0;
+        self.escape_for = 0.0;
         self.patrol = None;
         self.patrol_until = 0.0;
         self.spot = None;
@@ -491,7 +498,7 @@ impl Brain {
             return Thought::drive(0.4, 0.0);
         };
 
-        // Hopelessly wedged: respawn, as a human would with R.
+        // It has not got anywhere for a long time, and says so.
         if self.wedged(scene) {
             self.moved = None;
             return Thought {

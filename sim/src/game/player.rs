@@ -109,8 +109,6 @@ pub(super) struct Glove {
     pub at: f64,
     /// The flight everyone it hits is sent on, by its number in [`super::Game`].
     pub flight: u32,
-    /// What a mix does to everyone it hits.
-    pub mix: Option<MixPunch>,
 }
 
 /// One punch and everyone it has thrown: the `flight` object that the JavaScript shares
@@ -124,6 +122,8 @@ pub(super) struct Punched {
     pub by: u32,
     /// Their side.
     pub team: Team,
+    /// What a mix does to everyone it throws, directly or not.
+    pub mix: Option<MixPunch>,
     /// The ids of the drivers it has thrown. One punch throws nobody twice.
     pub hit: Vec<u32>,
 }
@@ -152,7 +152,12 @@ pub(super) struct By {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Marked {
     /// An airstrike goes off where the flight ends.
-    Strike(By),
+    Strike {
+        /// Whose it is.
+        by: By,
+        /// The last ground it flew over, for a kart that ends up in the void.
+        ground: [f64; 3],
+    },
     /// It drops the puncher's mines as it flies.
     Mines {
         /// Mines it can still drop.
@@ -162,6 +167,33 @@ pub(super) enum Marked {
         /// Where it was when it dropped the last one.
         at: [f64; 3],
     },
+}
+
+/// What a mix did to a kart and it now gives to every teammate it touches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Catching {
+    /// It is alight.
+    Burn,
+    /// It is frozen solid.
+    Freeze,
+    /// It has frostbite.
+    Cold,
+    /// An airstrike was called on it.
+    Strike,
+}
+
+/// The effect of a mix on its way from kart to kart.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Spread {
+    /// What it does.
+    pub fx: Catching,
+    /// Whose weapon it was.
+    pub by: By,
+    /// It is handed on until then.
+    pub until: f64,
+    /// The ids of the drivers it came past on its way here, and has gone to from here.
+    /// Nobody catches the same thing from them twice.
+    pub met: Vec<u32>,
 }
 
 /// How a kart burns: `p.burn`. It is made with the first tick of a match that has the
@@ -332,6 +364,8 @@ pub(super) struct Player {
     pub combo: u32,
     /// What a mixed punch left on it.
     pub marked: Option<Marked>,
+    /// What it gives to teammates it touches.
+    pub spread: Option<Spread>,
     /// How it burns.
     pub burn: Option<Burn>,
     /// Seconds spent in a pool of ice in one go.
@@ -438,6 +472,7 @@ impl Player {
             },
             combo: 0,
             marked: None,
+            spread: None,
             burn: None,
             chill: 0.0,
             rayed: 0.0,

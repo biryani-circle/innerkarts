@@ -9,14 +9,15 @@ use std::f64::consts::PI;
 
 use super::Game;
 use super::events::{Cause, Event};
-use super::player::{By, Punched};
+use super::player::{By, Catching, Punched, Spread};
 use super::shots::Shot;
 use super::sight::los;
 use super::traps::{StrikeCall, StrikeOver};
 use crate::js;
-use crate::mixes::{Hit, Mix, MixGun, mixes};
+use crate::mixes::{Hit, Mix, MixGun, MixPunch, mixes};
 use crate::rules::{ProjKind, rules};
-use crate::weapons::{Flight, Vec3, orbit_ball};
+use crate::surfaces::{Pose, bodies_touch};
+use crate::weapons::{Flight, Vec3, fire_radius, orbit_ball};
 
 /// The golden angle, near enough: each mine of a scattered handful lies this much further
 /// round the circle than the one before.
@@ -80,7 +81,7 @@ impl Game {
             Hit::Sentries => {
                 for i in 0..3 {
                     let a = f64::from(i) * PI * 2.0 / 3.0;
-                    let (sx, sz) = (x + js::cos(a) * 4.0, z + js::sin(a) * 4.0);
+                    let (sx, sz) = (x + js::cos(a) * 6.0, z + js::sin(a) * 6.0);
                     let open = los(self.arena, [x, y + 0.5, z], [sx, y + 0.5, sz]);
                     let (sx, sz) = if open { (sx, sz) } else { (x, z) };
                     let ball = Vec3 { x: sx, y, z: sz };
@@ -98,6 +99,18 @@ impl Game {
                         self.loose_mine([mx, y, mz], by, now);
                     }
                 }
+            }
+            // A kart that is hit burns, and so does the ground it is heading for.
+            Hit::Fire if how.target.is_some() => {
+                let Some(e) = how.target else {
+                    return;
+                };
+                let ball = &mix.fireball;
+                let spot = self.ground_ahead(e, ball.size, ball.ahead, ball.lead);
+                let (size, ms) = (Some(ball.size), Some(ball.ms));
+                self.ignite(spot, by, size, ms, false, now);
+                self.set_alight(e, by, now);
+                self.damage(e, ball.dmg, owner, Cause::Molotov, now);
             }
             Hit::Fire => {
                 let small = &mix.small_fire;
@@ -117,13 +130,13 @@ impl Game {
                 let frost = weapons.projectile(ProjKind::Frost).freeze;
                 for e in self.foes_within(at, by, how.target, mix.freeze_burst.radius, now) {
                     self.damage(e, mix.freeze_burst.dmg, owner, Cause::Frost, now);
-                    self.freeze(e, frost.unwrap_or(f64::NAN), now);
+                    self.freeze_on(e, by, frost.unwrap_or(f64::NAN), now);
                 }
             }
             Hit::Punch => {
                 let burst = &mix.punch_burst;
                 let bullet = how.kind == Some(ProjKind::Bullet);
-                let flight = self.new_flight(by);
+                let flight = self.new_flight(by, None);
                 if !bullet {
                     self.events.push(Event::Explode {
                         at,
@@ -162,7 +175,7 @@ impl Game {
             Hit::Scatter => {
                 for i in 0..5 {
                     let a = f64::from(i) * PI * 0.4 + self.rng.random();
-                    let v = 9.0 + self.rng.random() * 6.0;
+                    let v = 13.0 + self.rng.random() * 8.0;
                     let flight = Flight {
                         x,
                         y: y + 0.6,
@@ -202,14 +215,161 @@ impl Game {
             .collect()
     }
 
-    /// A new punch that nobody has been thrown by yet, and its number.
-    pub(super) fn new_flight(&mut self, by: By) -> u32 {
+    /// The ground in front of the kart in slot `e` for a fire of this size: its edge is
+    /// `ahead` from the kart and `lead` seconds of driving further. Closer when a wall or a
+    /// drop is in between, and the kart's own spot when there is nothing but that.
+    fn ground_ahead(&self, e: usize, size: f64, ahead: f64, lead: f64) -> [f64; 3] {
+        let k = &self.players[e].kart;
+        let speed = js::hypot(k.vx, k.vz);
+        let (fx, fz) = if speed > 4.0 {
+            (k.vx / speed, k.vz / speed)
+        } else {
+            (js::sin(k.yaw), js::cos(k.yaw))
+        };
+        let pool = crate::weapons::FirePool {
+            x: k.x,
+            y: k.y,
+            z: k.z,
+            size,
+        };
+        let far = fire_radius(&pool) + ahead + speed * lead;
+        for share in [1.0, 0.75, 0.5, 0.25] {
+            let (x, z) = (k.x + fx * far * share, k.z + fz * far * share);
+            let y = self.arena.surfaces.ground_at(x, z, k.y + 2.5);
+            let level = (y - k.y).abs() < 3.0;
+            if level && los(self.arena, [k.x, k.y + 0.9, k.z], [x, y + 0.9, z]) {
+                return [x, y, z];
+            }
+        }
+        [k.x, k.y, k.z]
+    }
+
+    // ---------- from kart to kart ----------
+
+    /// The kart in slot `e` starts to give what a mix did to it to teammates it touches.
+    /// More of the same from the same driver only makes that last longer.
+    pub(super) fn catch(&mut self, e: usize, fx: Catching, by: By, until: f64) {
+        let t = &mut self.players[e];
+        match &mut t.spread {
+            Some(had) if had.fx == fx && had.by == by => had.until = js::max(had.until, until),
+            // Ice is not undone by the frostbite that comes with it.
+            Some(had) if had.fx == Catching::Freeze && fx == Catching::Cold => {}
+            spread => {
+                *spread = Some(Spread {
+                    fx,
+                    by,
+                    until,
+                    met: vec![t.id],
+                });
+            }
+        }
+    }
+
+    /// A mix freezes a kart, and whoever it touches while it is ice.
+    pub(super) fn freeze_on(&mut self, e: usize, by: By, ms: f64, now: f64) {
+        self.freeze(e, ms, now);
+        let t = &self.players[e];
+        if t.alive && t.frozen_until > now {
+            let until = t.frozen_until;
+            self.catch(e, Catching::Freeze, by, until);
+        }
+    }
+
+    /// A kart burns for as long as someone who just got out of a fire, and sets its
+    /// teammates alight.
+    pub(super) fn set_alight(&mut self, e: usize, by: By, now: f64) {
+        let after = &rules().weapons.fire.after;
+        let t = &mut self.players[e];
+        if !t.alive || js::max(t.shield_until, t.away_until) > now {
+            return;
+        }
+        // Made with the first tick.
+        let Some(burn) = &mut t.burn else {
+            return;
+        };
+        // Written as the JavaScript's `!(b.left > 0)`.
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        if !(burn.left > 0.0) {
+            burn.after = 0.0;
+            burn.next = now + after.gap * 1000.0;
+        }
+        burn.left = after.hits;
+        burn.owner = by.owner;
+        self.catch(e, Catching::Burn, by, now + after.hits * after.gap * 1000.0);
+    }
+
+    /// Every kart that a mix has hit hands that on to the teammates it touches, who hand
+    /// it on in turn. Nobody gets the same one twice.
+    pub(super) fn update_spreads(&mut self, now: f64) {
+        for s in 0..self.players.len() {
+            let p = &mut self.players[s];
+            let Some(mut spread) = p.spread.take() else {
+                continue;
+            };
+            if !p.alive || now >= spread.until {
+                continue;
+            }
+            for e in 0..self.players.len() {
+                let (from, to) = (&self.players[s], &self.players[e]);
+                let safe = js::max(to.shield_until, to.away_until) > now;
+                if !to.alive || to.team != from.team || safe || spread.met.contains(&to.id) {
+                    continue;
+                }
+                let has = to.spread.as_ref().is_some_and(|had| had.fx == spread.fx);
+                let apart = (to.kart.y - from.kart.y).abs() > 1.6;
+                let (a, b) = (Pose::from(&from.kart), Pose::from(&to.kart));
+                if has || apart || !bodies_touch(a, b, 0.3) {
+                    continue;
+                }
+                let (id, by) = (to.id, spread.by);
+                let at = [to.kart.x, to.kart.y + 0.6, to.kart.z];
+                spread.met.push(id);
+                match spread.fx {
+                    Catching::Burn => self.set_alight(e, by, now),
+                    Catching::Freeze => {
+                        let frost = rules().weapons.projectile(ProjKind::Frost).freeze;
+                        self.freeze_on(e, by, frost.unwrap_or(f64::NAN), now);
+                    }
+                    Catching::Cold => self.chill(e, by, mixes().freeze_ray.bite_s, now),
+                    Catching::Strike => {
+                        self.catch(e, Catching::Strike, by, now + mixes().chain.strike_ms);
+                        self.unleash(Hit::Strike, at, by, Unleashed::default(), now);
+                    }
+                }
+                if let Some(next) = &mut self.players[e].spread {
+                    if next.fx == spread.fx {
+                        next.met.clone_from(&spread.met);
+                    }
+                }
+            }
+            self.players[s].spread = Some(spread);
+        }
+    }
+
+    /// Frostbite for `bite_s` seconds, which whoever the kart touches catches too.
+    fn chill(&mut self, e: usize, by: By, bite_s: f64, now: f64) {
+        let t = &mut self.players[e];
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        if !(t.kart.cold_t > 0.0) {
+            self.events.push(Event::Cold {
+                victim: t.id,
+                ray: true,
+            });
+        }
+        t.kart.cold_t = js::max(t.kart.cold_t, bite_s);
+        self.catch(e, Catching::Cold, by, now + bite_s * 1000.0);
+    }
+
+    /// A new punch that nobody has been thrown by yet, and its number. `mix` is what it does
+    /// to everyone it throws.
+    pub(super) fn new_flight(&mut self, by: By, mix: Option<MixPunch>) -> u32 {
         let id = self.next_flight;
         self.next_flight = id.wrapping_add(1);
         self.flights.push(Punched {
             id,
             by: by.owner,
             team: by.team,
+            mix,
             hit: Vec::new(),
         });
         id
@@ -270,35 +430,21 @@ impl Game {
     /// slot of the gunner and `e` the slot of whoever they hit.
     pub(super) fn sear(&mut self, by: usize, e: usize, mix: &Mix, rounds: f64, now: f64) {
         let weapons = &rules().weapons;
-        let gunner = self.players[by].id;
-        let t = &mut self.players[e];
+        let gunner = By {
+            owner: self.players[by].id,
+            team: self.players[by].team,
+        };
+        let t = &self.players[e];
         if !t.alive || js::max(t.shield_until, t.away_until) > now {
             return;
         }
         if mix.gun == Some(MixGun::Burn) {
-            // Made with the first tick.
-            let Some(burn) = &mut t.burn else {
-                return;
-            };
-            // Written as the JavaScript's `!(b.left > 0)`.
-            #[allow(clippy::neg_cmp_op_on_partial_ord)]
-            if !(burn.left > 0.0) {
-                burn.after = 0.0;
-                burn.next = now + weapons.fire.after.gap * 1000.0;
-            }
-            burn.left = weapons.fire.after.hits;
-            burn.owner = gunner;
+            self.set_alight(e, gunner, now);
             return;
         }
         let ray = &mixes().freeze_ray;
-        #[allow(clippy::neg_cmp_op_on_partial_ord)]
-        if !(t.kart.cold_t > 0.0) {
-            self.events.push(Event::Cold {
-                victim: t.id,
-                ray: true,
-            });
-        }
-        t.kart.cold_t = js::max(t.kart.cold_t, ray.bite_s);
+        self.chill(e, gunner, ray.bite_s, now);
+        let t = &mut self.players[e];
         if t.frozen_until > now {
             return;
         }
@@ -312,7 +458,7 @@ impl Game {
         if t.rayed >= ray.solid_s {
             t.rayed = 0.0;
             let frost = weapons.projectile(ProjKind::Frost).freeze;
-            self.freeze(e, frost.unwrap_or(f64::NAN), now);
+            self.freeze_on(e, gunner, frost.unwrap_or(f64::NAN), now);
         }
     }
 
@@ -365,6 +511,9 @@ impl Game {
         match spiky.met.iter_mut().find(|(id, _)| *id == enemy) {
             Some(entry) => entry.1 = now + MET_MS,
             None => spiky.met.push((enemy, now + MET_MS)),
+        }
+        if touch == Hit::Strike {
+            self.catch(e, Catching::Strike, by, now + mixes().chain.strike_ms);
         }
         self.unleash(touch, at, by, how, now);
     }

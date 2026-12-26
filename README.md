@@ -64,7 +64,7 @@ Every loot box gives you a weapon that does something else than usual. Each weap
 |---|---|
 | Nuke | **Airstrike Nuke**: calls five airstrikes where it hits<br>**Grenuke Burst**: throws out five Lob-Grenukes |
 | Rockets | **Freeze Rockets**: freeze everyone near the hit<br>**Fire Rockets**: set the ground on fire |
-| Snowball Blaster | **Fireball Blaster**: set the ground on fire |
+| Snowball Blaster | **Fireball Blaster**: burn karts and the ground ahead of them |
 | Bullets | **Flying Punches**: nine boxing gloves · steer the burst<br>**Freeze Bullets**: freeze everyone near the hit |
 | Machine Gun | **Flamethrower**: auto-targets · sets karts on fire<br>**Freeze Ray**: auto-targets · frostbite, then ice |
 | Mines | **Lob-Grenuke Mines**: drop behind you<br>**Loot Box Mines**: drop fake loot boxes behind you |
@@ -77,9 +77,13 @@ Every loot box gives you a weapon that does something else than usual. Each weap
 | Airstrike | **Nuke Strike**: ten nukes fall from the sky<br>**Firestorm**: fire falls from the sky |
 | Sonic Slash | **Triple Slash**: three slashes, one after another |
 | Molotov | **Frost Molotov**: frostbite · then frozen solid<br>**Bottle of Mines**: scatters seven mines |
-| Power Punch | **Mine Punch**: they drop your mines as they fly<br>**Airstrike Punch**: rockets fall where they come to rest |
+| Power Punch | **Mine Punch**: everyone they knock into drops your mines too<br>**Airstrike Punch**: rockets fall on everyone it sends flying |
 
-Going into the ice of a Frost Molotov gives you frostbite: your kart turns blue and drives at about half speed until three seconds after you are out. Stay for 0.6 seconds and you are frozen solid until the ice is gone, 4.5 seconds after it landed. The Freeze Ray does the same after 0.8 seconds of hits, for two seconds. The Flamethrower deals 60% of the Machine Gun's damage and keeps its target burning, the Freeze Ray deals 40%. Airstrikes and fires from mixes are smaller than the real ones, except the Airstrike's own. The mixes are in `shared/mixes.js`.
+Going into the ice of a Frost Molotov gives you frostbite: your kart turns blue and drives at about half speed until three seconds after you are out. Stay for 0.6 seconds and you are frozen solid until the ice is gone, 4.5 seconds after it landed. The Freeze Ray does the same after 0.8 seconds of hits, for two seconds. The Flamethrower deals 60% of the Machine Gun's damage and keeps its target burning, the Freeze Ray deals 40%. A fireball takes 45 health at once and lights the ground just ahead of the kart it hits, so whoever drives on goes through it.
+
+**Effects of a mix jump over.** A kart that is burning, frozen, frostbitten or marked for rockets by a mix passes it on to every teammate it touches, and they pass it on in turn. With a mixed Power Punch, everyone the punched kart knocks away drops mines or gets rockets too, and so does whoever they knock away.
+
+The Airstrike Cannon walks four small airstrikes out along the line you aim, 16 units apart. Airstrikes and fires from mixes are smaller than the real ones, except the Airstrike's own. The mixes are in `shared/mixes.js`.
 
 ## How to score
 
@@ -168,10 +172,10 @@ These are the current Inner Karts settings against a kart with **100 HP**. The f
 | Snowball Blaster | `frost` | Three shots, 7 damage each, reaching about 61 units. Freezes for two seconds, and more hits do not make it longer. Cracks spread through the ice until it breaks open and lets the kart go. Touch a frozen opponent before that to shatter them. Also knocks an active Spiky-Go-Round off. |
 | Bullets | `burst` | Nine groups of three, 13 damage per bullet. Three full groups kill. Steer between groups. |
 | Machine Gun | `minigun` | Tracks the nearest visible enemy within 33.6 units. Uses 175 rounds at 50 per second, whether or not there is anyone to hit. With no enemy in range and in view, the barrels only spin. Deals about 48 damage per second, so it kills in 2.1 seconds. |
-| Mines | `mine` | Drops three mines 0.2 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
+| Mines | `mine` | Drops three mines 0.3 seconds apart. One armed mine kills on contact. Friendly mines are green and do not blink. |
 | Spiky-Go-Round | `orbit` | Five rotating spikes kill on contact for five seconds. Adds 50% speed and acceleration, with bands of wind streaming off the back of the kart, and gives you up to two thirds of a second in the air off the top of ramps and onto slopes down, and reduces nonlethal base damage by 10%. |
 | Lob-Grenuke | `sticky` | A proximity mine. Sticks to whatever it hits, ground or wall, and stays silent for 3 seconds. Then it ticks for 2.5 more and goes off by itself. A direct hit, or landing with a kart inside its lethal core, explodes at once and kills. An enemy who comes inside its lethal core, 2.71 units from their bodywork, sets it off and dies at once. One in the circle around that, where it still costs half their health or more, makes it beep, and it goes off 0.15 seconds later, so they usually get across hurt. Further out nobody sets it off. Both are spheres around it, measured to the nearest part of the kart, so on a wall it also catches karts above and below. It reaches around the edge of a platform, but not through walls and floors. Its [blast](#blasts) is 74% as wide as the Nuke's. |
-| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk back in, the first landing at the aimed range and the last closest to you. They rise 20% higher than other lobs, which helps against karts on higher ground. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 0.7 seconds for maximum range, then release. Steer through the volley to spread the impacts. |
+| Cannonballs | `cannon` | Four balls fire 0.15 seconds apart and walk back in, the first landing at the aimed range and the last closest to you. They rise 20% higher than other lobs, which helps against karts on higher ground. One direct hit kills. [Blasts](#blasts) from one volley do not add up: each kart takes the strongest. Tap for a close shot or hold up to 0.7 seconds for maximum range, then release. The further you throw, the further apart they land: about 17 units at full range. Steer through the volley to spread them sideways too. |
 | Invincibility | `shield` | For five seconds, adds 46% speed and acceleration, blocks damage and knockback and kills opponents on contact. Spawn protection only blocks incoming hits. |
 | Fake Loot Box | `decoy` | Drops a box behind you that wrecks any enemy who drives into it. Look for the skull in place of the question mark. Your own team's boxes are green. |
 | Lob Sentry | `sentry` | Throw a ball that unfolds into a hovering gun. It settles on ground and on low ledges, bounces off walls, and unfolds where the gun has room. For ten seconds it tracks the nearest visible enemy with 5% less damage and slightly less range than the Machine Gun. Friendly sentries are green, enemy ones red. |
@@ -249,7 +253,7 @@ PORT=8080 npm start
 
 ## Development
 
-The Rust server owns movement, collisions, weapons, and scoring. It runs the match 128 times per second and sends each browser 64 updates per second. The browser sends one drive command per step, predicts its own kart with the same step, and replays unacknowledged commands when an update arrives. The rates live in [shared/net.js](shared/net.js).
+The Rust server owns movement, collisions, weapons, and scoring. It runs the match 60 times per second and sends each browser an update after every step. The browser sends one drive command per step, predicts its own kart with the same step, and replays unacknowledged commands when an update arrives. The rates live in [shared/net.js](shared/net.js).
 
 The rules exist twice. The JavaScript in [shared/](shared/) is what the browser predicts with, and it is where every rule is written down. [sim/](sim/) is the same game in Rust, as a library with no network and no clock. [server/](server/) puts HTTP, WebSockets and the clock around it. The Rust side does not read `shared/*.js`: it embeds an export of the arenas and rule tables ([sim/data/](sim/data/)), and its tests replay recordings of what the JavaScript answers ([sim/tests/golden/](sim/tests/golden/)).
 
@@ -294,7 +298,7 @@ Rendering is capped at 1.5x pixel density. If frames run slow, the game lowers i
 | Location | What lives there |
 | --- | --- |
 | [public/js/](public/js/) | Three.js rendering, cameras, input prediction, HUD, and audio |
-| [server/](server/) | The Rust server around the game: HTTP, WebSockets, rooms, the 128-tick clock, and the `simtest` tool |
+| [server/](server/) | The Rust server around the game: HTTP, WebSockets, rooms, the 60-tick clock, and the `simtest` tool |
 | [sim/](sim/) | The game in Rust: match phases, flags, combat, bots, and the recordings its tests replay |
 | [shared/](shared/) | The rules in JavaScript: arena layouts, collision queries, kart physics, flag rules, item definitions, and network rates |
 | [tools/](tools/) | Exports the rules and recordings for `sim/`, and renders the pickup badges |

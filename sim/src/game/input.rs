@@ -220,14 +220,15 @@ impl Game {
         if playing {
             self.update_contacts(now);
             self.update_flights(now);
+            self.update_spreads(now);
         }
         self.bump_karts();
     }
 
     /// Karts that touch push each other apart: `collideAll`, as [`collide_all`] does it.
     ///
-    /// Each gives way to the others as they stood before anyone was moved. Karts of one
-    /// team bump into each other. So do enemies, unless one of them has spikes or a star
+    /// One after the other, each meets the others where they stand by then, with the speeds
+    /// everyone had before the first bump. Karts of one team bump into each other. So do enemies, unless one of them has spikes or a star
     /// and runs the other over instead.
     ///
     /// [`collide_all`]: crate::physics::collide_all
@@ -245,6 +246,9 @@ impl Game {
             };
             let others = stood.iter().enumerate().filter(bumps).map(|(_, o)| o.0);
             collide_karts(self.arena, &mut p.kart, others);
+            let k = &p.kart;
+            let place = &mut stood[i].0;
+            (place.x, place.y, place.z) = (k.x, k.y, k.z);
         }
         self.stood = stood;
     }

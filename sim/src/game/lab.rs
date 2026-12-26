@@ -620,6 +620,7 @@ impl Lab<'_> {
         let slot = self.slot(id);
         let p = &mut self.game.players[slot];
         (p.flight, p.glove, p.action, p.marked) = (None, None, None, None);
+        p.spread = None;
         (p.away_until, p.blade_until) = (0.0, 0.0);
         p.trail.clear();
     }
@@ -965,7 +966,9 @@ impl Lab<'_> {
     pub fn send_flying(&mut self, id: u32, yaw: f64, spin: f64, power: f64, by: u32, now: f64) {
         let slot = self.slot(id);
         let team = self.game.players[self.slot(by)].team;
-        let flight = self.game.new_flight(super::player::By { owner: by, team });
+        let flight = self
+            .game
+            .new_flight(super::player::By { owner: by, team }, None);
         self.game
             .send_flying(slot, yaw, spin, power, flight, now, 0.0);
     }

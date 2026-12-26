@@ -59,14 +59,14 @@ impl Clock {
     /// Milliseconds since the Unix epoch.
     ///
     /// Real time is given in whole milliseconds, like `Date.now()`, which is what the
-    /// JavaScript game was written and recorded against. Manual time is exact: a whole
-    /// number of ticks after its start.
+    /// JavaScript game was written and recorded against. So is manual time, however
+    /// many ticks have passed.
     pub fn now_ms(&self) -> f64 {
         match self {
             Clock::Real { epoch_ms, started } => {
                 (epoch_ms + started.elapsed().as_secs_f64() * 1000.0).floor()
             }
-            Clock::Manual { ticks } => MANUAL_EPOCH_MS + *ticks as f64 * net().tick_ms,
+            Clock::Manual { ticks } => MANUAL_EPOCH_MS + (*ticks as f64 * net().tick_ms).round(),
         }
     }
 
@@ -97,7 +97,7 @@ mod tests {
         let mut clock = Clock::manual();
         assert_eq!(clock.now_ms(), MANUAL_EPOCH_MS);
         assert_eq!(clock.now_ms(), MANUAL_EPOCH_MS);
-        for _ in 0..128 {
+        for _ in 0..net().tick_hz {
             clock.step();
         }
         assert_eq!(clock.now_ms(), MANUAL_EPOCH_MS + 1000.0);

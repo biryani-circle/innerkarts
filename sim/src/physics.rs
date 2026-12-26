@@ -102,9 +102,8 @@ const SWAY: f64 = 95.0;
 /// What makes it settle.
 const SWAY_DRAG: f64 = 12.0;
 
-/// How fast a kart is moved out of a wall after falling or turning into it, in units per
-/// second.
-const EASE: f64 = 12.0;
+/// The most a kart is moved out of a wall per step after falling or turning into it.
+const EASE: f64 = 0.2;
 
 /// How much of the full lift a punch straight up a ramp gets. See [`on_ramp`].
 const UPHILL: f64 = 0.4;
@@ -955,8 +954,6 @@ struct Moving<'a, 'b> {
     old_x: f64,
     /// See [`Moving::old_x`].
     old_z: f64,
-    /// What the motor held before this step.
-    speed_before: f64,
     /// It was frozen when the step began.
     frozen: bool,
     /// It was sliding from a punch when the step began.
@@ -992,14 +989,8 @@ fn travel(arena: &Arena, s: &mut Kart, m: &mut Moving, dt: f64) {
     let touch = m.sliding.then(|| ground.touch_point(s));
     let (vx, vz) = (s.vx, s.vz);
     let speed = or_one(js::hypot(vx, vz));
-    // What the motor added in this step.
-    let pushed = s.speed.abs() - m.speed_before;
-    let limit = if overlapping {
-        EASE * dt
-    } else {
-        f64::INFINITY
-    };
-    ground.separate_kart(s, true, limit, pushed);
+    let limit = if overlapping { EASE } else { f64::INFINITY };
+    ground.separate_kart(s, true, limit);
     if !m.frozen && !m.sliding && released(s.climb) && speed < BOOST_SPEED * 1.1 {
         hit_wall(arena, s, vx - s.vx, vz - s.vz, speed);
     }
@@ -1160,7 +1151,6 @@ pub fn step_kart(
         spiky,
         multiplier,
     } = run_timers(s, dt);
-    let speed_before = s.speed.abs();
     let sliding = s.slide_t > 0.0;
     if sliding {
         s.slide_t = js::max(0.0, s.slide_t - dt);
@@ -1209,7 +1199,6 @@ pub fn step_kart(
         nz,
         old_x: s.x,
         old_z: s.z,
-        speed_before,
         frozen,
         sliding,
         crashed,
@@ -1235,7 +1224,7 @@ pub fn step_kart(
 
     let landed = settle(arena, s, ledge, &moving, spiky, dt);
     if released(s.climb) && arena.surfaces.blocked(s.x, s.z, s.y, Some(s.yaw)) {
-        arena.surfaces.separate_kart(s, false, EASE * dt, 0.0);
+        arena.surfaces.separate_kart(s, false, EASE);
     }
     tilt_kart(arena, s, dt);
     ride_pad(arena, s).or(landed.then_some(KartEvent::Land))
@@ -1246,14 +1235,12 @@ pub fn ramming(k: &Kart) -> bool {
     k.orbit_t > 0.0 || k.star_t > 0.0
 }
 
-/// Pushes kart `s` out of the others, as they stood and moved before anyone was pushed.
+/// Pushes kart `s` out of the others.
 ///
 /// They weigh the same, so in a bump the speed between them is shared: whoever drives into
 /// someone shoves them away and is held back. That takes an impact: below `BUMP_SOFT` the
 /// other kart is just in the way, and only from `BUMP_FULL` on is the speed shared evenly.
-/// Each kart works out its own part, with the speeds from before the bump, and moves back
-/// by that part of what is missing between the two. The other kart's part is the rest, so the
-/// pair ends exactly apart whoever went first, and the order of the others means nothing.
+/// Each kart works out its own part, with the speeds from before the bump.
 ///
 /// The JavaScript is also handed lists that hold `s` itself and skips it. Here the others
 /// are places, not karts, so the caller leaves `s` out. It also counts a speed that is
@@ -1261,8 +1248,6 @@ pub fn ramming(k: &Kart) -> bool {
 pub fn collide_karts(arena: &Arena, s: &mut Kart, others: impl IntoIterator<Item = Stood>) {
     // Still a bump when the other kart already made room
     let near = BUMP_DISTANCE + 0.05;
-    let (vx, vz) = (s.vx, s.vz);
-    let (mut px, mut pz, mut sx, mut sz) = (0.0, 0.0, 0.0, 0.0);
     for o in others {
         if (s.y - o.y).abs() > 1.6 {
             continue;
@@ -1278,28 +1263,20 @@ pub fn collide_karts(arena: &Arena, s: &mut Kart, others: impl IntoIterator<Item
         let d = d2.sqrt();
         let (nx, nz) = (dx / d, dz / d);
         let (ovx, ovz) = (or_zero(o.vx), or_zero(o.vz));
-        let vn = (vx - ovx) * nx + (vz - ovz) * nz;
+        let vn = (s.vx - ovx) * nx + (s.vz - ovz) * nz;
         // How hard they meet, and s's part of it: whoever drives into the other takes what
         // is not passed on
         let force = clamp((-vn - BUMP_SOFT) / (BUMP_FULL - BUMP_SOFT), 0.0, 1.0);
-        let drives = -(vx * nx + vz * nz);
+        let drives = -(s.vx * nx + s.vz * nz);
         let driven = ovx * nx + ovz * nz;
         let part = if vn < 0.0 {
             0.5 + 0.5 * (1.0 - force) * clamp((drives - driven) / -vn, -1.0, 1.0)
         } else {
             0.5
         };
-        let push = js::max(0.0, BUMP_DISTANCE - d) * part;
-        px += nx * push;
-        pz += nz * push;
-        if vn < 0.0 {
-            let shove = -vn * (1.0 + BUMP_BOUNCE * force) * part;
-            sx += shove * nx;
-            sz += shove * nz;
-        }
-    }
-    if px != 0.0 || pz != 0.0 {
+        let push = js::max(0.0, BUMP_DISTANCE - d) * js::min(1.0, 2.0 * part);
         // Straight apart, or along a wall that is in the way
+        let (px, pz) = (nx * push, nz * push);
         for (tx, tz) in [(s.x + px, s.z + pz), (s.x + px, s.z), (s.x, s.z + pz)] {
             if arena.surfaces.blocked(tx, tz, s.y, Some(s.yaw)) {
                 continue;
@@ -1308,33 +1285,30 @@ pub fn collide_karts(arena: &Arena, s: &mut Kart, others: impl IntoIterator<Item
             s.z = tz;
             break;
         }
-    }
-    if sx != 0.0 || sz != 0.0 {
-        s.vx += sx;
-        s.vz += sz;
-        s.speed += sx * js::sin(s.yaw) + sz * js::cos(s.yaw);
+        if vn < 0.0 {
+            let shove = -vn * (1.0 + BUMP_BOUNCE * force) * part;
+            s.vx += shove * nx;
+            s.vz += shove * nz;
+            s.speed += shove * (nx * js::sin(s.yaw) + nz * js::cos(s.yaw));
+        }
     }
 }
 
-/// All karts at once, after each has made its step.
+/// All karts at once, one after the other, after each has made its step.
 ///
-/// Each gives way to the others as they stood and moved before anyone was pushed, so the
-/// outcome does not depend on the order of the karts, and a browser that only moves its own
-/// kart gets the same answer for it as the server.
-///
-/// `bumps(a, b)` says whether the karts at these two places in `karts` touch at all, and
-/// both ways must give the same answer. The JavaScript hands its predicate the karts
-/// themselves. The server's asks for their teams and whether either is [`ramming`], which
-/// nothing in here changes, so it can be answered from what was true before the call.
+/// Each meets the others where they stand by then, with the speeds everyone had before the
+/// first bump. `bumps(a, b)` says whether the karts at these two places in `karts` touch at
+/// all. The JavaScript hands its predicate the karts themselves. The server's asks for their
+/// teams and whether either is [`ramming`], which nothing in here changes, so it can be
+/// answered from what was true before the call.
 pub fn collide_all(arena: &Arena, karts: &mut [&mut Kart], bumps: impl Fn(usize, usize) -> bool) {
-    let stood: Vec<Stood> = karts.iter().map(|k| Stood::from(&**k)).collect();
+    let mut stood: Vec<Stood> = karts.iter().map(|k| Stood::from(&**k)).collect();
     for (i, s) in karts.iter_mut().enumerate() {
-        let others = stood
-            .iter()
-            .enumerate()
+        let others = (stood.iter().enumerate())
             .filter(|&(j, _)| j != i && bumps(i, j))
             .map(|(_, o)| *o);
         collide_karts(arena, s, others);
+        (stood[i].x, stood[i].y, stood[i].z) = (s.x, s.y, s.z);
     }
 }
 
@@ -1381,7 +1355,7 @@ mod tests {
             let mut kart = Kart::new(spawn.x, spawn.y, spawn.z, spawn.yaw);
             for _ in 0..64 {
                 assert_eq!(
-                    step_kart(arena, &mut kart, Input::STILL, 1.0 / 128.0, None),
+                    step_kart(arena, &mut kart, Input::STILL, 1.0 / 60.0, None),
                     None
                 );
             }
@@ -1391,7 +1365,7 @@ mod tests {
     }
 
     #[test]
-    fn karts_are_pushed_apart_whatever_their_order() {
+    fn the_first_kart_makes_all_the_room() {
         let arena = Arena::showdown();
         let spawn = arena.spawns.red[0];
         let pair = |first: f64, second: f64| {
@@ -1400,11 +1374,9 @@ mod tests {
             collide_all(arena, &mut [&mut a, &mut b], |_, _| true);
             (a.x, b.x)
         };
-        let (left, right) = pair(0.0, 1.0);
-        assert_eq!(pair(1.0, 0.0), (right, left));
-        // Each moves by its half of the missing 1.5, as `collideAll` of the JavaScript has
-        // it, so the pair ends exactly apart.
-        assert_eq!((left, right), (spawn.x - 0.75, spawn.x + 1.75));
+        // The second meets the first where it stands by then, so it need not move.
+        assert_eq!(pair(0.0, 1.0), (spawn.x - 1.5, spawn.x + 1.0));
+        assert_eq!(pair(1.0, 0.0), (spawn.x + 2.5, spawn.x));
         let mut alone = Kart::new(spawn.x, spawn.y, spawn.z, spawn.yaw);
         let mut ghost = Kart::new(spawn.x + 1.0, spawn.y, spawn.z, spawn.yaw);
         collide_all(arena, &mut [&mut alone, &mut ghost], |_, _| false);

@@ -652,8 +652,11 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         };
-        assert_eq!(snapshots, 4, "a snapshot every second tick");
-        assert_eq!(stepped["now"], json!(MANUAL_EPOCH_MS + 8.0 * net().tick_ms));
+        assert_eq!(snapshots, 8 / net().snapshot_every);
+        assert_eq!(
+            stepped["now"].as_f64().unwrap(),
+            MANUAL_EPOCH_MS + (8.0 * net().tick_ms).round()
+        );
         assert_eq!(stepped["conn"], json!(conn.0));
     }
 
@@ -863,7 +866,8 @@ mod tests {
             ["welcome", "roster"]
         );
         pending.written(backlog.len());
-        assert_eq!(step(&engine, conn, &mut pending, 4).await, ["s", "s"]);
+        let updates = step(&engine, conn, &mut pending, 4).await;
+        assert_eq!(updates, vec!["s"; 4 / net().snapshot_every as usize]);
     }
 
     #[tokio::test]

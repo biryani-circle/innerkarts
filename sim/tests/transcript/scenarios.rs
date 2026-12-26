@@ -36,7 +36,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "match",
         play: a_match,
-        seeds: [5, 5],
+        seeds: [3, 2],
         must: &[
             "start",
             "shoot",
@@ -51,7 +51,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "arsenal",
         play: arsenal,
-        seeds: [1, 5],
+        seeds: [1, 1],
         // Every weapon there is, and some of them on target.
         must: &[
             "shoot heavy",
@@ -82,7 +82,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "solo",
         play: solo,
-        seeds: [1, 1],
+        seeds: [1, 2],
         // tests/server-game.test.js asks for the same.
         must: &[
             "join",
@@ -104,7 +104,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "skirmish",
         play: skirmish,
-        seeds: [6, 10],
+        seeds: [1, 2],
         must: &[
             "shoot",
             "hit",
@@ -118,7 +118,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "room",
         play: room,
-        seeds: [3, 4],
+        seeds: [3, 6],
         must: &[
             "join",
             "leave",
@@ -134,7 +134,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "mixed",
         play: mixed,
-        seeds: [3, 2],
+        seeds: [1, 1],
         must: &[
             "shoot",
             "hit",

@@ -24,7 +24,7 @@ export const MIXES = {
     { key: 'fire', label: 'Fire Rockets', unit: 'Set the ground on fire', hit: 'fire' },
   ],
   frost: [
-    { key: 'fire', label: 'Fireball Blaster', unit: 'Set the ground on fire', hit: 'fire' },
+    { key: 'fire', label: 'Fireball Blaster', unit: 'Burn karts and the ground ahead of them', hit: 'fire' },
   ],
   burst: [
     { key: 'punch', label: 'Flying Punches', unit: 'Nine boxing gloves · steer the burst', hit: 'punch', single: true },
@@ -74,8 +74,8 @@ export const MIXES = {
     { key: 'mines', label: 'Bottle of Mines', unit: 'Scatters seven mines', hit: 'mines' },
   ],
   powerpunch: [
-    { key: 'mines', label: 'Mine Punch', unit: 'They drop your mines as they fly', punch: 'mines' },
-    { key: 'strike', label: 'Airstrike Punch', unit: 'Rockets fall where they come to rest', punch: 'strike' },
+    { key: 'mines', label: 'Mine Punch', unit: 'Everyone they knock into drops your mines too', punch: 'mines' },
+    { key: 'strike', label: 'Airstrike Punch', unit: 'Rockets fall on everyone it sends flying', punch: 'strike' },
   ],
 };
 export const rollMix = (w) => MIXES[w][Math.floor(Math.random() * MIXES[w].length)];
@@ -85,8 +85,17 @@ export const mixOf = (w, key) => MIXES[w]?.find((m) => m.key === key) ?? null;
 // shot will not go off the way it looks.
 export const HITS = ['nuke', 'lob', 'shell', 'strike', 'fire', 'ice', 'freeze', 'lay', 'scatter', 'punch', 'sentry', 'strikes', 'sentries', 'mines'];
 // Smaller than the real thing, since several come at once
-export const SMALL_STRIKE = { radius: 6.5, rockets: 9, ms: 900 };
+export const SMALL_STRIKE = { radius: 8, rockets: 14, ms: 900 };
+// The Airstrike Cannon's line of them. gap: how far apart they fall, so the circles just touch.
+// The first comes after delayMs and each further one everyMs later.
+export const CARPET = { gap: 16, delayMs: 400, everyMs: 250 };
 export const SMALL_FIRE = { size: 0.5, ms: 4000 };
+// Fire that hits a kart directly costs it dmg and sets it alight. The ground burns in front of it: the edge
+// starts ahead units from the kart, and lead seconds of driving further, so there is a moment to brake.
+export const FIREBALL = { dmg: 45, size: 0.75, ms: 4500, ahead: 4, lead: 0.3 };
+// What a mix does to a kart it hits also goes to every teammate that kart touches, and on from them:
+// burning, freezing and frostbite while they last, and airstrikes for strikeMs. Punches do the same in flight.
+export const CHAIN = { strikeMs: 2000 };
 export const FREEZE_BURST = { radius: 4.5, dmg: 7 };
 // keep: how much of the punch is left at the edge of the burst
 export const PUNCH_BURST = { radius: 7, bullet: 2.5, keep: 0.3 };
@@ -103,4 +112,4 @@ export const ICE_POOL = { ms: 4500, solidS: 0.6, biteS: 3 };
 // The Freeze Ray gives frostbite with the first round and freezes whoever it hits for solidS.
 export const FREEZE_RAY = { solidS: 0.8, biteS: 1.5 };
 // Mines that a mix scatters. every: how far apart a punched kart drops them.
-export const LOOSE_MINES = { ms: 15000, count: 7, radius: 6.5, every: 3.4, most: 8 };
+export const LOOSE_MINES = { ms: 15000, count: 7, radius: 9, every: 3.4, most: 8 };

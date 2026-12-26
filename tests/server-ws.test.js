@@ -98,7 +98,7 @@ test('rust server: a message over 16 KiB closes the socket with 1009', async (t)
   assert.equal((await fits.next('pong')).c, 9, 'nobody else notices');
 });
 
-test('rust server: snapshots arrive 64 times a second, evenly', async (t) => {
+test('rust server: snapshots arrive 60 times a second, evenly', async (t) => {
   const server = await startRustServer(t);
   const client = await connect(t, server.ws);
   client.send({ t: 'join', name: 'A' });

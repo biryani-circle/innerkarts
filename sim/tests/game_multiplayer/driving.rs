@@ -92,7 +92,7 @@ fn commands_sent_a_frame_at_a_time_move_the_kart_as_the_browser_predicted() {
                 red,
                 json!({ "t": "input", "q": q, "s": s, "n": 2, "throttle": 1, "steer": steer }),
             );
-            d.update(1);
+            d.tick(2);
             assert_eq!(d.snap(red)["ack"], s);
             assert_eq!(d.snap_kart(red), mirror);
         }
@@ -405,7 +405,7 @@ fn uneven_timers_do_not_make_karts_speed_up_and_slow_down() {
         }
         let snapshots = table.got(red.conn, "s");
         let times: Vec<f64> = snapshots.iter().filter_map(|s| s["st"].as_f64()).collect();
-        assert!(times.len() > 600);
+        assert!(times.len() > 590);
         for pair in times.windows(2) {
             let gap = pair[1] - pair[0];
             assert!((gap - snapshot_ms).abs() < 1.0, "gap {gap}");

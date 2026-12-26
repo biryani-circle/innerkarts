@@ -44,7 +44,7 @@ export class Stats {
 
 // The likeliest reason for a kart that does not move evenly.
 // tick: ms between two server steps. A step that takes most of it leaves no room to spare.
-export function verdict(s, tick = 1000 / 128) {
+export function verdict(s, tick = 1000 / 60) {
   if (s.silence > 400) return ['bad', 'Connection stalled'];
   if (s.server > 0.75 * tick) return ['bad', 'Server too slow'];
   if (s.late > 5 || s.jitter > 25) return ['bad', 'Unsteady connection'];

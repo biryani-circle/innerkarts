@@ -508,6 +508,17 @@ impl Brain {
             }
         }
 
+        // Wedged for a long time: full lock one way, in reverse where there is ground.
+        if self.escape_for > 0.0 {
+            self.escape_for -= dt;
+            self.careful = true;
+            let mut way = self.escape;
+            if way.throttle < 0.0 && !self.room_behind(scene) {
+                way.throttle = 1.0;
+            }
+            return way;
+        }
+
         // Stuck recovery: a short, controlled reverse on a clear stretch, ramps included.
         if self.reverse_for > 0.0 {
             self.reverse_for -= dt;

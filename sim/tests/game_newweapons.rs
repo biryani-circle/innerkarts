@@ -2,7 +2,7 @@
 //! of `tests/newweapons.test.js` that make a `Game`.
 //!
 //! Each test has the name the JavaScript gives it. Upstream's clock makes 30 ticks a
-//! second and this game 128, so every count of ticks is written here as the time it
+//! second and this game 60, so every count of ticks is written here as the time it
 //! stands for: `tick(12)` is `run(400.0)`.
 //!
 //! Not here:
@@ -722,11 +722,6 @@ fn fire_costs_the_same_per_unit_driven_so_only_the_length_of_the_way_through_cou
                 14.0,
                 "across the very edge"
             );
-            // Upstream clips it at 0.96 of the radius and is left with 61: there the kart is
-            // inside for 12 of upstream's ticks, 0.4 s, which is two burns in the fire and
-            // two after it. A third burn in the fire is due after 0.403 s, so at 128 ticks
-            // a second no kart gets two and two: at 0.96 it is inside for 0.406 s and is
-            // left with 37, as upstream's is at 0.94. From 0.965 on it is left with 67.
             let clipped = pass(&mut d, radius * 0.97 * side, yaw);
             assert!(clipped >= 55.0, "just clipping it: {clipped}");
         }
@@ -1088,11 +1083,8 @@ fn a_punch_into_a_wall_right_behind_wrecks_from_further_away_it_only_hurts() {
     };
     assert_eq!(hit(&mut d, 0.2, 1.0, 0.0), 100.0);
     assert_eq!(hit(&mut d, 3.0, 1.0, 0.0), 100.0);
-    // Upstream's "far" is 26 of room, where its kart loses 25. A punched kart rises 2.64
-    // at 128 steps a second and 2.58 at 60, and what is 2.5 up steps onto this 3.2 high
-    // wall: here the kart flies over it from 25.4 of room on, at upstream's rate from 28
-    // on. Up to 25 both lose the same (73 at 12, 31 at 24, 28 at 25), so "far" is 25.
-    let far_room = 25.0;
+    // From 28 of room on it flies over this wall.
+    let far_room = 26.0;
     let (near, far) = (hit(&mut d, 12.0, 1.0, 0.0), hit(&mut d, far_room, 1.0, 0.0));
     let (reach, close) = (hit(&mut d, 8.0, 12.0, 0.0), hit(&mut d, 8.0, 1.0, 0.0));
     assert!(

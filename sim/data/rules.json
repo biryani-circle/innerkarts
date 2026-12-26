@@ -1,28 +1,28 @@
 {
   "net": {
-    "BATCH_MAX": 32,
-    "BOT_STEP": 0.03125,
-    "BOT_THINK_EVERY": 4,
-    "BOT_THINK_HZ": 32,
+    "BATCH_MAX": 15,
+    "BOT_STEP": 0.03333333333333333,
+    "BOT_THINK_EVERY": 2,
+    "BOT_THINK_HZ": 30,
     "CATCH_UP_MS": 100,
-    "CATCH_UP_TICKS": 13,
+    "CATCH_UP_TICKS": 6,
     "INPUT_HOLD_MS": 250,
-    "INPUT_QUEUE": 26,
+    "INPUT_QUEUE": 12,
     "INPUT_QUEUE_MS": 200,
     "LONGEST_FRAME_MS": 250,
-    "OWED_MAX": 34,
+    "OWED_MAX": 16,
     "OWED_MS": 265,
-    "PENDING_MAX": 192,
+    "PENDING_MAX": 90,
     "PENDING_MS": 1500,
-    "RAM_TRAIL": 15,
+    "RAM_TRAIL": 7,
     "RAM_TRAIL_MS": 120,
-    "SLASH_GIVE_UP": 42,
+    "SLASH_GIVE_UP": 20,
     "SLASH_GIVE_UP_MS": 330,
-    "SNAPSHOT_EVERY": 2,
-    "SNAPSHOT_MS": 15.625,
-    "STEP": 0.0078125,
-    "TICK_HZ": 128,
-    "TICK_MS": 7.8125
+    "SNAPSHOT_EVERY": 1,
+    "SNAPSHOT_MS": 16.666666666666668,
+    "STEP": 0.016666666666666666,
+    "TICK_HZ": 60,
+    "TICK_MS": 16.666666666666668
   },
   "physics": {
     "ACCELERATION": 16.941176470588236,
@@ -144,7 +144,7 @@
     "SEQ": {
       "burstGap": 200,
       "minigunStartup": 150,
-      "mineGap": 200,
+      "mineGap": 300,
       "orbitMs": 5000,
       "orbitBalls": 5,
       "orbitRadius": 2.7,
@@ -185,7 +185,7 @@
     ],
     "TRAP_ARM_MS": 200,
     "TRIP": 5.403522447015084,
-    "VIEW_DELAY_MS": 32,
+    "VIEW_DELAY_MS": 34,
     "WEAPONS": {
       "heavy": {"family":"shot","count":1,"label":"Nuke","unit":"Wide blast","weight":4,"tier":1},
       "rocket": {"family":"shot","count":1,"label":"Rockets","unit":"Spread out over distance","weight":12,"tier":0},
@@ -231,6 +231,21 @@
   },
   "mixes": {
     "BURST_SENTRY_MS": 5000,
+    "CARPET": {
+      "gap": 16,
+      "delayMs": 400,
+      "everyMs": 250
+    },
+    "CHAIN": {
+      "strikeMs": 2000
+    },
+    "FIREBALL": {
+      "dmg": 45,
+      "size": 0.75,
+      "ms": 4500,
+      "ahead": 4,
+      "lead": 0.3
+    },
     "FREEZE_BURST": {
       "radius": 4.5,
       "dmg": 7
@@ -263,14 +278,14 @@
     "LOOSE_MINES": {
       "ms": 15000,
       "count": 7,
-      "radius": 6.5,
+      "radius": 9,
       "every": 3.4,
       "most": 8
     },
     "MIXES": {
       "heavy": [{"key":"strike","label":"Airstrike Nuke","unit":"Calls five airstrikes where it hits","hit":"strikes"},{"key":"scatter","label":"Grenuke Burst","unit":"Throws out five Lob-Grenukes","hit":"scatter"}],
       "rocket": [{"key":"freeze","label":"Freeze Rockets","unit":"Freeze everyone near the hit","hit":"freeze"},{"key":"fire","label":"Fire Rockets","unit":"Set the ground on fire","hit":"fire"}],
-      "frost": [{"key":"fire","label":"Fireball Blaster","unit":"Set the ground on fire","hit":"fire"}],
+      "frost": [{"key":"fire","label":"Fireball Blaster","unit":"Burn karts and the ground ahead of them","hit":"fire"}],
       "burst": [{"key":"punch","label":"Flying Punches","unit":"Nine boxing gloves · steer the burst","hit":"punch","single":true},{"key":"freeze","label":"Freeze Bullets","unit":"Freeze everyone near the hit","hit":"freeze"}],
       "minigun": [{"key":"burn","label":"Flamethrower","unit":"Auto-targets · sets karts on fire","gun":"burn","power":0.6},{"key":"freeze","label":"Freeze Ray","unit":"Auto-targets · frostbite, then ice","gun":"freeze","power":0.4}],
       "mine": [{"key":"lobs","label":"Lob-Grenuke Mines","unit":"Drop behind you","drop":"lay"},{"key":"boxes","label":"Loot Box Mines","unit":"Drop fake loot boxes behind you","drop":"box"}],
@@ -283,7 +298,7 @@
       "airstrike": [{"key":"nukes","label":"Nuke Strike","unit":"Ten nukes fall from the sky","hit":"nuke","rockets":10},{"key":"fire","label":"Firestorm","unit":"Fire falls from the sky","hit":"fire","rockets":8}],
       "slash": [{"key":"triple","label":"Triple Slash","unit":"Three slashes, one after another","times":3}],
       "molotov": [{"key":"ice","label":"Frost Molotov","unit":"Frostbite · then frozen solid","hit":"ice"},{"key":"mines","label":"Bottle of Mines","unit":"Scatters seven mines","hit":"mines"}],
-      "powerpunch": [{"key":"mines","label":"Mine Punch","unit":"They drop your mines as they fly","punch":"mines"},{"key":"strike","label":"Airstrike Punch","unit":"Rockets fall where they come to rest","punch":"strike"}]
+      "powerpunch": [{"key":"mines","label":"Mine Punch","unit":"Everyone they knock into drops your mines too","punch":"mines"},{"key":"strike","label":"Airstrike Punch","unit":"Rockets fall on everyone it sends flying","punch":"strike"}]
     },
     "MIX_NUKE": {
       "speed": 40.5,
@@ -321,8 +336,8 @@
       "ms": 4000
     },
     "SMALL_STRIKE": {
-      "radius": 6.5,
-      "rockets": 9,
+      "radius": 8,
+      "rockets": 14,
       "ms": 900
     }
   },
@@ -480,7 +495,7 @@
       "hard"
     ],
     "LIMITS": {
-      "bots": {"min":0,"max":30,"start":7},
+      "bots": {"min":0,"max":100,"start":7},
       "captures": {"min":1,"max":20,"start":10},
       "minutes": {"min":0,"max":30,"start":0}
     },

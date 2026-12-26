@@ -1,6 +1,6 @@
 //! How well the server keeps up with its tick rate.
 //!
-//! One tick has 7.8 ms at 128 a second. The engine times every tick and this keeps the
+//! One tick has 16.7 ms at 60 a second. The engine times every tick and this keeps the
 //! figures that tell whether the machine is big enough: the average, the worst, and how
 //! often a tick took longer than its slot.
 

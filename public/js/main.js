@@ -13,6 +13,7 @@ import { isSuperName as superName } from '/shared/setup.js';
 import { MIXES, mixOf } from '/shared/mixes.js';
 import { ServerClock } from './clock.js';
 import { Track, spinStart } from './remote.js';
+import { frames } from './frames.js';
 import { Stats, verdict, rows, meter } from './stats.js';
 import { FLAG, PHASES, isLive } from '/shared/ctf.js';
 import { TICK_MS, LONGEST_FRAME_MS } from '/shared/net.js';
@@ -101,7 +102,8 @@ function start(watch = false) {
   buildMinimapBase();
   joinAs = { t: 'join', name, team, look: garage.look, login };
   connect(watch ? { t: 'spectate' } : joinAs);
-  requestAnimationFrame(loop);
+  nextFrame = frames(world.renderer.getContext());
+  nextFrame(loop);
 }
 
 function connect(hello) {
@@ -1189,8 +1191,9 @@ function stepSound(ev, was) {
 }
 
 let last = performance.now(), deathPos = null, minimapT = 0;
+let nextFrame;
 function loop(t) {
-  requestAnimationFrame(loop);
+  nextFrame(loop);
   showStats(t, t - last);
   const frame = (t - last) / 1000, dt = Math.min(0.1, frame);
   world.adaptResolution(t - last);

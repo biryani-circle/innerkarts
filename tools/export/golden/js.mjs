@@ -38,7 +38,8 @@ export default function js() {
   rec.record('round2', 'exact', 200, (rng, i) => [edge(rng, i)], r2);
   rec.record('round3', 'exact', 200, (rng, i) => [edge(rng, i)], r3);
   // Sizes from the smallest to the largest: where the digits end and the exponent begins.
-  const anySize = (rng, i) => (i < AWKWARD.length ? AWKWARD[i] : rng.precise(-1, 1) * 10 ** Math.floor(rng.precise(-9, 24)));
+  // The power of ten is read from text, which is exact everywhere. 10 ** -5 is not: its last digit depends on the version of Node.
+  const anySize = (rng, i) => (i < AWKWARD.length ? AWKWARD[i] : rng.precise(-1, 1) * Number(`1e${Math.floor(rng.precise(-9, 24))}`));
   rec.record('toString', 'exact', 300, (rng, i) => [anySize(rng, i)], String);
   rec.record('toJson', 'exact', 150, (rng, i) => [anySize(rng, i)], (v) => JSON.stringify(v));
 

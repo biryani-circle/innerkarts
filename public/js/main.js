@@ -8,7 +8,7 @@ import { Sfx } from './audio.js';
 import { bindLobby } from './lobby.js';
 import { icons } from './icons.js';
 import { loadSettings, saveSettings, bindSettings } from './settings.js';
-import { Announcer, RANK, flagBanner, objective, mvp } from './ctf-hud.js';
+import { Announcer, RANK, flagBanner, objective, mvp, byKills } from './ctf-hud.js';
 import { isSuperName as superName } from '/shared/setup.js';
 import { MIXES, mixOf } from '/shared/mixes.js';
 import { ServerClock } from './clock.js';
@@ -1171,14 +1171,26 @@ function updateHud() {
   }
 }
 
+// People and bots differ in shape as well as color, so the scoreboard reads at a glance
+const FACES = {
+  human: '<svg class="face" viewBox="0 0 24 24" role="img" aria-label="Player"><circle cx="12" cy="7.5" r="4.5" /><path d="M3 21.5a9 8.5 0 0 1 18 0z" /></svg>',
+  bot: '<svg class="face" viewBox="0 0 24 24" role="img" aria-label="Bot"><path fill-rule="evenodd" d="M11 1h2v4h5a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3h5zM7 10v4h3v-4zm7 0v4h3v-4z" /></svg>',
+};
+
 let boardDirty = true;
 function renderScoreboard() {
   boardDirty = false;
   const star = phase === 'ended' ? mvp([...roster.values()]) : null;
-  setText('sb-mvp', star ? `MVP ${star.name} · ${[[star.c, 'capture'], [star.r, 'return'], [star.k, 'wreck']].filter(([n]) => n).map(([n, word]) => `${n} ${word}${n === 1 ? '' : 's'}`).join(' · ')}` : '');
+  setText('sb-mvp', star ? `MVP ${star.name} · ${[[star.c, 'capture'], [star.r, 'return'], [star.k, 'kill']].filter(([n]) => n).map(([n, word]) => `${n} ${word}${n === 1 ? '' : 's'}`).join(' · ')}` : '');
   for (const team of ['red', 'blue']) {
-    const rows = [...roster.values()].filter((p) => p.team === team).sort((a, b) => b.c - a.c || b.r - a.r || b.k - a.k);
-    $('sb-' + team).innerHTML = rows.map((p) => `<tr class="${p.id === myId ? 'me' : ''}"><td>${p.flag ? '<b class="has">⚑</b> ' : ''}${esc(p.name)}${p.bot ? `<span class="bot">${esc(p.st || 'Bot')}</span>` : ''}</td><td>${p.c}</td><td>${p.r}</td><td>${p.k}</td><td>${p.as}</td><td>${p.d}</td></tr>`).join('');
+    const rows = [...roster.values()].filter((p) => p.team === team).sort(byKills);
+    $('sb-' + team).innerHTML = rows.map((p) => {
+      const kind = p.bot ? 'bot' : 'human';
+      const tag = p.id === myId ? 'You' : p.bot ? esc(p.st || 'Bot') : '';
+      const who = `${FACES[kind]}${p.flag ? '<b class="has">⚑</b>' : ''}<span class="name">${esc(p.name)}</span>${tag ? `<span class="tag">${tag}</span>` : ''}`;
+      const stats = [p.c, p.k, p.d, p.as, p.r].map((n) => `<td${n ? '' : ' class="zero"'}>${n}</td>`).join('');
+      return `<tr class="${kind}${p.id === myId ? ' me' : ''}"><td><div class="who">${who}</div></td>${stats}</tr>`;
+    }).join('');
   }
 }
 

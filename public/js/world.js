@@ -7,6 +7,7 @@ import { bakeArenaLight } from './arena-lighting.js';
 import * as THREE from 'three';
 import { referenceCamera } from './reference-camera.js';
 import { ease, trail, turn } from './follow.js';
+import { gunTarget } from './gun-aim.js';
 import { MAX_SPEED, tiltKart, seenHit, supportAt, groundTilt, groundLift } from '/shared/physics.js';
 import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, solidAt, blocked, KILL_Y } from '/shared/map.js';
 import { ARROW, PROJ, PROJ_KINDS, MAX_HP, WEAPON_LIST, SEQ, WEAPONS, STRIKE, FIRE, PUNCH, gloveAt, inFire, fireRadius, orbitBall } from '/shared/weapons.js';
@@ -1297,18 +1298,34 @@ export class World {
     this.particles.emit(from.x, from.y, from.z, 0, 0.3, 0, 0.09, 2.4 * size, 1.2 * size, TONES.plain.wave, 0, 1);
   }
 
+  // Turns a gun that is not hitting anyone toward the nearest enemy in range and in sight,
+  // or straight ahead when there is none.
+  pointGun(k, dt) {
+    if ((k.gunSeek = (k.gunSeek || 0) - dt) <= 0) {
+      k.gunSeek = 0.1; // looking through the arena every frame would be a waste
+      const enemies = [];
+      for (const kart of this.karts.values()) if (kart.team !== k.team && kart.root.visible) enemies.push({ kart, at: kart.root.position });
+      k.gunFoe = gunTarget(k.root.position, enemies, solidAt)?.kart;
+    }
+    const foe = k.gunFoe?.root.visible ? k.gunFoe.root.position : null, at = k.root.position;
+    const goal = foe ? Math.atan2(foe.x - at.x, foe.z - at.z) - k.root.rotation.y : 0;
+    k.mount.rotation.y += turn(goal - k.mount.rotation.y) * ease(foe ? 14 : 8, dt);
+  }
+
   // With an enemy in range and in sight the gun fires at it. Otherwise it only spins,
-  // though the server keeps using up rounds.
+  // though the server keeps using up rounds. Before it is used it already points at them.
   updateGun(k, dt, firing) {
     k.gunHold = (k.gunHold || 0) - dt;
     k.gunAge = firing ? (k.gunAge || 0) + dt : 0;
+    if (k.equipped !== 'minigun') return;
+    const mount = k.mount, tracking = firing && k.gunHold > 0 && k.gunGoal;
+    if (!tracking) this.pointGun(k, dt);
     if (!firing) return;
-    const mount = k.mount, tracking = k.gunHold > 0 && k.gunGoal;
     if (tracking) {
       const target = this.karts.get(k.gunVictim);
       if (target?.root.visible) k.gunGoal.copy(target.root.position).y += 0.9;
       mount.rotation.y = Math.atan2(k.gunGoal.x - k.root.position.x, k.gunGoal.z - k.root.position.z) - k.root.rotation.y;
-    } else mount.rotation.y *= Math.exp(-dt * 8);
+    }
     mount.getObjectByName('barrels').rotation.z += dt * (tracking ? 34 : 17) * Math.min(1, k.gunAge * 1000 / SEQ.minigunStartup);
     if (!tracking) {
       mount.position.z = 1.52;

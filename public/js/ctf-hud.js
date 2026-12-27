@@ -90,3 +90,6 @@ export function mvp(list) {
   const best = list.reduce((a, b) => (!a || worth(b) > worth(a) ? b : a), null);
   return best && worth(best) > 0 ? best : null;
 }
+
+// The scoreboard's order: most kills first. Objective play and then fewer deaths settle a tie.
+export const byKills = (a, b) => b.k - a.k || b.c - a.c || b.r - a.r || b.as - a.as || a.d - b.d;

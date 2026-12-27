@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Announcer, RANK, flagBanner, objective, mvp } from '../public/js/ctf-hud.js';
+import { Announcer, RANK, flagBanner, objective, mvp, byKills } from '../public/js/ctf-hud.js';
 
 const names = { 1: 'Ann', 2: 'Bo', 3: 'Cy' }, teams = { 1: 'red', 2: 'blue', 3: 'red' };
 const view = { myId: 1, myTeam: 'red', nameOf: (id) => names[id], teamOf: (id) => teams[id] };
@@ -57,4 +57,10 @@ test('the MVP is the driver who did most for the objective', () => {
   const list = [{ id: 1, c: 0, r: 1, k: 4, as: 0 }, { id: 2, c: 2, r: 0, k: 0, as: 0 }];
   assert.equal(mvp(list).id, 2);
   assert.equal(mvp([{ c: 0, r: 0, k: 0, as: 0 }]), null);
+});
+
+test('the scoreboard puts the most kills first and settles ties', () => {
+  const row = (id, k, c = 0, r = 0, as = 0, d = 0) => ({ id, k, c, r, as, d });
+  const list = [row(1, 2, 3), row(2, 9), row(3, 2, 3, 1), row(4, 0, 0, 0, 0, 4), row(5, 0, 0, 0, 0, 1), row(6, 0, 0, 0, 2, 9)];
+  assert.deepEqual(list.sort(byKills).map((p) => p.id), [2, 3, 1, 6, 5, 4]);
 });

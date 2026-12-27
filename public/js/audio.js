@@ -110,6 +110,9 @@ export class Sfx {
     }
   }
 
+  // Phones stop the sound for a call or another app, and only a touch may start it again
+  wake() { if (this.ctx && this.ctx.state !== 'running') this.ctx.resume(); }
+
   applyVolume() {
     if (!this.master) return;
     const t = this.ctx.currentTime;

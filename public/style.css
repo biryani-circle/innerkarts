@@ -6,7 +6,7 @@
   --gold: #ffd23f;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #8fcaff; font-family: 'Nunito', system-ui, sans-serif; color: #fff; user-select: none; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #8fcaff; font-family: 'Nunito', system-ui, sans-serif; color: #fff; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .hidden { display: none !important; }
 kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 2px; border-radius: 5px; background: #fff; color: var(--ink); font: 800 12px 'Nunito', sans-serif; box-shadow: 0 2px 0 #9bb; text-align: center; }
@@ -280,4 +280,57 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 2px; 
     text-align: right;
     font-size: 14px;
   }
+}
+
+/* ---------- thumbs ---------- */
+#touch, #touch-buttons, #spectate div { display: none; }
+.touch { --l: env(safe-area-inset-left, 0px); --r: env(safe-area-inset-right, 0px); --b: env(safe-area-inset-bottom, 0px); --t: env(safe-area-inset-top, 0px); overscroll-behavior: none; }
+.touch #hud kbd, .touch #sp-keys { display: none; }
+.touch #touch { display: block; position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
+#stick { position: absolute; left: calc(var(--l) + 92px); top: calc(100% - var(--b) - 88px); width: 128px; height: 128px; margin: -64px; border: 4px solid #ffffffb3; border-radius: 50%; background: #2a145480; box-shadow: 0 0 0 4px #1d0d3d80; opacity: 0.7; }
+#stick i { position: absolute; inset: 29px; border: 4px solid var(--plum-deep); border-radius: 50%; background: radial-gradient(circle at 50% 35%, #fff, #cfbdf7); }
+#stick.held { opacity: 1; }
+#hud.spectating #stick, #hud:has(#respawn:not(.hidden)) #stick { display: none; }
+
+.touch #weapon { right: calc(var(--r) + 24px); bottom: calc(var(--b) + 24px); gap: 14px; }
+.touch #w-slot { width: clamp(96px, 28vmin, 128px); pointer-events: auto; touch-action: none; transition: transform 0.08s; }
+.touch #w-slot::after { content: ''; position: absolute; inset: -22px; border-radius: 50%; } /* thumbs miss */
+.touch #w-slot.held { transform: translateY(4px) scale(0.95); }
+.touch #w-icon img { pointer-events: none; }
+.touch #w-text { max-width: 170px; text-align: right; }
+.touch #w-name { font-size: 18px; }
+.touch #w-ammo { font-size: 12px; }
+
+.touch #touch-buttons { display: flex; gap: 6px; position: absolute; z-index: 3; top: calc(var(--t) + 10px); right: calc(var(--r) + 12px); }
+.touch #touch-buttons button, .touch #reactions #emote-toggle, #spectate button { width: 44px; min-height: 44px; height: 44px; padding: 0; border: 3px solid #5c35a8; border-radius: 14px; background: var(--plum); box-shadow: 0 3px 0 var(--plum-deep); color: #fff; font: 400 20px/1 var(--display); pointer-events: auto; touch-action: manipulation; }
+#touch-buttons svg { display: block; width: 22px; margin: auto; fill: #fff; }
+.touch #reactions { z-index: 3; inset: calc(var(--t) + 10px) calc(var(--r) + 112px) auto auto; }
+.touch #reactions #emote-toggle { font-size: 0; }
+.touch #emote-toggle::before { content: '😀'; font-size: 22px; }
+.touch #emotes:not([hidden]) { position: absolute; top: 52px; right: -100px; grid-template-columns: repeat(4, 1fr); width: min(400px, calc(100vw - 24px)); max-height: calc(100vh - var(--t) - 80px); margin: 0; overflow-y: auto; touch-action: pan-y; }
+.touch #emotes button { min-height: 52px; padding: 4px; font-size: 12px; }
+.touch #emotes button span { font-size: 20px; }
+
+.touch #top { top: calc(var(--t) + 8px); }
+.touch #health { left: calc(var(--l) + 34px); top: calc(var(--t) + 16px); width: 120px; height: 32px; }
+.touch #meter { left: calc(var(--l) + 14px); top: calc(var(--t) + 60px); }
+.touch #minimap { top: calc(var(--t) + 64px); right: calc(var(--r) + 12px); }
+.touch #feed { top: calc(var(--t) + 148px); right: calc(var(--r) + 12px); }
+.touch #minimap.hidden ~ #feed { top: calc(var(--t) + 66px); }
+
+.touch #spectate { display: flex; align-items: center; gap: 16px; bottom: calc(var(--b) + 14px); padding: 8px 14px 10px; }
+.touch #spectate b { font-size: 18px; white-space: nowrap; }
+.touch #spectate div { display: flex; gap: 6px; }
+#spectate #sp-view { width: auto; padding: 0 12px; font-size: 16px; }
+#spectate #sp-prev, #spectate #sp-next { font-size: 30px; line-height: 0.8; }
+
+@media (orientation: portrait) {
+  /* The score takes the first row, so the rest moves to the next */
+  .touch #health { top: calc(var(--t) + 100px); width: 110px; }
+  .touch #touch-buttons, .touch #reactions { top: calc(var(--t) + 90px); }
+  .touch #meter { top: calc(var(--t) + 144px); }
+  .touch #minimap { top: calc(var(--t) + 144px); }
+  .touch #stick { top: calc(100% - var(--b) - 110px); }
+  .touch #weapon { bottom: calc(var(--b) + 46px); flex-direction: column-reverse; align-items: flex-end; }
+  .touch #spectate { flex-direction: column; gap: 6px; }
 }

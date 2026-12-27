@@ -14,6 +14,7 @@ import { MIXES, mixOf } from '/shared/mixes.js';
 import { ServerClock } from './clock.js';
 import { Track, spinStart } from './remote.js';
 import { frames } from './frames.js';
+import { bindTouch, fillScreen } from './touch.js';
 import { Stats, verdict, rows, meter } from './stats.js';
 import { FLAG, PHASES, isLive } from '/shared/ctf.js';
 import { TICK_MS, LONGEST_FRAME_MS } from '/shared/net.js';
@@ -93,6 +94,7 @@ function start(watch = false) {
   try { localStorage.setItem('innerkarts-name', name); } catch {}
   const team = document.querySelector('input[name=team]:checked').value;
   sfx.init();
+  if (touch.on) fillScreen();
   $('join').classList.add('hidden');
   $('hud').classList.remove('hidden');
   world = new World($('game'));
@@ -437,7 +439,7 @@ window.addEventListener('keyup', (e) => {
   if (e.code === 'Tab') showBoard = false;
 });
 window.addEventListener('mousedown', (e) => {
-  if (world && !dialog.open && e.button === 0 && !e.target.closest('#reactions')) {
+  if (world && !dialog.open && e.button === 0 && !e.target.closest('button, #reactions')) {
     openEmotes(false);
     if (canRespawn()) send({ t: 'respawn' });
     firePress('Mouse');
@@ -445,10 +447,31 @@ window.addEventListener('mousedown', (e) => {
 });
 window.addEventListener('mouseup', (e) => { if (e.button === 0) fireRelease('Mouse'); });
 window.addEventListener('blur', releaseControls);
+
+const touch = bindTouch($('touch'), $('stick'), $('w-slot'), {
+  tap() {
+    openEmotes(false);
+    showBoard = false;
+    if (canRespawn()) send({ t: 'respawn' });
+  },
+  press: () => firePress('Touch'),
+  release: (cancelled) => { if (cancelled) releaseFire(); else fireRelease('Touch'); },
+});
+window.addEventListener('pointerup', () => sfx.wake());
+$('touch-scores').onclick = () => { showBoard = !showBoard; };
+$('touch-menu').onclick = openSettings;
+$('sp-prev').onclick = () => watchNext(-1);
+$('sp-next').onclick = () => watchNext(1);
+$('sp-view').onclick = () => spectatorKey('KeyC');
+
 function releaseControls() {
   openEmotes(false);
   keys.clear();
   showBoard = false;
+  touch.release();
+  releaseFire();
+}
+function releaseFire() {
   if (fireSources.size) { fireSources.clear(); endFire(true); }
 }
 
@@ -646,6 +669,7 @@ function endFire(cancel) {
 
 function readInput() {
   if (!meAlive || !isLive(phase) || performance.now() < frozenUntil) return { throttle: 0, steer: 0 };
+  if (touch.input) return touch.input;
   const k = (c) => keys.has(c);
   const throttle = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0);
   const steer = (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0);
@@ -1089,7 +1113,7 @@ function updateHud() {
   }
   const own = !carrying && mixOf(w, me.mix) || def;
   setText('w-name', carrying ? 'Drop flag' : own?.label || 'No item');
-  let txt = carrying ? 'Space or click' : own?.unit || 'Drive through a ? box';
+  let txt = carrying ? touch.on ? 'Tap to drop' : 'Space or click' : own?.unit || 'Drive through a ? box';
   if (def && chargeT0) {
     const percent = Math.round(chargeFraction((performance.now() - chargeT0) / 1000, w) * 100);
     txt = percent + '% · release to fire';
@@ -1111,7 +1135,7 @@ function updateHud() {
   if (dead) {
     const ready = canRespawn();
     setText('respawn-who', watchesKiller() ? `Wrecked by ${nameOf(killer)}` : 'Wrecked!');
-    setText('respawn-t', ready ? 'Press any button to respawn' : `Respawn in ${me.respawnIn}`);
+    setText('respawn-t', ready ? touch.on ? 'Tap to respawn' : 'Press any button to respawn' : `Respawn in ${me.respawnIn}`);
     $('respawn').classList.toggle('ready', ready);
   }
   const board = showBoard || (phase === 'ended' && performance.now() - endedAt > 2600); // after the result banner

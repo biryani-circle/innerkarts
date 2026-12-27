@@ -131,6 +131,9 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 4px s
 .controls > div { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .controls kbd { margin: 0 2px 0 0; background: #fff; color: var(--plum-deep); box-shadow: 0 2px 0 var(--violet); }
 .hint { margin: 0; color: var(--lilac); font-size: 13px; line-height: 1.4; font-weight: 600; }
+.controls .thumbs, .touch .controls > div:not(.thumbs) { display: none; }
+.touch .controls > .thumbs { display: flex; }
+.controls .thumbs span { color: var(--gold); }
 .controls .hint { grid-column: 1 / -1; margin-top: 4px; }
 /* The rules of a new game take the place of the key list */
 .card:has(#setup:not([hidden])) .controls, .card:has(#invite:not([hidden])) .hint { display: none; }

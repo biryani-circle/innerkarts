@@ -2733,7 +2733,9 @@ export class World {
         if (this.shakeOn) cam.rotateZ(r.v * 0.3 * Math.exp(-2.6 * r.t) * Math.sin(8 * r.t));
         if (r.t > 1.8) this.rocked = null;
       }
-      const fov = reference?.fov ?? (70 + Math.max(0, speedFrac) * 10);
+      // A phone held upright would see little more than its own kart, so it looks wider
+      const upright = Math.atan(0.414 / cam.aspect) * 360 / Math.PI;
+      const fov = Math.max(upright, reference?.fov ?? (70 + Math.max(0, speedFrac) * 10));
       if (Math.abs(cam.fov - fov) > 0.05) { cam.fov += (fov - cam.fov) * ease(4, dt); cam.updateProjectionMatrix(); }
       // Center the shadow map ahead of the camera, where the player is looking
       this.aimSun(focus.x + Math.sin(this.camYaw) * 45, 0, focus.z + Math.cos(this.camYaw) * 45, 90);

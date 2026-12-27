@@ -1327,7 +1327,8 @@ function loop(t) {
   tickFuses(flying, clock);
   world.drawShots(flying);
 
-  const speedFrac = kart && meAlive ? Math.max(0, (Math.hypot(kart.vx, kart.vz) - MAX_SPEED * 0.6) / (BOOST_SPEED - MAX_SPEED * 0.6)) : 0;
+  const speed = kart && meAlive ? Math.hypot(kart.vx, kart.vz) : 0;
+  const speedFrac = Math.max(0, (speed - MAX_SPEED * 0.6) / (BOOST_SPEED - MAX_SPEED * 0.6));
   world.update(dt, focus, speedFrac);
   let star = 0;
   for (const [id, r] of remote) if (r.fl & 1 && r.fl & 128 && WEAPON_NAMES[r.w] === 'shield') {
@@ -1335,7 +1336,8 @@ function loop(t) {
     if (p) star = Math.max(star, id === myId ? 1 : volAt(p.x, p.z) ** 2 * 0.6);
   }
   sfx.star(star);
-  sfx.engine(kart ? Math.hypot(kart.vx, kart.vz) : 0, kart && meAlive);
+  const driving = isLive(phase) && ws.readyState === WebSocket.OPEN && !dialog.open;
+  sfx.engine(driving ? speed / MAX_SPEED : 0, inp.throttle * kart?.speed > 0 || kart?.boostT > 0, kart?.grounded);
 
   banner.tick(t);
   updateHud();

@@ -307,6 +307,11 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 2px; 
 .touch #reactions { z-index: 3; inset: calc(var(--t) + 10px) calc(var(--r) + 112px) auto auto; }
 .touch #reactions #emote-toggle { font-size: 0; }
 .touch #emote-toggle::before { content: '😀'; font-size: 22px; }
+.touch #reactions { display: flex; flex-direction: row-reverse; gap: 6px; }
+.touch #reactions[hidden] { display: none; }
+.touch #reactions #enemy-toggle { width: 44px; height: 44px; padding: 0; font-size: 0; }
+.touch #enemy-toggle::before { content: '🎯'; font-size: 22px; }
+.touch #enemies:not([hidden]) { position: absolute; top: 52px; right: 0; width: max-content; margin: 0; }
 .touch #emotes:not([hidden]) { position: absolute; top: 52px; right: -100px; grid-template-columns: repeat(4, 1fr); width: min(400px, calc(100vw - 24px)); max-height: calc(100vh - var(--t) - 80px); margin: 0; overflow-y: auto; touch-action: pan-y; }
 .touch #emotes button { min-height: 52px; padding: 4px; font-size: 12px; }
 .touch #emotes button span { font-size: 20px; }
@@ -334,3 +339,5 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 2px; 
   .touch #weapon { bottom: calc(var(--b) + 46px); flex-direction: column-reverse; align-items: flex-end; }
   .touch #spectate { flex-direction: column; gap: 6px; }
 }
+/* The kind of bot takes the room the last column needs */
+@media (max-width: 900px) { #scoreboard .bot { display: none; } }

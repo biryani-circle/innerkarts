@@ -21,7 +21,7 @@ async function connect(t) {
   const wire = []; // { at, run }
   const later = (run) => wire.push({ at: now + ONE_WAY, run });
   const c = { shots: new Shots(), hits: [], ends: [], snaps: [], input: { throttle: 0, steer: 0 }, st: 0 };
-  const [x, z] = ARENA === 'showdown' ? [75, 28] : [62, 0]; // open ground on both maps
+  const [x, z] = ARENA === 'showdown' ? [63, 28] : [62, 0]; // open ground on both maps
   const kart = newKart(x, 0, z, Math.PI / 2);
   const [, , , , , me] = await table.lab(
     { op: 'unshield', id: red.id }, { op: 'unshield', id: blue.id }, { op: 'clear_boxes' },

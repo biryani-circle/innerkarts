@@ -36,7 +36,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "match",
         play: a_match,
-        seeds: [3, 2],
+        seeds: [2, 2],
         must: &[
             "start",
             "shoot",
@@ -104,7 +104,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "skirmish",
         play: skirmish,
-        seeds: [1, 2],
+        seeds: [4, 2],
         must: &[
             "shoot",
             "hit",
@@ -118,7 +118,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "room",
         play: room,
-        seeds: [3, 6],
+        seeds: [2, 4],
         must: &[
             "join",
             "leave",

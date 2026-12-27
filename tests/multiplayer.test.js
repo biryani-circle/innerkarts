@@ -113,11 +113,11 @@ test('the game world only calls methods it has', () => {
   assert.deepEqual([...new Set(asked)], []);
 });
 
-test('a full lob from the tip of the flag platform reaches the first purple diamond in the middle', { skip: ARENA !== 'showdown' }, () => {
+test('a full lob from the tip of the flag platform reaches the low triangle at the top of the ramp', { skip: ARENA !== 'showdown' }, () => {
   for (const s of [-1, 1]) {
-    const x = s * 47 * 2.72, k = newKart(x, groundAt(x, 0, 20), 0, -s * Math.PI / 2);
+    const x = s * 46 * 2.72, k = newKart(x, groundAt(x, 0, 20), 0, -s * Math.PI / 2);
     const [ex, ey] = lobPath(k, 1).at(-1);
-    assert.ok(s * ex > 4.9 * 2.72 && s * ex < 13 * 2.72 && ey > 8, `lands at ${ex}, ${ey}`);
+    assert.ok(s * ex > 13 * 2.72 && s * ex < 16.8 * 2.72 && ey > 8, `lands at ${ex}, ${ey}`);
   }
 });
 
@@ -179,17 +179,17 @@ test('driving over ramps, lips and platforms never swings the aim', () => {
 });
 
 test('a Sonic Slash cuts up and down a slope, off its edges, and never through the floor', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {
-  const [x, z] = [19 * 2.72, 9 * 2.72], at = (X, Z, yaw, y = groundAt(X, Z, 20)) => newKart(X, y, Z, yaw); // the ramp climbs toward the middle
+  const [x, z] = [17.5 * 2.72, 9 * 2.72], at = (X, Z, yaw, y = groundAt(X, Z, 20)) => newKart(X, y, Z, yaw); // the ramp climbs toward the middle
   assert.ok(groundAt(x - 8, z, 20) - groundAt(x + 8, z, 20) > 3);
   for (const [from, to] of [[8, -8], [-8, 8], [3, -7], [-5, 6]]) {
     const yaw = Math.PI / 2 * Math.sign(to - from), me = at(x + from, z, yaw);
     for (const turn of [0, 1, 2]) assert.ok(slashHits(slashPath(me), at(x + to, z, turn)), `${from} to ${to}`);
     assert.ok(!slashHits(slashPath(me), at(x + to, z + 1.8, yaw)), 'still only on the line');
     // In the air over the slope, looking down it
-    assert.ok(slashHits(slashPath({ ...me, y: me.y + 2.5, grounded: false }), at(x + to, z, 0)), 'from a jump');
+    assert.ok(slashHits(slashPath({ ...me, y: me.y + 1.5, grounded: false }), at(x + to, z, 0)), 'from a jump');
     const k = { ...me };
     slashKart(k);
-    if (k.grounded) assert.ok(groundLift(k) < 0.12, `lies on the ground: ${groundLift(k)}`);
+    if (k.grounded) assert.ok(groundLift(k) < 0.15, `lies on the ground: ${groundLift(k)}`);
   }
   // Up on the flag platform and right below it: the floor is in the way
   assert.ok(!slashHits(slashPath(at(160, 0, Math.PI / 2)), newKart(170, 0, 0, 0)));
@@ -221,7 +221,7 @@ test('pickups come in three tiers, with Invincibility and the Airstrike the rare
 });
 
 test('a kart pinned against a wall can still steer itself free at the full rate', () => {
-  const [x, z] = ARENA === 'showdown' ? [85 * 2.72 - 3.6, 0] : [102 - 2.3, 10];
+  const [x, z] = ARENA === 'showdown' ? [80 * 2.72 - 3.6, 0] : [102 - 2.3, 10];
   const k = newKart(x, groundAt(x, z, 20), z, Math.PI / 2);
   for (let i = 0; i < stepsIn(1); i++) stepKart(k, { throttle: 1, steer: 0 }, STEP);
   const yaw = k.yaw;

@@ -680,7 +680,7 @@ fn fire_costs_the_same_per_unit_driven_so_only_the_length_of_the_way_through_cou
     let arena = Arena::showdown();
     let mut d = Pair::new(arena);
     let (red, blue, x, z) = (d.red, d.blue, d.x, d.z);
-    let at = [90.0, -44.0]; // open, flat ground
+    let at = [84.0, -36.0]; // open, flat ground
     let radius = rules().weapons.fire.radius;
     // What blue has left after driving through, `off` beside the middle.
     let pass = |d: &mut Pair, off: f64, yaw: f64| {
@@ -1110,7 +1110,7 @@ fn a_punch_on_a_ramp_sends_the_kart_up_high_on_level_ground_and_at_edges_it_does
         let mut d = Pair::new(arena);
         let (red, blue, x, z) = (d.red, d.blue, d.x, d.z);
         let (rx, rz) = match arena.name.as_str() {
-            "showdown" => (-64.0, -30.0),
+            "showdown" => (-56.0, -30.0),
             _ => (-13.0, -1.0),
         };
         let ground = |x: f64, z: f64, y: f64| arena.surfaces.ground_at(x, z, y);

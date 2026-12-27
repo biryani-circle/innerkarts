@@ -177,7 +177,7 @@ fn pickups_come_in_three_tiers_with_invincibility_and_the_airstrike_the_rarest()
 fn a_kart_pinned_against_a_wall_can_still_steer_itself_free_at_the_full_rate() {
     in_each_arena(|arena| {
         let (x, z) = match arena.name.as_str() {
-            "showdown" => (85.0 * 2.72 - 3.6, 0.0),
+            "showdown" => (80.0 * 2.72 - 3.6, 0.0),
             _ => (102.0 - 2.3, 10.0),
         };
         let mut k = Kart::new(x, arena.surfaces.ground_at(x, z, 20.0), z, PI / 2.0);

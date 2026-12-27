@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Box3, Vector3 } from 'three';
 import { createRacer } from '../public/js/kart.js';
 import { ARENA, platforms, spawns, groundAt, solidAt, blocked } from '../shared/map.js';
+import { DECK, PILLARS } from '../shared/showdown.js';
 import { referenceCamera } from '../public/js/reference-camera.js';
 import { newKart, stepKart, collideAll, freezeKart, groundTilt, MAX_SPEED } from '../shared/physics.js';
 import { STEP } from '../shared/net.js';
@@ -172,8 +173,8 @@ test('every pickup has a badge picture, and thrown models are finite', async () 
 });
 
 test('karts tilt with a ramp whichever way they face, and lean out over an edge', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {
-  const [x, z] = [19 * 2.72, 9 * 2.72], y = groundAt(x, z, 20); // the ramp climbs toward the middle
-  const slope = Math.atan(3 / 11);
+  const [x, z] = [17.5 * 2.72, 9 * 2.72], y = groundAt(x, z, 20); // the ramp climbs toward the middle
+  const slope = Math.atan(3 / 9);
   const settle = (yaw) => { const k = newKart(x, y, z, yaw); for (let i = 0; i < stepsIn(0.67); i++) stepKart(k, { throttle: 0, steer: 0 }, STEP); return k; };
   const near = (a, b) => assert.ok(Math.abs(a - b) < 0.02, `${a} vs ${b}`);
   near(settle(-Math.PI / 2).pitch, -slope);
@@ -183,7 +184,7 @@ test('karts tilt with a ramp whichever way they face, and lean out over an edge'
   const flat = settle(-Math.PI / 2);
   assert.ok(Object.values(flat).every((v) => !Object.is(v, -0)), 'survives the trip through JSON');
   // Flag platform: its side drops to the court
-  const apron = platforms.find((p) => p.kind === 'apron' && p.x0 > 0), ax = 60 * 2.72;
+  const apron = platforms.find((p) => p.kind === 'apron' && p.x0 > 0), ax = 57 * 2.72;
   let az = 0;
   while (groundAt(ax, az + 0.1, 8.5) > 8) az += 0.1;
   const lean = groundTilt(ax, apron.top, az - 0.5, 0), safe = groundTilt(ax, apron.top, az - 3, 0);
@@ -250,7 +251,7 @@ test('only an impact shoves another kart, pushing from a standing start does not
 
 test('a Spiky flies off the top of a ramp by how fast it climbs, others stay on the ground', () => {
   // Up the ramp in the middle of Stormspire, or onto the side deck of Showdown
-  const [x, z, yaw] = ARENA === 'showdown' ? [-80, -35, Math.PI / 2] : [0, -15, 0];
+  const [x, z, yaw] = ARENA === 'showdown' ? [-80, -28, Math.PI / 2] : [0, -15, 0];
   const climb = (v, orbitT) => {
     const k = newKart(x, groundAt(x, z, 1), z, yaw);
     Object.assign(k, { speed: v, vx: Math.sin(yaw) * v, vz: Math.cos(yaw) * v, orbitT });
@@ -353,17 +354,17 @@ test('a hop while reversing keeps the steering the same way round', () => {
   }
 });
 
-test('the side entry past the pillar is just wide enough with a third of the kart over the edge', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {
-  const W = 2.72, deck = groundAt(75 * W, -10 * W, 100);
+test('the ledge round the pillar leads from the bank to the flag, with room for one kart at a time', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {
+  const W = 2.72, deck = groundAt(71 * W, 0, 100), [px, pz] = PILLARS[0], edge = DECK.z0;
   for (const s of [1, -1]) { // both bases
-    const room = (z) => !blocked(68 * W * s, -z * W * s, deck, Math.PI / 2);
-    let z = 18;
-    while (z > 17 && room(z)) z -= 0.005;
-    const over = z + 0.5 - 18; // in kart widths
-    assert.ok(over > 0.3 && over < 0.36, 'hangs over by ' + over);
+    const room = (z) => !blocked(px * W * s, z * W * s, deck, Math.PI / 2);
+    let z = edge;
+    while (z < pz && room(z)) z += 0.005;
+    const wide = z - edge + 0.5; // in kart widths
+    assert.ok(wide > 1.4 && wide < 1.6, 'as wide as ' + wide);
     // Slowly around the pillar and down onto the flag platform
-    const k = newKart(71.5 * W * s, deck, -17.84 * W * s, -Math.PI / 2 * s);
-    const path = [[66, -17.84], [64.6, -17], [62.3, -13.5], [59, -8]];
+    const k = newKart(70 * W * s, deck, -11.2 * W * s, -Math.PI / 2 * s);
+    const path = [[63, -11.2], [60, -9], [56, -4]];
     for (let i = 0; path.length && i < 900; i++) {
       const dx = path[0][0] * W * s - k.x, dz = path[0][1] * W * s - k.z, e = Math.atan2(dx, dz) - k.yaw;
       if (Math.hypot(dx, dz) < 1.3) { path.shift(); continue; }
@@ -375,8 +376,8 @@ test('the side entry past the pillar is just wide enough with a third of the kar
 });
 
 test('a fast kart flies when flat ground turns into a slope down, as long as off a ramp top', () => {
-  const [x, z, yaw] = ARENA === 'showdown' ? [77 * 2.72, -13 * 2.72, Math.PI] : [0, 0, 0];
-  const [X, Z, YAW] = ARENA === 'showdown' ? [-80, -35, Math.PI / 2] : [0, -15, 0];
+  const [x, z, yaw] = ARENA === 'showdown' ? [71 * 2.72, -7 * 2.72, Math.PI] : [0, 0, 0];
+  const [X, Z, YAW] = ARENA === 'showdown' ? [-80, -28, Math.PI / 2] : [0, -15, 0];
   const drive = (px, pz, turn, v, timers) => {
     const k = newKart(px, groundAt(px, pz, timers.from ?? 100), pz, turn);
     Object.assign(k, { speed: v, vx: Math.sin(turn) * v, vz: Math.cos(turn) * v, orbitT: 0, ...timers });
@@ -398,7 +399,7 @@ test('a fast kart flies when flat ground turns into a slope down, as long as off
 });
 
 test('driving into a slope throws the nose up past it, by how fast, and it settles on the slope', { skip: ARENA !== 'showdown' && 'measured on Showdown' }, () => {
-  const [x, z, yaw] = [-80, -35, Math.PI / 2];
+  const [x, z, yaw] = [-80, -28, Math.PI / 2];
   const nose = [6, 12, 18, 24].map((v) => {
     const k = newKart(x, groundAt(x, z, 1), z, yaw);
     Object.assign(k, { speed: v, vx: Math.sin(yaw) * v, vz: Math.cos(yaw) * v });

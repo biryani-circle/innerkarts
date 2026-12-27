@@ -56,7 +56,7 @@ impl Match {
         let mut table = Table::plain(arena);
         let (red, blue) = (table.join("red"), table.join("blue"));
         let (x, z) = match arena.name.as_str() {
-            "showdown" => (60.0, 48.0),
+            "showdown" => (70.0, 38.0),
             _ => (44.0, -48.0),
         };
         let mut lab = table.lab();

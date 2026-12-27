@@ -8,7 +8,7 @@ import { STEP } from '../shared/net.js';
 
 const skip = ARENA !== 'showdown' && 'measured on Showdown';
 const COURT = [95, 35, 0]; // open ground: x, z and heading
-const WALL = 85 * 2.72 - 14; // 14 units short of the outer wall behind the blue base
+const WALL = 80 * 2.72 - 14; // 14 units short of the outer wall behind the blue base
 const QUARTER = Math.PI / 2;
 
 // from: x, z, heading. speed: already driving this fast. input: throttle and steering at a time.
@@ -23,9 +23,9 @@ const DRIVES = {
     from: COURT, speed: 24, input: () => [1, 1],
     then: [[0.5, 94.1492, 46.3875, -0.9454, 19.2, 20.8895], [1, 89.4843, 53.5985, -2.2004, 19.2, 14.4488], [2, 83.7334, 48.8926, -4.7104, 19.2, 9.9346], [3, 91.2923, 51.806, -7.2204, 19.2, 10.9027]],
   },
-  weave: {
-    from: COURT, speed: 24, input: (t) => [1, Math.sin(t * 4) > 0 ? 0.6 : -0.6],
-    then: [[0.5, 94.1686, 46.6197, -0.6148, 22.272, 22.5519], [1, 88.6181, 56.0819, -1.034, 22.8941, 22.7542], [1.5, 80.7121, 64.0353, -0.2834, 22.272, 22.2232]],
+  weave: { // from a little further back, to have room on its left as well
+    from: [95, 25, 0], speed: 24, input: (t) => [1, Math.sin(t * 4) > 0 ? 0.6 : -0.6],
+    then: [[0.5, 94.1686, 36.6197, -0.6148, 22.272, 22.5519], [1, 88.6181, 46.0819, -1.034, 22.8941, 22.7542], [1.5, 80.7121, 54.0353, -0.2834, 22.272, 22.2232]],
   },
   coast: {
     from: COURT, speed: 24, input: () => [0, 0],
@@ -38,17 +38,17 @@ const DRIVES = {
   // Into the wall at a steep angle: held at the speed that still lets it steer away
   wallSlide: {
     from: [WALL, 0, QUARTER - 0.6], speed: 24, input: () => [1, 0],
-    then: [[0.5, 227.104, 6.7757, 0.9708, 24, 24], [1, 227.7051, 13.349, 0.9708, 6.1038, 10.8587], [1.5, 228.0279, 17.7433, 0.9708, 9.9501, 8.4501], [2, 228.0279, 22.0132, 0.9708, 10.1161, 8.6161], [3, 228.0279, 30.7499, 0.9708, 10.3327, 8.8327]],
+    then: [[0.5, 213.504, 6.7757, 0.9708, 24, 24], [1, 214.1051, 13.349, 0.9708, 6.1038, 10.8587], [1.5, 214.4279, 17.7433, 0.9708, 9.9501, 8.4501], [2, 214.4279, 22.0132, 0.9708, 10.1161, 8.6161], [3, 214.4279, 30.7499, 0.9708, 10.3327, 8.8327]],
   },
   // At a shallow angle it scrapes along and loses speed bit by bit
   wallScrape: {
     from: [WALL, 0, QUARTER - 1], speed: 24, input: () => [1, 0],
-    then: [[0.5, 223.6836, 10.0977, 0.5708, 24, 24], [1, 228.2366, 20.1903, 0.5708, 15.9109, 19.9939], [1.5, 228.2701, 29.7492, 0.5708, 21.6588, 20.1588]],
+    then: [[0.5, 210.0836, 10.0977, 0.5708, 24, 24], [1, 214.6366, 20.1903, 0.5708, 15.9109, 19.9939], [1.5, 214.6701, 29.7492, 0.5708, 21.6588, 20.1588]],
   },
   // Head on it rides up the wall, drops, rolls back and comes to lean on it.
   wallHeadOn: {
     from: [WALL, 0, QUARTER], speed: 24, input: () => [1, 0],
-    then: [[0.5, 227.8794, 0, 1.5708, 7, 0], [1, 227.7021, 0, 1.5708, -4.5583, 5.299], [1.5, 226.4227, 0, 1.5708, 5.3506, 1.255], [3, 227.8794, 0, 1.5708, 7, 0.0074]],
+    then: [[0.5, 214.2794, 0, 1.5708, 7, 0], [1, 214.1021, 0, 1.5708, -4.5583, 5.299], [1.5, 212.8227, 0, 1.5708, 5.3506, 1.255], [3, 214.2794, 0, 1.5708, 7, 0.0074]],
   },
   // Driving up to a parked kart and leaning on it
   push: {

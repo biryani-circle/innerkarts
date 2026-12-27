@@ -438,7 +438,7 @@ fn every_straight_shot_fired_point_blank_at_a_wall_dies_there() {
         let (red, blue) = (d.red, d.blue);
         // Face the outer wall behind each base from closer than the length of the muzzle.
         let (x, z, yaw) = match arena.name.as_str() {
-            "showdown" => (85.0 * 2.72 - 3.6, 0.0, PI / 2.0),
+            "showdown" => (80.0 * 2.72 - 3.6, 0.0, PI / 2.0),
             _ => (102.0 - 2.3, 10.0, PI / 2.0),
         };
         let y = arena.surfaces.ground_at(x, z, 20.0);

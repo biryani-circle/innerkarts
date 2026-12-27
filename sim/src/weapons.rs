@@ -448,25 +448,29 @@ pub fn sentry_spot(arena: &Arena, s: Vec3) -> Option<SentrySpot> {
         }
         true
     };
-    for drop in [1.0, f64::INFINITY] {
-        for height in [sentry.height, 1.9, 1.3] {
-            // The JavaScript adds 0.3 each time round, rounding errors and all.
-            let mut r = 0.0;
-            while r <= 4.5 {
-                for a in 0..(if r != 0.0 { 16 } else { 1 }) {
-                    let turn = f64::from(a) * PI / 8.0;
-                    let (x, z) = (s.x + js::cos(turn) * r, s.z + js::sin(turn) * r);
-                    let g = surfaces.ground_at(x, z, s.y);
-                    if g > f64::NEG_INFINITY && s.y - g <= drop && fits(x, g + height, z) {
-                        return Some(SentrySpot {
-                            x,
-                            y: g + height,
-                            z,
-                            g,
-                        });
+    // Further out only when nothing closer has room, as in the crack between a pillar and a
+    // rail.
+    for (near, far) in [(0.0, 4.5), (4.8, 9.0)] {
+        for drop in [1.0, f64::INFINITY] {
+            for height in [sentry.height, 1.9, 1.3] {
+                // The JavaScript adds 0.3 each time round, rounding errors and all.
+                let mut r = near;
+                while r <= far {
+                    for a in 0..(if r != 0.0 { 16 } else { 1 }) {
+                        let turn = f64::from(a) * PI / 8.0;
+                        let (x, z) = (s.x + js::cos(turn) * r, s.z + js::sin(turn) * r);
+                        let g = surfaces.ground_at(x, z, s.y);
+                        if g > f64::NEG_INFINITY && s.y - g <= drop && fits(x, g + height, z) {
+                            return Some(SentrySpot {
+                                x,
+                                y: g + height,
+                                z,
+                                g,
+                            });
+                        }
                     }
+                    r += 0.3;
                 }
-                r += 0.3;
             }
         }
     }

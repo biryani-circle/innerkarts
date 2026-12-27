@@ -407,7 +407,7 @@ test('ramming, pushing and meeting head on feel as they should', { skip }, () =>
 });
 
 test('a kart pressed against a wall cannot give way, and the one that rams it does not sink in', { skip }, () => {
-  const WALL = 85 * 2.72 - 14, EAST = Math.PI / 2; // 14 units short of the outer wall behind the blue base
+  const WALL = 80 * 2.72 - 14, EAST = Math.PI / 2; // 14 units short of the outer wall behind the blue base
   const y = groundAt(WALL, 0, 50), pinned = newKart(WALL, y, 0, EAST), pusher = { ...newKart(WALL, y, 0, EAST), speed: 24, vx: 24 };
   for (let i = 0; i < 4 / STEP; i++) stepKart(pinned, GO, STEP); // up against the wall, and settled there
   const held = pinned.x;

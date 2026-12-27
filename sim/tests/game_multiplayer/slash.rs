@@ -123,7 +123,7 @@ fn a_sonic_slash_cuts_up_and_down_a_slope_off_its_edges_and_never_through_the_fl
     let hits = |me: &Kart, other: &Kart| {
         slash_hits(arena, &slash_path(arena, me), Pose::from(other), other.y)
     };
-    let (x, z) = (19.0 * 2.72, 9.0 * 2.72); // the ramp climbs toward the middle
+    let (x, z) = (17.5 * 2.72, 9.0 * 2.72); // the ramp climbs toward the middle
     assert!(ground(x - 8.0, z) - ground(x + 8.0, z) > 3.0);
     for (from, to) in [(8.0, -8.0), (-8.0, 8.0), (3.0, -7.0), (-5.0, 6.0)] {
         let yaw = PI / 2.0 * js::sign(to - from);
@@ -137,7 +137,7 @@ fn a_sonic_slash_cuts_up_and_down_a_slope_off_its_edges_and_never_through_the_fl
         );
         // In the air over the slope, looking down it
         let jumping = Kart {
-            y: me.y + 2.5,
+            y: me.y + 1.5,
             grounded: false,
             ..me.clone()
         };

@@ -96,17 +96,13 @@ function bumpSpin(k, [ahead, beside], px, pz, lost) {
 // of the full lift, because the slope is in the way and the kart is dragged along it. Down the ramp there is
 // no lift at all: the result is minus the slope, and the kart is thrown straight back along it.
 const UPHILL = 0.4;
-// How steeply the ground rises along x and along z where a kart stands at height y. Edges and steps do not count.
-function slopeAt(k, y) {
-  return [[1, 0], [0, 1]].map(([x, z]) => {
-    const up = groundAt(k.x + x, k.z + z, k.y + 0.5) - y, down = y - groundAt(k.x - x, k.z - z, k.y + 0.5);
-    return Math.abs(up - down) < 0.1 ? up : 0;
-  });
-}
 export function onRamp(k, yaw = null) {
   const y = groundAt(k.x, k.z, k.y);
   if (k.y - y > 0.6) return 0;
-  const lean = slopeAt(k, y);
+  const lean = [[1, 0], [0, 1]].map(([x, z]) => {
+    const up = groundAt(k.x + x, k.z + z, k.y + 0.5) - y, down = y - groundAt(k.x - x, k.z - z, k.y + 0.5);
+    return Math.abs(up - down) < 0.1 ? up : 0;
+  });
   const steep = Math.hypot(...lean), along = yaw === null || !steep ? 0 : (Math.sin(yaw) * lean[0] + Math.cos(yaw) * lean[1]) / steep, up = Math.max(0, along);
   if (along < -0.5) return along * steep;
   return Math.min(1, steep / 0.25) * (1 - (1 - UPHILL) * up);
@@ -299,9 +295,6 @@ function rollBack(s) {
   s.climb = 0;
 }
 
-// A kart on a slope is pulled down it. It rolls freely the way its wheels point and slips a little sideways.
-// The motor is stronger than that, so it only takes longer to get going uphill.
-const ROLL = 0.9, SLIP = 0.35, ROLL_DRAG = 2.5;
 const FROSTBITE = 0.55; // how fast a kart still goes with it. Only the Randomizer has it.
 // inp: { throttle: -1..1, steer: -1..1 (positive = right) }
 // Returns 'jump' / 'boostpad' / 'land' when something notable happens, else null.
@@ -331,7 +324,6 @@ export function stepKart(s, inp, dt, crashed = null) {
     if (Math.abs(s.spin) < 0.02) s.spin = 0;
   }
   const frozen = s.iceT > 0;
-  const [leanX, leanZ] = s.grounded && !sliding ? slopeAt(s, s.y) : [0, 0], sloped = Math.hypot(leanX, leanZ) > 0.05;
   if (frozen) {
     s.iceT = Math.max(0, s.iceT - dt);
     s.speed = 0;
@@ -339,7 +331,6 @@ export function stepKart(s, inp, dt, crashed = null) {
       const keep = Math.hypot(s.vx, s.vz) < 0.3 ? 0 : Math.exp(-ICE_DRAG * dt);
       s.vx *= keep;
       s.vz *= keep;
-      if (sloped) { s.vx -= leanX * GRAVITY * dt; s.vz -= leanZ * GRAVITY * dt; }
     }
   } else if (sliding && s.grounded) {
     const keep = Math.exp(-SLIDE_DRAG * dt);
@@ -367,11 +358,10 @@ export function stepKart(s, inp, dt, crashed = null) {
     if (!boosting) target = clamp(target, -cornerLimit, cornerLimit);
     let rate;
     if (boosting) rate = 43;
-    else if (!inp.throttle) rate = sloped ? ROLL_DRAG : COAST_DRAG;
+    else if (!inp.throttle) rate = COAST_DRAG;
     else if (s.speed * target < 0) rate = 40 / MOMENTUM / PACE;
     else if (Math.abs(s.speed) > cornerLimit) rate = 30 / MOMENTUM / PACE * multiplier;
     else rate = ACCELERATION * multiplier;
-    if (sloped && !boosting) s.speed -= (leanX * Math.sin(s.yaw) + leanZ * Math.cos(s.yaw)) * GRAVITY * ROLL * dt;
     s.speed = approach(s.speed, target, rate * dt);
 
     const coasting = !boosting && !inp.throttle;
@@ -396,18 +386,13 @@ export function stepKart(s, inp, dt, crashed = null) {
     s.vx += fx * gain - (s.vx - fx * along) * k;
     s.vz += fz * gain - (s.vz - fz * along) * k;
     // Allow sideways momentum through the turn, then roll to a definite stop.
-    if (coasting && !sloped) {
+    if (coasting) {
       const speed = Math.hypot(s.vx, s.vz);
       const cap = Math.abs(s.speed) * 1.08;
       if (speed > cap) {
         s.vx *= cap / speed;
         s.vz *= cap / speed;
       }
-    }
-    if (sloped) {
-      const side = (leanX * fz - leanZ * fx) * GRAVITY * SLIP * dt;
-      s.vx -= fz * side;
-      s.vz += fx * side;
     }
   } else if (!sliding) { // after a punch the driver cannot steer against the turn
     s.yaw -= inp.steer * (s.speed < 0 ? -1.4 : 1.4) * dt; // the same way round as when it left the ground

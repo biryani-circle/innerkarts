@@ -200,7 +200,7 @@ test('a crash after a punch costs more the harder it is and the closer to the pu
 });
 
 test('only a real ramp sends a punch upward, and down a ramp the kart is thrown straight back along it', () => {
-  const [rx, rz] = ARENA === 'showdown' ? [-64, -30] : [-13, -1];
+  const [rx, rz] = ARENA === 'showdown' ? [-56, -30] : [-13, -1];
   assert.ok(onRamp(newKart(rx, groundAt(rx, rz, 3), rz, 0)) === 1, 'this is a ramp');
   assert.equal(onRamp(newKart(X, groundAt(X, Z, 3), Z, 0)), 0);
   assert.equal(onRamp(newKart(X, 5, Z, 0)), 0, 'in the air');

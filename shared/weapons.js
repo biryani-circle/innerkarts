@@ -288,7 +288,8 @@ export function sentrySpot(s) {
     for (let a = 0; a < 12; a++) for (const h of [-0.9, 0, 0.9, 1.2]) if (solidAt(x + Math.cos(a * Math.PI / 6) * SENTRY.r, y + h, z + Math.sin(a * Math.PI / 6) * SENTRY.r)) return false;
     return true;
   };
-  for (const drop of [1, Infinity]) for (const height of [SENTRY.height, 1.9, 1.3]) for (let r = 0; r <= 4.5; r += 0.3) for (let a = 0; a < (r ? 16 : 1); a++) {
+  // Further out only when nothing closer has room, as in the crack between a pillar and a rail
+  for (const [near, far] of [[0, 4.5], [4.8, 9]]) for (const drop of [1, Infinity]) for (const height of [SENTRY.height, 1.9, 1.3]) for (let r = near; r <= far; r += 0.3) for (let a = 0; a < (r ? 16 : 1); a++) {
     const x = s.x + Math.cos(a * Math.PI / 8) * r, z = s.z + Math.sin(a * Math.PI / 8) * r, g = groundAt(x, z, s.y);
     if (g > -Infinity && s.y - g <= drop && fits(x, g + height, z)) return { x, y: g + height, z, g };
   }

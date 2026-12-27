@@ -251,7 +251,8 @@ fn a_hunter_goes_after_whoever_killed_it() {
     };
     let kart = |id: u32| {
         let team = if id > 3 { Team::Blue } else { Team::Red };
-        let spawn = arena.spawns[team][(id as usize - 1) % 3];
+        // The hunter starts furthest from the flag, so guarding suits another better.
+        let spawn = arena.spawns[team][[6, 7, 1][(id as usize - 1) % 3]];
         json!([id, spawn.x, spawn.y, spawn.z, spawn.yaw, 0, 0, 0, 0, 1])
     };
     let scene = |hunter_deaths: u32, killed_by: u32| -> Changes {

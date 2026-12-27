@@ -108,7 +108,7 @@ fn a_lob_grenuke_sticks_to_the_wall_it_hits_and_still_works_as_a_mine_there() {
     let mut d = Duel::new(arena);
     let (red, blue) = (d.red, d.blue);
     d.nudge(blue, |k| k.x = 0.0);
-    let x = 85.0 * 2.72 - 4.0;
+    let x = 80.0 * 2.72 - 4.0;
     let floor = surfaces.ground_at(x, 0.0, 12.0);
     d.put(red, Kart::new(x - 6.0, floor, 0.0, PI / 2.0));
     d.spawn_proj(
@@ -198,17 +198,21 @@ fn a_nuke_fades_smoothly_reaches_twice_as_high_as_wide_and_climbs_the_wall_of_th
             "height counts half"
         );
     }
-    // Hit the platform's wall at x = 126 from the ground, with a kart on top
-    let mut top = |x: f64| hurt([125.7, 1.0, 0.0], [x, 8.16, 0.0]);
-    let (near, far) = (top(129.0), top(133.0));
+    // Hit the tip of the platform from the ground, with a kart on top
+    let mut tip = 115.0;
+    while !Arena::showdown().surfaces.solid_at(tip, 4.0, 0.0) {
+        tip += 0.05;
+    }
+    let mut top = |back: f64| hurt([tip - 0.3, 1.0, 0.0], [tip + back, 8.16, 0.0]);
+    let (near, far) = (top(3.0), top(7.0));
     assert!(
         (40.0..100.0).contains(&near) && far >= 10.0 && far < near,
         "{near} {far}"
     );
-    assert_eq!(top(145.0), 0.0);
+    assert_eq!(top(19.0), 0.0);
     // The deck's side wall has a rail that hangs out over it
-    let mut behind = |z: f64| hurt([200.0, 1.0, 49.1], [200.0, 9.384, z]);
-    let (close, back) = (behind(46.0), behind(43.0));
+    let mut behind = |z: f64| hurt([200.0, 1.0, 23.5 * 2.72 + 0.14], [200.0, 9.384, z]);
+    let (close, back) = (behind(61.0), behind(58.0));
     assert!(
         (40.0..100.0).contains(&close) && back >= 20.0 && back < close,
         "{close} {back}"

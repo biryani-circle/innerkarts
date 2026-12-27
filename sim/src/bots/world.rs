@@ -170,6 +170,11 @@ placed!(Flag => Point, LootBox => Point, Shot, Hazard, Zone);
 /// Every list is in the order the JavaScript walks it. That order is behaviour: of two
 /// equally good choices a bot takes the first.
 pub trait World {
+    /// Whether the room permits a different item to be drawn.
+    fn can_trade(&self, _held: Weapon) -> bool {
+        true
+    }
+
     /// `game.players.values()`: every player, human or bot, alive or not, in the order
     /// they joined.
     fn drivers(&self) -> impl Iterator<Item = Driver<'_>>;

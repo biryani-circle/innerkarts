@@ -130,6 +130,7 @@ impl Game {
         }
         p.cuts = 0;
         p.pickup_id += 1;
+        p.trade = None;
         p.charge = None;
         p.action = None;
         p.cd_until = now;
@@ -201,6 +202,7 @@ impl Game {
         self.drop_guard(slot);
         let seq_rules = &rules().weapons.seq;
         let p = &mut self.players[slot];
+        p.trade = None;
         p.shot_seq = Some(seq);
         p.shot_n = 0.0;
         let Some(weapon) = p.weapon else {

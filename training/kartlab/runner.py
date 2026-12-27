@@ -1,61 +1,17 @@
 """Reference collector and recurrent PPO update for small experiments."""
-import hashlib
 import json
 import os
 from pathlib import Path
 import random
-import subprocess
 import time
 import torch
 from torch import nn
 from .model import Actor, CentralValue, policy
 
-ROOT = Path(__file__).resolve().parents[2]
+from .bridge import Batch, SCHEMA, fingerprint
+
 DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
 GAMMA = 0.997
-SCHEMA = 'ctf-ego36-entities20x9-controls3x7x3-v1'
-
-
-def fingerprint():
-    h = hashlib.sha256()
-    files = [ROOT / 'sim/examples/ctf_batch.rs', ROOT / 'Cargo.lock']
-    for folder in ('sim/data', 'sim/src'):
-        files.extend(sorted((ROOT / folder).rglob('*')))
-    for f in files:
-        if f.is_file() and f.suffix in ('.rs', '.json', '.lock'):
-            h.update(f.relative_to(ROOT).as_posix().encode())
-            h.update(f.read_bytes())
-    return h.hexdigest()
-
-
-class Batch:
-    def __enter__(self):
-        # Refuse to compile old geometry after a map edit.
-        subprocess.run(['node', 'tools/export-rules.mjs', '--check'], cwd=ROOT, check=True)
-        subprocess.run(['cargo', 'build', '--locked', '--release', '-j', '3',
-                        '-p', 'innerkarts-sim', '--example', 'ctf_batch'], cwd=ROOT, check=True)
-        target = ROOT / os.getenv('CARGO_TARGET_DIR', 'target')
-        exe = target / 'release/examples' / ('ctf_batch.exe' if os.name == 'nt' else 'ctf_batch')
-        self.p = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  text=True, encoding='utf8')
-        return self
-
-    def ask(self, **request):
-        self.p.stdin.write(json.dumps(request, separators=(',', ':')) + '\n')
-        self.p.stdin.flush()
-        line = self.p.stdout.readline()
-        if not line:
-            raise RuntimeError('ctf_batch closed its output. See Rust diagnostics.')
-        return json.loads(line)
-
-    def __exit__(self, *_):
-        self.p.stdin.close()
-        try:
-            self.p.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.p.kill()
-            self.p.wait()
-        self.p.stdout.close()
 
 
 def tensors(rows, device):
@@ -147,8 +103,10 @@ def save_atomic(path, data):
     os.replace(tmp, path)
 
 
-def train(directory, episodes=8, games=4, seconds=60, chunk=60, resume=None, device=DEVICE):
+def train(directory, episodes=8, games=4, seconds=60, chunk=60, resume=None, device=DEVICE, save_every=1):
     """episodes is a total target including previously completed games."""
+    if not isinstance(save_every, int) or save_every < 1:
+        raise ValueError('save_every must be a positive number of batches')
     if not (games > 0 and episodes > 0 and episodes % games == 0
             and 1 <= seconds <= 120 and chunk > 0 and seconds * 10 % chunk == 0):
         raise ValueError('Use whole batches and a chunk dividing seconds * 10.')
@@ -183,7 +141,8 @@ def train(directory, episodes=8, games=4, seconds=60, chunk=60, resume=None, dev
             data, states, scores = collect(env, actor, critic, done, games, seconds*10, chunk, device)
             loss = update(actor, critic, opt, data, states, chunk)
             done += games
-            save_atomic(path, dict(spec=spec, episodes=done, actor=actor.state_dict(),
+            if done == episodes or (done // games) % save_every == 0:
+                save_atomic(path, dict(spec=spec, episodes=done, actor=actor.state_dict(),
                         critic=critic.state_dict(), optimizer=opt.state_dict(),
                         rng=torch.get_rng_state(), python=random.getstate(),
                         cuda=torch.cuda.get_rng_state_all() if device.startswith('cuda') else []))

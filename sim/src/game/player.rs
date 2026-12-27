@@ -337,6 +337,8 @@ pub(super) struct Player {
     pub ammo: u32,
     /// Counts pickups and whatever else ends one, so a late press cannot use the next.
     pub pickup_id: u32,
+    /// A one-use request for this exact pickup, expiring on the server clock.
+    pub trade: Option<(u32, f64)>,
     /// The highest fire sequence number seen.
     pub last_seq: f64,
     /// The weapon cannot be used before this.
@@ -457,6 +459,7 @@ impl Player {
             cuts: 0,
             ammo: 0,
             pickup_id: 0,
+            trade: None,
             last_seq: -1.0,
             cd_until: 0.0,
             charge: None,

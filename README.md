@@ -110,6 +110,7 @@ After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends 
 | Accelerate, brake or reverse | **W** / **S** or **↑** / **↓** |
 | Steer | **A** / **D** or **←** / **→** |
 | Use a pickup | **Space**, **E**, **J**, or left click |
+| Arm a trade at the next box | **F** or **⇄** on touch screens |
 | Aim and throw | Hold the pickup button to preview the arc, then release |
 | Show scoreboard | Hold **Tab** |
 | Open or close emotes | **Q** or click **Emotes** |
@@ -165,6 +166,8 @@ ARENA=stormspire npm start
 ## Pickups
 
 Drive through a **?** box with an empty slot. The kart shows the equipped weapon, except for Mines, Spiky-Go-Round, Invincibility, the Fake Loot Box and the Airstrike. Those stay secret until used, though teammates see the field radio in the hand of a driver with an Airstrike. The circular icon shows the remaining groups, rounds, mines or seconds where applicable. One press starts the entire sequence. For lobbed shots, hold to aim and release to fire.
+
+In standard CTF, press **F** or tap **⇄** within 1.5 seconds before reaching a box to trade a ready weapon. You keep one slot. The box draws a different weapon from the room's allowed items, so a trade can backfire. Firing cancels the request. Carriers cannot trade. If several eligible karts touch the same box on the same simulation tick, one wins at random and a second has a 25% chance to receive a pickup too. Randomizer keeps its original pickup rules.
 
 ![The twelve pickup badges: nuke, rockets, snowballs, bullets, machine gun, mine, spikes, dynamite, cannonballs, invincibility, fake loot box and sentry](docs/showdown/pickups.png)
 

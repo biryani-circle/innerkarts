@@ -3,9 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
-import torch
-from .model import policy
-from .runner import Batch, ROOT, SCHEMA, DEVICE, fingerprint, load_actor, tensors
+from .bridge import Batch, ROOT, SCHEMA, fingerprint
 
 
 def viewer_assets():
@@ -32,9 +30,17 @@ def moments(frames):
     return marks
 
 
-@torch.no_grad()
+def _actions(actor, rows, hidden, device, greedy):
+    import torch
+    from .model import policy
+    from .runner import tensors
+    with torch.no_grad():
+        logits, hidden = actor(*tensors(rows, device), hidden)
+        return policy(logits, greedy=greedy)[0][0].tolist(), hidden
+
+
 def record(path, checkpoint=None, arena='showdown', seed=4000000101, seconds=60,
-           control='red', device=DEVICE, greedy=True):
+           control='red', device=None, greedy=True):
     """One trusted, self-contained tape with the original renderer and map."""
     if arena not in ('showdown','stormspire') or not 1 <= seconds <= 120:
         raise ValueError('Choose a supported arena and 1–120 seconds')
@@ -45,7 +51,11 @@ def record(path, checkpoint=None, arena='showdown', seed=4000000101, seconds=60,
             raise FileNotFoundError(asset)
     if checkpoint is None:
         control = 'none'
-    actor = load_actor(checkpoint, device) if control != 'none' else None
+    actor = None
+    if control != 'none':
+        from .runner import DEVICE, load_actor
+        device = device or DEVICE
+        actor = load_actor(checkpoint, device)
     spec = dict(seed=seed, arena=arena, control=control, record=True)
     tape = dict(schema=SCHEMA, start=spec, hz=60, repeat=6, frames=[], actions=[],
                 simulator=fingerprint(), checkpoint=hashlib.sha256(Path(checkpoint).read_bytes()).hexdigest()
@@ -56,8 +66,7 @@ def record(path, checkpoint=None, arena='showdown', seed=4000000101, seconds=60,
         tape['frames'].extend(rows[0]['frames'])
         for _ in range(seconds*10):
             if actor:
-                logits, h = actor(*tensors(rows, device), h)
-                acts = policy(logits, greedy=greedy)[0][0].tolist()
+                acts, h = _actions(actor, rows, h, device, greedy)
             else:
                 acts = [[[1, 3, 0]] * 8]
             rows = env.ask(op='step', actions=acts)
@@ -79,9 +88,10 @@ def record(path, checkpoint=None, arena='showdown', seed=4000000101, seconds=60,
     return tape['score'], tape['marks']
 
 
-@torch.no_grad()
-def evaluate(checkpoint, seeds, seconds=60, device=DEVICE):
+def evaluate(checkpoint, seeds, seconds=60, device=None):
     """One evaluation seed plays both sides on both maps against embedded Hard."""
+    from .runner import DEVICE, load_actor
+    device = device or DEVICE
     actor = load_actor(checkpoint, device)
     results = []
     with Batch() as env:
@@ -91,8 +101,7 @@ def evaluate(checkpoint, seeds, seconds=60, device=DEVICE):
             rows = env.ask(op='reset', games=specs)
             h = None
             for _ in range(seconds*10):
-                logits, h = actor(*tensors(rows, device), h)
-                acts = policy(logits, greedy=True)[0][0].tolist()
+                acts, h = _actions(actor, rows, h, device, True)
                 rows = env.ask(op='step', actions=acts)
             for spec, row in zip(specs, rows):
                 red, blue = row['score']

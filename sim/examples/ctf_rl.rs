@@ -4,7 +4,7 @@ use innerkarts_sim::{
     arena::Arena,
     bots::{
         Point, World, gap,
-        policy::{PLAYS, Policy, STEP_SECONDS, state},
+        policy::{PLAYS, Policy, STEP_SECONDS, state_at},
     },
     game::{Cause, Game, GameConfig, lab::Lab},
     kart::Kart,
@@ -163,7 +163,10 @@ impl Env {
             };
             15.0 * f64::from(world.score(t)) + progress - 0.25 * f64::from(deaths)
         };
-        (state(&world, team), value(team) - value(team.other()))
+        (
+            state_at(&world, team, self.now),
+            value(team) - value(team.other()),
+        )
     }
 }
 
@@ -207,9 +210,11 @@ fn rollout(index: usize, weights: Weights, epsilon: f64) -> Vec<Transition> {
         } else {
             policy.best(row)
         };
-        let mut chosen = policy;
-        chosen.0[row] = [0.0; 3];
-        chosen.0[row][action] = 1.0;
+        // Keep the sampled action for exactly one training transition.
+        let mut chosen = Policy::default();
+        for values in &mut chosen.0 {
+            values[action] = 1.0;
+        }
         env.game.lab().set_bot_policy(side, chosen);
         env.step();
         let (next, after) = env.observe(side);
@@ -382,7 +387,7 @@ fn refine(n: usize, mut weights: Weights) -> Weights {
     weights
 }
 
-fn evaluate(n: usize, weights: Weights) {
+fn evaluate(n: usize, weights: Weights, seed_base: u64) {
     for (map, policy) in weights.into_iter().enumerate() {
         let Results {
             wins,
@@ -390,7 +395,7 @@ fn evaluate(n: usize, weights: Weights) {
             losses,
             scored,
             allowed,
-        } = matches(n, map, policy, 18_000_000);
+        } = matches(n, map, policy, seed_base);
         println!(
             "{} vs original Hard: {wins}W {draws}D {losses}L, captures {scored}-{allowed}",
             Arena::NAMES[map]
@@ -457,7 +462,7 @@ fn save(file: &str, weights: Weights) -> std::io::Result<()> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "ctf_rl train EPISODES OUTPUT.json | refine SEEDS INPUT.json OUTPUT.json | eval|crises SEEDS_PER_MAP [POLICY.json]";
+    let usage = "ctf_rl train EPISODES OUTPUT.json | refine SEEDS INPUT.json OUTPUT.json | eval|holdout|crises SEEDS_PER_MAP [POLICY.json]";
     let count = args.get(1).ok_or(usage)?.parse::<usize>()?;
     if count == 0 || count > 1_000_000 {
         return Err(usage.into());
@@ -470,7 +475,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let weights = serde_json::from_slice(&fs::read(input)?)?;
             save(out, refine(count, weights))?;
         }
-        ("eval" | "crises", files) if files.len() <= 1 => {
+        ("eval" | "holdout" | "crises", files) if files.len() <= 1 => {
             let weights = match files.first() {
                 Some(file) => serde_json::from_slice(&fs::read(file)?)?,
                 None => [
@@ -481,7 +486,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if mode == "crises" {
                 crises(count, weights);
             } else {
-                evaluate(count, weights);
+                // Reserve a separate seed range for checking the selected build.
+                let base = if mode == "holdout" {
+                    24_000_000
+                } else {
+                    18_000_000
+                };
+                evaluate(count, weights, base);
             }
         }
         _ => return Err(usage.into()),

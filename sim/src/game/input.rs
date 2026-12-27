@@ -32,6 +32,14 @@ impl Game {
         match message {
             Inbound::Drive(drive) => self.on_drive(slot, drive, now),
             Inbound::Fire(fire) => self.on_fire(slot, fire, now),
+            Inbound::Trade(pid) => {
+                if !self.config.random
+                    && self.can_use(slot, now)
+                    && self.players[slot].pickup_id == pid
+                {
+                    self.players[slot].trade = Some((pid, now + 1500.0));
+                }
+            }
             Inbound::Ping { c } => {
                 if let Some(conn) = self.players[slot].conn {
                     self.on_ping(conn, c, now);

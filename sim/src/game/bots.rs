@@ -30,7 +30,7 @@ use crate::js;
 use crate::net::net;
 use crate::physics::Input;
 use crate::rng::Rng;
-use crate::rules::{Phase, rules};
+use crate::rules::{Phase, Weapon, rules};
 use crate::setup::BotKind;
 use crate::team::{PerTeam, Team};
 
@@ -72,6 +72,7 @@ pub(super) struct Field<'a> {
     score: PerTeam<u32>,
     clock: &'a MatchClock,
     boxes: &'a [LootBox],
+    trade_pool: &'a [Weapon],
     shots: &'a [Shot],
     traps: &'a [Trap],
     turrets: &'a [Turret],
@@ -85,6 +86,10 @@ fn somebody(id: u32) -> Option<DriverId> {
 }
 
 impl World for Field<'_> {
+    fn can_trade(&self, held: Weapon) -> bool {
+        self.trade_pool.iter().any(|&w| w != held)
+    }
+
     fn drivers(&self) -> impl Iterator<Item = Driver<'_>> {
         self.players.iter().map(|p| Driver {
             id: p.id,
@@ -337,6 +342,11 @@ impl Game {
             score: self.score,
             clock: &self.phase,
             boxes: &self.boxes,
+            trade_pool: if self.config.random {
+                &[]
+            } else {
+                &self.item_pool
+            },
             shots: &self.shots,
             traps: &self.traps,
             turrets: &self.turrets,
@@ -355,6 +365,11 @@ impl Game {
             score: self.score,
             clock: &self.phase,
             boxes: &self.boxes,
+            trade_pool: if self.config.random {
+                &[]
+            } else {
+                &self.item_pool
+            },
             shots: &self.shots,
             traps: &self.traps,
             turrets: &self.turrets,

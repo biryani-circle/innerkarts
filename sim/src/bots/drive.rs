@@ -353,6 +353,18 @@ impl Brain {
                 return (fx, fz);
             }
         }
+        // Keep moving down the route while leaving an opponent's firing line.
+        // The same road tests below veto swerves into walls and off edges.
+        if push == 0.0 && self.decision.action == Move::Dodge {
+            let t = (self.decision.next - now) / super::tactics::INTERVAL;
+            let offset = self
+                .decision
+                .focus
+                .as_ref()
+                .map_or(0., |foe| (foe.x - k.x) * dz - (foe.z - k.z) * dx);
+            side = if (offset > 0.) == (t > 0.45) { -1. } else { 1. };
+            push = 4.0;
+        }
         // A chased carrier weaves to spoil the aim behind it.
         if push == 0.0 && p.carrying && foes.iter().any(|e| gap(e.kart, k) < 30.0) {
             side = if js::sin(now / 350.0 + f64::from(p.id)) > 0.0 {

@@ -3,7 +3,11 @@
 use super::brain::{Scene, Trails};
 use super::place::{heading, wrap};
 use super::{Brain, Point, World, clear_shot, gap};
-use crate::{js, kart::Kart, rules::rules};
+use crate::{
+    js,
+    kart::Kart,
+    rules::{Weapon, rules},
+};
 use std::sync::LazyLock;
 
 /// Local maneuvers available to the driver.
@@ -20,14 +24,29 @@ pub enum Move {
     Use,
     /// Break line of sight and seek support.
     Evade,
+    /// Swerve while continuing towards the objective.
+    Dodge,
+    /// Commit to a visible target for one interval.
+    Engage,
+    /// Trade the current weapon at a reachable box.
+    Trade,
 }
 
 /// Order in the exported model.
-pub const MOVES: [Move; 5] = [Move::Drive, Move::Sight, Move::Wait, Move::Use, Move::Evade];
+pub const MOVES: [Move; 8] = [
+    Move::Drive,
+    Move::Sight,
+    Move::Wait,
+    Move::Use,
+    Move::Evade,
+    Move::Dodge,
+    Move::Engage,
+    Move::Trade,
+];
 /// Inputs seen by the driver, in the same order in training and play.
-pub type Features = [f32; 16];
+pub type Features = [f32; 26];
 /// One coefficient vector per maneuver for each weapon, carrier and empty hands.
-pub type Model = [[Features; 5]; 18];
+pub type Model = [[Features; MOVES.len()]; 18];
 /// Elapsed milliseconds between local choices.
 pub const INTERVAL: f64 = 1200.0;
 static MODEL: LazyLock<Model> = LazyLock::new(|| {
@@ -53,17 +72,34 @@ impl Observation {
             .sum()
     }
 
+    /// Action mask shared with the paired-trial trainer.
+    pub fn available(self, action: Move) -> bool {
+        match action {
+            Move::Drive => true,
+            Move::Dodge | Move::Evade => self.x[5] > 0.0,
+            Move::Engage => self.slot < 16 && self.x[16] > 0.0,
+            Move::Trade => self.slot < 16 && self.x[22] > 0.0,
+            _ => self.slot < 16,
+        }
+    }
+
     /// Highest valued available action. Ties favor continuing the team assignment.
     pub fn choose(self, model: &Model, ready: bool) -> Move {
         let mut best = Move::Drive;
         // Short encounters omit the cost of leaving the team's route. Require
         // a margin in estimated return before interrupting the current job.
-        let mut value = self.score(model, best) + 0.25;
+        let mut value = self.score(model, best);
         for action in MOVES.into_iter().skip(1) {
-            if !ready || (self.slot >= 16 && action != Move::Evade) {
+            if !ready || !self.available(action) {
                 continue;
             }
-            let candidate = self.score(model, action);
+            // Aiming or holding fire keeps the current destination.
+            let margin = if matches!(action, Move::Sight | Move::Wait) {
+                0.25
+            } else {
+                0.85
+            };
+            let candidate = self.score(model, action) - margin;
             if candidate > value {
                 value = candidate;
                 best = action;
@@ -80,12 +116,22 @@ pub(super) struct Decision {
     pub focus: Option<Kart>,
     pub cover: Option<Point>,
     pub next: f64,
-    pub(super) context: Option<(usize, bool, bool, bool)>,
+    pub(super) context: Option<(usize, bool, bool, bool, bool, bool)>,
+    pub trade: Option<(usize, Weapon)>,
+    pub opponent: Option<u32>,
     pub trial: Option<Move>,
     pub sample: Option<Observation>,
 }
 
 impl Brain {
+    /// The offer expires if this driver changes item, changes its mind or misses the box.
+    pub(crate) fn trading_at(&self, index: usize, now: f64, held: Weapon) -> bool {
+        self.decision.action == Move::Trade
+            && self.loot == Some(index)
+            && self.decision.trade == Some((index, held))
+            && self.decision.next > now
+    }
+
     /// The most recent learned individual choice.
     pub fn maneuver(&self) -> Move {
         self.decision.action
@@ -115,8 +161,8 @@ impl Brain {
             .filter(|m| m.id != p.id && !scene.world.is_dummy(m.id))
         {
             if m.team == p.team {
-                down |= !m.alive;
-                if m.alive {
+                down |= !m.alive || m.frozen_until > now;
+                if m.alive && m.frozen_until <= now {
                     ally = ally.min(gap(k, m.kart));
                 }
             } else if let Some(t) = trails.get(&m.id) {
@@ -148,6 +194,35 @@ impl Brain {
             > k.y + 2.5;
         let contact = visible.is_some() || report.is_some();
         let bit = |v: bool| if v { 1.0 } else { 0.0 };
+        // A driver can see a box but cannot know the draw. Reject short
+        // horizontal distances that would mean going through a bridge.
+        let trade = p
+            .weapon
+            .filter(|&w| scene.world.can_trade(w))
+            .filter(|_| {
+                !p.carrying && !p.charging && p.running.is_none() && p.cooldown_until <= now
+            })
+            .and_then(|w| {
+                scene
+                    .world
+                    .boxes()
+                    .enumerate()
+                    .filter(|(_, b)| b.active && gap(k, b) < 26.0 && (b.y - k.y).abs() < 2.5)
+                    .filter(|(i, b)| {
+                        super::line_clear(scene.nav.arena(), k.x, k.y, k.z, b.x, b.z)
+                            && !scene.world.drivers().any(|m| {
+                                m.alive
+                                    && scene.teammate_bot(&m).is_some_and(|b| b.loot == Some(*i))
+                            })
+                    })
+                    .min_by(|(_, a), (_, b)| gap(k, a).total_cmp(&gap(k, b)))
+                    .map(|(i, b)| (i, w, b))
+            });
+        let facing = js::cos(heading(&target, k) - target.yaw);
+        let closing = ((target.vx - k.vx) * (k.x - target.x)
+            + (target.vz - k.vz) * (k.z - target.z))
+            / d.max(1.0);
+        let pursuit = visible.is_some() && d < 36.0 && js::cos(angle) < -0.25 && facing > 0.65;
         let obs = Observation {
             slot,
             x: [
@@ -167,6 +242,25 @@ impl Brain {
                 (p.hp / rules().weapons.max_hp) as f32,
                 (k.speed / rules().physics.max_speed) as f32,
                 bit(visible.is_some_and(|e| e.shield_until > now)),
+                bit(visible.is_some()),
+                bit(pursuit),
+                if visible.is_some() {
+                    facing as f32
+                } else {
+                    0.0
+                },
+                if visible.is_some() {
+                    (closing / 25.0).clamp(-1., 1.) as f32
+                } else {
+                    0.0
+                },
+                bit(visible.is_some_and(|e| e.carrying)),
+                bit(visible
+                    .is_some_and(|e| e.weapon.is_some_and(|w| !rules().weapons.spec(w).secret))),
+                bit(trade.is_some()),
+                trade.map_or(0., |(_, _, b)| (gap(k, &b) / 26.) as f32),
+                trade.map_or(0., |(_, _, b)| js::cos(heading(k, &b) - k.yaw) as f32),
+                visible.map_or(0., |e| (e.hp / rules().weapons.max_hp) as f32),
             ],
         };
         let decision = &mut self.decision;
@@ -175,7 +269,14 @@ impl Brain {
         } else {
             decision.focus = None;
         }
-        let context = (slot, down, own.safe(), enemy.safe());
+        let context = (
+            slot,
+            down,
+            own.safe(),
+            enemy.safe(),
+            pursuit,
+            trade.is_some(),
+        );
         let changed = decision.context != Some(context);
         if now < decision.next && (!changed || decision.trial.is_some()) {
             return;
@@ -196,6 +297,8 @@ impl Brain {
                 && (contact || (slot < 16 && (decision.focus.is_some() || roof)));
             decision.action = obs.choose(&MODEL, ready);
         }
+        decision.trade = trade.map(|(i, w, _)| (i, w));
+        decision.opponent = visible.map(|e| e.id);
         decision.next = now + INTERVAL;
         decision.cover = None;
         if decision.action == Move::Evade && contact {

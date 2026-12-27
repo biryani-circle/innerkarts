@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crate::ctf::is_scoring;
 use crate::js;
 use crate::rng::Rng;
-use crate::rules::{FlagState, Weapon};
+use crate::rules::{FlagState, Weapon, rules};
 use crate::team::Team;
 
 use super::brain::{Brain, Trails};
@@ -66,7 +66,15 @@ fn hand_out<'a>(
                 return f64::INFINITY;
             };
             let has_it = if brain.job == job { KEEP_JOB } else { 0.0 };
-            cost(p) + brain.style.cost(job) - has_it
+            // Trained drivers share the full skill set. Let personality and
+            // continuity break close calls, never outweigh a long detour.
+            let preference = brain.style.cost(job) - has_it;
+            cost(p)
+                + if brain.play.is_some() {
+                    0.1 * preference
+                } else {
+                    preference
+                }
         };
         let Some(best) = (0..free.len()).reduce(|a, b| {
             if score(&free[b]) < score(&free[a]) {
@@ -121,7 +129,12 @@ impl TeamPlan {
         let (team, skill) = (self.team, self.skill);
         let (own, enemy) = (world.flag(team), world.flag(team.other()));
         let alive: Vec<Driver> = (world.drivers())
-            .filter(|p| p.alive && p.team == team && !world.is_dummy(p.id))
+            .filter(|p| {
+                p.alive
+                    && p.team == team
+                    && !world.is_dummy(p.id)
+                    && (self.policy.is_none() || p.carrying || p.frozen_until <= now)
+            })
             .collect();
         // Flag news is announced to everyone, so a plan can follow it after a short delay.
         let news = Some(News {
@@ -133,11 +146,10 @@ impl TeamPlan {
             self.news = news;
             self.next = js::min(self.next, now + skill.react);
         }
-        if let Some(policy) = &self.policy {
+        if self.policy.is_some() {
             // Use live simulation ticks, so 60 Hz rounding and server catch-up
             // cannot move a decision across a trainer transition boundary.
             if self.ticks_left == 0 {
-                self.play = Some(PLAYS[policy.best(policy::state(world, team))]);
                 self.ticks_left = STEP_SECONDS * crate::net::net().tick_hz;
                 self.next = now;
             }
@@ -147,6 +159,11 @@ impl TeamPlan {
             return;
         }
         self.next = now + skill.plan;
+        // Roles and the play respond to flag and roster news together. Waiting
+        // for the normal three-second deadline can leave the thief unopposed.
+        if let Some(policy) = &self.policy {
+            self.play = Some(PLAYS[policy.best(policy::state_at(world, team, now))]);
+        }
 
         let rush = self.play == Some(Play::Rush);
         let flank = self.play == Some(Play::Flank);
@@ -191,7 +208,26 @@ impl TeamPlan {
             };
             let hunters = (n as f64 * share).ceil() as i32;
             hand_out(&mut free, brains, hunters, Job::Hunt, |p| {
-                to(p, (&own).into()) - if p.weapon.is_some() { 20.0 } else { 0.0 }
+                let eta = to(p, (&own).into());
+                if self.play.is_some() {
+                    // Count the cost of arming along the way to the interception.
+                    let detour = if p.weapon.is_some() {
+                        0.0
+                    } else {
+                        world
+                            .boxes()
+                            .filter(|b| b.active && gap(p.kart, b) < 45.0)
+                            .map(|b| {
+                                to(p, (&b).into()) + nav.travel((&b).into(), (&own).into()) - eta
+                            })
+                            .fold(30.0, f64::min)
+                            .clamp(0., 30.)
+                            + 7.
+                    };
+                    eta + detour + (1. - p.hp / rules().weapons.max_hp) * 12.
+                } else {
+                    eta - if p.weapon.is_some() { 20.0 } else { 0.0 }
+                }
             });
         }
         if let Some(carrier) = carrier.filter(|_| skill.tactics) {
@@ -240,7 +276,9 @@ impl TeamPlan {
 
         // Everyone left follows their own nature, as long as somebody goes for the flag.
         let first = rng.below(nav.lanes().len());
-        let push = (late && lead < 0) || rush || flank;
+        // Once the play has covered its jobs, free trained drivers push
+        // the objective. Their learned local decisions can interrupt it.
+        let push = (late && lead < 0) || self.play.is_some();
         let nature = |p: &Driver| {
             brains
                 .get(&p.id)

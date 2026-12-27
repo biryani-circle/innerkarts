@@ -23,8 +23,8 @@ fn encounter(i: usize, action: Move) -> Option<(Observation, f32)> {
     let mut rng = Rng::from_entropy(9_000_000 + i as u64);
     let slot = i % 18;
     let weapon = rules().weapons.weapon_list.get(slot).copied();
-    let drill = i / 18 % 8;
-    let arena = if drill < 4 {
+    let drill = i / 18 % 12;
+    let arena = if drill < 4 || (8..10).contains(&drill) {
         Arena::showdown()
     } else {
         Arena::stormspire()
@@ -87,22 +87,35 @@ fn encounter(i: usize, action: Move) -> Option<(Observation, f32)> {
             place(35.0, 0.0, 0.0, 0.0),
             place(44.0 + rng.random() * 11.0, 0.0, spread * 3.0, 0.0),
         ),
+        8..=11 => {
+            let y = arena.surfaces.ground_at(0., 0., f64::INFINITY);
+            let dir = if drill % 2 == 0 { 1. } else { -1. };
+            (
+                place(0., y, 0., 0.),
+                place(dir * (10. + rng.random() * 17.), y, spread * 3., 0.),
+            )
+        }
         _ => (place(70.0, 0.0, -15.0, 0.0), place(70.0, 0.0, -34.0, 0.0)),
     };
     let heading = (b.x - a.x).atan2(b.z - a.z);
-    a.yaw = if drill == 1 || drill == 7 {
+    a.yaw = if matches!(drill, 1 | 7 | 9 | 11) {
         heading + PI
     } else {
         heading + spread * 0.35
     };
     b.yaw = heading + PI + (rng.random() - 0.5) * 2.5;
     for (id, mut k) in [(1, a), (3, b)] {
-        k.speed = rng.random() * 18.0;
+        k.speed = if id == 3 && drill >= 8 {
+            12. + rng.random() * 12.
+        } else {
+            rng.random() * 18.0
+        };
         k.vx = k.yaw.sin() * k.speed;
         k.vz = k.yaw.cos() * k.speed;
         lab.put(id, k);
         lab.set_shield_until(id, 0.0);
     }
+    lab.set_hp(3, 20. + 80. * rng.random());
     lab.set_hp(1, 25.0 + 75.0 * rng.random());
     if lab.driver(3).carrying.is_none() {
         lab.give_weapon(
@@ -127,6 +140,19 @@ fn encounter(i: usize, action: Move) -> Option<(Observation, f32)> {
     }
     if let Some(w) = weapon {
         lab.give_weapon(1, w, now);
+    }
+    // The contents are drawn on contact, after the choice. Both arms of
+    // every comparison start with exactly the same nearby opportunity.
+    if drill >= 8 || rng.random() < 0.4 {
+        let k = lab.kart(1);
+        let d = 4.0 + 16.0 * rng.random();
+        let angle = k.yaw + spread * 0.75;
+        let x = k.x + angle.sin() * d;
+        let z = k.z + angle.cos() * d;
+        if innerkarts_sim::bots::line_clear(arena, k.x, k.y, k.z, x, z) {
+            let y = arena.surfaces.ground_at(x, z, k.y);
+            lab.set_boxes(&[innerkarts_sim::arena::Spot { x, y, z }]);
+        }
     }
     lab.set_bot_policy(Team::Red, Policy::default());
     lab.trial(1, action);
@@ -178,18 +204,18 @@ fn encounter(i: usize, action: Move) -> Option<(Observation, f32)> {
     Some((obs, reward as f32))
 }
 
-fn compare(i: usize) -> Option<(Observation, [f32; 5])> {
+fn compare(i: usize) -> Option<(Observation, [f32; MOVES.len()])> {
     let (obs, base) = encounter(i, Move::Drive)?;
-    let mut values = [base; 5];
+    let mut values = [base; MOVES.len()];
     for action in MOVES.into_iter().skip(1) {
-        if obs.slot >= 16 && action != Move::Evade {
+        if !obs.available(action) {
             continue;
         }
         let (before, after) = encounter(i, action)?;
         assert_eq!(obs, before);
         values[action as usize] = after;
     }
-    let mean = values.iter().sum::<f32>() / 5.0;
+    let mean = values.iter().sum::<f32>() / MOVES.len() as f32;
     Some((obs, values.map(|r| r - mean)))
 }
 
@@ -224,7 +250,7 @@ fn train(n: usize) -> Model {
             }
         }
     }
-    let mut choices = [0; 5];
+    let mut choices = [0; MOVES.len()];
     for (obs, _) in data {
         choices[obs.choose(&model, true) as usize] += 1;
     }
@@ -240,7 +266,7 @@ fn train(n: usize) -> Model {
 fn evaluate(n: usize, model: Model) {
     let mut deltas = [0.0_f64; 18];
     let mut counts = [0; 18];
-    let mut choices = [0; 5];
+    let mut choices = [0; MOVES.len()];
     for i in 1_440_000..1_440_000 + n {
         if let Some((obs, values)) = compare(i) {
             let action = obs.choose(&model, true) as usize;
@@ -293,15 +319,18 @@ mod tests {
     #[test]
     fn embedded_model_uses_different_actions_with_the_same_pickup() {
         let model: Model = serde_json::from_str(include_str!("../src/bots/tactics.json")).unwrap();
-        let mut chosen = [[false; 5]; 16];
-        for i in 1_440_000..1_440_144 {
+        let mut chosen = [[false; MOVES.len()]; 16];
+        for i in 1_440_000..1_440_432 {
             if let Some((obs, _)) = encounter(i, Move::Drive) {
                 if obs.slot < 16 {
                     chosen[obs.slot][obs.choose(&model, true) as usize] = true;
                 }
             }
         }
-        let varied = |row: &[bool; 5]| row.iter().filter(|&&used| used).count() > 1;
+        for action in [Move::Trade, Move::Dodge, Move::Engage] {
+            assert!(chosen.iter().any(|row| row[action as usize]), "{action:?}");
+        }
+        let varied = |row: &[bool; MOVES.len()]| row.iter().filter(|&&used| used).count() > 1;
         assert!(
             chosen
                 .iter()

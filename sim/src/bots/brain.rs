@@ -365,6 +365,10 @@ impl Brain {
             return;
         }
         self.job = job;
+        if self.play.is_some() && self.decision.trial.is_none() {
+            self.decision.context = None;
+            self.decision.trade = None;
+        }
         self.think_in = js::min(self.think_in, self.skill.react / 1000.0);
     }
 
@@ -388,7 +392,13 @@ impl Brain {
                     && wrap(heading(k, e.kart) - k.yaw).abs() < VIEW
                     && clear_shot(scene.nav.arena(), k.into(), e.kart.into())
             };
-            if !(d < NOTICED_AT || in_view()) {
+            let rear = || {
+                self.play.is_some()
+                    && d < 36.0
+                    && clear_shot(scene.nav.arena(), k.into(), e.kart.into())
+                    && js::cos(heading(e.kart, k) - e.kart.yaw) > 0.65
+            };
+            if !(d < NOTICED_AT || in_view() || rear()) {
                 continue;
             }
             match self.seen.iter_mut().find(|(id, _)| *id == e.id) {

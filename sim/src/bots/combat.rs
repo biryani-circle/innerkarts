@@ -231,6 +231,13 @@ impl Brain {
         };
         let skill = self.skill;
         let action = self.decision.action;
+        if action == Move::Trade
+            && self.decision.trade.is_some_and(|(i, held)| {
+                held == w && self.loot == Some(i) && now < self.decision.next
+            })
+        {
+            return None;
+        }
         if action == Move::Wait && now < self.decision.next - INTERVAL * 0.5 {
             return None;
         }

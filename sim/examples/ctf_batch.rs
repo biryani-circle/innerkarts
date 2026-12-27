@@ -6,6 +6,7 @@ use innerkarts_sim::{
     game::{ConnId, Game, GameConfig},
     net::net,
     rng::Rng,
+    rules::rules,
     setup::Level,
     team::Team,
 };
@@ -106,12 +107,13 @@ impl Match {
                         continue;
                     }
                     let id = self.ids[i];
-                    assert!(throttle < 3 && steer < 7 && trigger < 3);
+                    assert!(throttle < 3 && steer < 7 && trigger < 4);
                     lab.drive_tick(id, throttle as f64 - 1.0, (steer as f64 - 3.0) / 3.0, now);
                     if t == 0 {
                         match trigger {
                             1 => lab.press(id, f64::from(self.tick), now),
                             2 => lab.release(id, false, now),
+                            3 => lab.trade(id, now),
                             _ => {}
                         }
                     }
@@ -209,6 +211,11 @@ impl Match {
                     extra[0],
                     extra[1],
                     extra[2],
+                    0.,
+                    0.,
+                    0.,
+                    0.,
+                    0.,
                 ]
             };
             let visible = |at: Point| gap(k, &at) < 85. && clear_shot(arena, k.into(), at);
@@ -235,7 +242,7 @@ impl Match {
                 if q.team != p.team && !visible(q.kart.into()) {
                     continue;
                 }
-                tokens.push(local(
+                let mut other = local(
                     3.,
                     q.kart.into(),
                     q.kart.vx,
@@ -245,10 +252,20 @@ impl Match {
                         q.hp / 100.,
                         f64::from(u8::from(q.carrying)),
                     ],
-                ));
+                );
+                // Relative heading matters even when an opponent is stationary.
+                // A concealed pickup looks identical to empty hands.
+                (other[9], other[10]) = (q.kart.yaw - k.yaw).sin_cos();
+                other[11] = f64::from(u8::from(q.frozen_until > now));
+                other[12] = f64::from(u8::from(q.shield_until > now));
+                other[13] = q
+                    .weapon
+                    .filter(|&w| !rules().weapons.spec(w).secret)
+                    .map_or(0., |w| 1. + w as usize as f64);
+                tokens.push(other);
             }
-            let mut nearby = |mut points: Vec<[f64; 9]>, limit: usize| {
-                let dist = |x: &[f64; 9]| x[1] * x[1] + x[2] * x[2];
+            let mut nearby = |mut points: Vec<[f64; 14]>, limit: usize| {
+                let dist = |x: &[f64; 14]| x[1] * x[1] + x[2] * x[2];
                 points.sort_by(|a, b| dist(a).total_cmp(&dist(b)));
                 tokens.extend(points.into_iter().take(limit));
             };
@@ -296,7 +313,7 @@ impl Match {
                     .collect(),
                 2,
             );
-            tokens.resize(20, [0.; 9]);
+            tokens.resize(20, [0.; 14]);
             observations.push(json!([ego, tokens]));
         }
         json!({"obs":observations,"reward":reward,"potential":potential,"score":scores,
@@ -327,4 +344,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         out.flush()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use innerkarts_sim::rules::Weapon;
+
+    #[test]
+    fn teammates_share_status_and_concealed_weapons_stay_hidden() {
+        let mut game = Match::new(Start {
+            arena: "showdown".into(),
+            seed: 912,
+            control: "all".into(),
+            record: false,
+        });
+        let teammate = game.ids[1];
+        for w in [Weapon::Mine, Weapon::Rocket] {
+            let mut lab = game.g.lab();
+            lab.give_weapon(teammate, w, NOW);
+            lab.set_frozen_until(teammate, NOW + 900.);
+            lab.set_shield_until(teammate, NOW + 400.);
+            let obs = game.step(None);
+            let token = &obs["obs"][0][1][4];
+            assert_eq!(token[0], 3.);
+            assert_eq!(token[6], 1.);
+            assert_eq!(token[11], 1.);
+            assert_eq!(token[12], 1.);
+            assert_eq!(
+                token[13],
+                if w == Weapon::Mine {
+                    0.
+                } else {
+                    1. + w as usize as f64
+                }
+            );
+        }
+        assert_eq!(game.step(Some([[1, 3, 3]; N]))["tick"], DT);
+    }
 }

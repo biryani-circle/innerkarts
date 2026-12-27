@@ -12,6 +12,7 @@ use super::place::{Point, gap, heading, wrap};
 use super::policy::Play;
 use super::sight::line_clear;
 use super::style::Job;
+use super::tactics::Move;
 use super::world::{Driver, DriverId, Flag, World};
 
 /// How long a hunter stays on one enemy, in milliseconds.
@@ -487,7 +488,9 @@ impl Brain {
             }
         }
         let enemy_flag_taken = theirs.state == FlagState::Carried;
-        if self.job == Job::Kill || (self.style.free() == Job::Kill && enemy_flag_taken) {
+        if self.job == Job::Kill
+            || (self.play.is_none() && self.style.free() == Job::Kill && enemy_flag_taken)
+        {
             return self.stalk(scene, trails, theirs, rng);
         }
         if matches!(self.job, Job::Defend | Job::Camp) || enemy_flag_taken {
@@ -529,7 +532,12 @@ impl Brain {
             .map(|mate| mate.loot)
             .collect();
         let keen = if self.job == Job::Defend { 1.6 } else { 1.0 };
-        let mut best = self.skill.box_detour * self.style.box_detour() * keen;
+        let preference = if self.play.is_some() {
+            1.0
+        } else {
+            self.style.box_detour()
+        };
+        let mut best = self.skill.box_detour * preference * keen;
         if self.play.is_some() {
             best = best.min(match (self.play, self.job) {
                 (_, Job::Escort | Job::Hunt) => 12.0,
@@ -565,7 +573,12 @@ impl Brain {
             && foe.shield_until <= now;
         let marked = Some(foe.id) == self.mark && self.style.reckless();
         let eager = if self.job == Job::Attack { 24.0 } else { 38.0 };
-        let reach = eager * self.nerve * self.style.reach() * self.temper.aggression();
+        let preference = if self.play.is_some() {
+            1.0
+        } else {
+            self.style.reach()
+        };
+        let reach = eager * self.nerve * preference * self.temper.aggression();
         if self.play.is_some() && !foe.carrying {
             let leash = match self.job {
                 Job::Attack if self.play == Some(Play::Rush) => 8.0,
@@ -651,7 +664,27 @@ impl Brain {
             }
             let committed = self.play.is_some()
                 && (urgent || taking || matches!(errand.purpose, Purpose::Cut(..)));
-            if errand.purpose != Purpose::Return && !committed {
+            let decision = &self.decision;
+            let trade = decision.trade.filter(|&(i, w)| {
+                decision.action == Move::Trade
+                    && p.weapon == Some(w)
+                    && scene.world.boxes().nth(i).is_some_and(|b| b.active)
+            });
+            let engage = decision.opponent.filter(|&id| {
+                decision.action == Move::Engage
+                    && p.weapon.is_some()
+                    && self.enemies(scene).iter().any(|e| e.id == id)
+            });
+            if let Some((i, _)) = trade.filter(|_| !taking && errand.purpose != Purpose::Return) {
+                self.loot = Some(i);
+                errand = Errand::to(Goal::Loot(i), Purpose::Loot(i));
+            } else if let Some(id) = engage.filter(|_| !committed) {
+                self.loot = None;
+                errand = Errand::after(id, Purpose::Hunt(id));
+            } else if errand.purpose != Purpose::Return
+                && !committed
+                && !matches!(decision.action, Move::Dodge | Move::Evade)
+            {
                 errand = self.pick_fight(scene).unwrap_or(errand);
             }
         }

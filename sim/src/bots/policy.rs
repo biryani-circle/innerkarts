@@ -25,11 +25,16 @@ pub const PLAYS: [Play; 3] = [Play::Rush, Play::Flank, Play::Cover];
 
 /// Flag possession crossed with whether a teammate is waiting to respawn.
 pub fn state(world: &impl World, team: Team) -> usize {
+    state_at(world, team, f64::INFINITY)
+}
+
+/// Include drivers temporarily unable to move in the missing-teammate state.
+pub fn state_at(world: &impl World, team: Team, now: f64) -> usize {
     let own = world.flag(team).state;
     let enemy = world.flag(team.other()).state;
     let down = world
         .drivers()
-        .any(|p| p.team == team && !p.alive && !world.is_dummy(p.id));
+        .any(|p| p.team == team && (!p.alive || p.frozen_until > now) && !world.is_dummy(p.id));
     let flags = if own == FlagState::Dropped || enemy == FlagState::Dropped {
         4
     } else {

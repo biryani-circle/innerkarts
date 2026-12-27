@@ -420,6 +420,7 @@ window.addEventListener('keydown', (e) => {
   // By position on the number row, so it works on every keyboard layout
   const emote = EMOTE_CODES.indexOf(e.code);
   if (emote >= 0) { react(emote); return; }
+  if (e.code === 'KeyF') { requestTrade(); return; }
   keys.add(e.code);
   if (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyJ') firePress(e.code);
   if (e.code === 'Tab') showBoard = true;
@@ -460,6 +461,17 @@ const touch = bindTouch($('touch'), $('stick'), $('w-slot'), {
 window.addEventListener('pointerup', () => sfx.wake());
 $('touch-scores').onclick = () => { showBoard = !showBoard; };
 $('touch-menu').onclick = openSettings;
+let tradeUntil = 0, tradePid = -1, randomPickups = false;
+function canRequestTrade() {
+  return meAlive && !spectating && !randomPickups && !!me.weapon && !(me.fl & (8 | 16 | 64 | 128)) && !chargeT0 && isLive(phase);
+}
+function requestTrade() {
+  if (!canRequestTrade()) return;
+  send({ t: 'trade', pid: me.pid });
+  tradeUntil = performance.now() + 1500;
+  tradePid = me.pid;
+}
+$('touch-trade').onclick = requestTrade;
 $('sp-prev').onclick = () => watchNext(-1);
 $('sp-next').onclick = () => watchNext(1);
 $('sp-view').onclick = () => spectatorKey('KeyC');
@@ -485,6 +497,7 @@ function firePress(src) {
 let mix = null; // what the Randomizer made of the weapon I pressed last
 function beginFire() {
   if (!meAlive || (!me.weapon && !(me.fl & 8)) || (me.fl & 16) || !isLive(phase)) return;
+  tradeUntil = 0;
   firePid = me.pid;
   send({ t: 'fire', d: 1, s: ++fireSeq, w: firePid, ...stamp() });
   chargeT0 = 0;
@@ -686,7 +699,9 @@ function onMsg(m) {
       // Also arrives when switching between driving and spectating, so start clean
       myId = m.id; myTeam = m.team; capLimit = m.capLimit;
       spectating = !myId;
-      if (m.su && !superUser) { mixed = !!m.random; showWeaponMenu(); }
+      randomPickups = !!m.random;
+      tradeUntil = 0;
+      if (m.su && !superUser) { mixed = randomPickups; showWeaponMenu(); }
       kart = prediction = deathPos = watchPos = null;
       meAlive = false;
       watchId = chargeT0 = killer = 0;
@@ -1117,6 +1132,12 @@ function updateHud() {
   if (def && chargeT0) {
     const percent = Math.round(chargeFraction((performance.now() - chargeT0) / 1000, w) * 100);
     txt = percent + '% · release to fire';
+  }
+  const canTrade = canRequestTrade();
+  $('touch-trade').hidden = !canTrade;
+  if (canTrade) {
+    if (tradePid === me.pid && performance.now() < tradeUntil) txt = 'Trade at next box';
+    else if (!touch.on) txt += ' · F to trade';
   }
   setText('w-ammo', txt);
   setText('w-count', def && (def.count > 1 || own?.times) ? me.ammo : '');

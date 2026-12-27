@@ -2,7 +2,7 @@
 
 Open [CTF_Lab.ipynb](CTF_Lab.ipynb) in Jupyter with the complete ZIP extracted. The notebook is also the design and cost worksheet. Its default cells do planning only. It uses the game's Rust physics, the two exported arenas and the 16 standard pickups. Randomizer is excluded.
 
-**Scope.** The code is a single-machine research prototype. It includes policy training, side-swapped evaluation, checkpoint resume and selected-match recording. The distributed collector, league, human imitation dataset, distillation and live neural inference are future work. Existing Hard bots stay installed. No new training run or replay render was performed while assembling the kit.
+**Scope.** The code is a single-machine research prototype. It includes policy training, side-swapped evaluation, checkpoint resume and selected-match recording. The distributed collector, league, human imitation dataset, distillation and live neural inference are future work. Existing Hard bots stay installed. The included Hard weights run on CPU. The neural pilot starts with fresh weights.
 
 ## Set up a pilot
 
@@ -10,7 +10,17 @@ Use Python 3.11 or 3.12 with a compatible PyTorch 2.x build, Jupyter, Rust 1.85+
 
 From the extracted project root, launch `jupyter lab training/CTF_Lab.ipynb`. The notebook uses `training/kartlab` directly. Set the run folder to persistent storage and select a fresh name for each experiment. To create another source backup from the project root, run `python3 training/pack.py`. This command leaves training outputs separate. Pass an optional new ZIP filename to preserve multiple versions.
 
+For the live bots, use the notebook's optional **RUN_CPU** section. It works on an isolated copy. Read [the current results](../docs/ctf-bots.md) before scaling up. For longer neural runs, **SAVE_EVERY** controls the number of batches between checkpoints. The last batch always saves.
+
+The v2 actor shares its weights across every position. Its inputs include other drivers' relative headings, freeze and shield status and visible weapon categories. It has a fourth trigger option. It can risk a trade when a visible box is nearby and the weapon is ready. The game draws a different weapon only on contact. Use a fresh run directory for v2. The previous three-option checkpoints require their original source backup.
+
 ## Replay a game
+
+You can record the embedded Hard teams without PyTorch or a GPU. From the project root, run the command below. It requires the Rust toolchain, Node and Python.
+
+```sh
+PYTHONPATH=training python3 -c "from kartlab.replay import record; print(record('match.ik.zip', seconds=90))"
+```
 
 Use the notebook's recording cell for the installed Hard bots or a neural checkpoint. Download the resulting `.ik.zip` from the training machine. On your own machine, run the command below with the path to the tape. Use a trusted archive because it includes executable game JavaScript.
 

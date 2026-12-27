@@ -277,3 +277,202 @@ fn waiting_delays_a_clear_shot_then_releases_it() {
     let late = launch_tick(Move::Wait);
     assert!(late >= net().tick_hz * 3 / 5 && early < late);
 }
+
+#[test]
+fn simultaneous_pickups_can_go_to_either_driver_or_both() {
+    use innerkarts_sim::{arena::Spot, kart::Kart};
+    for random in [false, true] {
+        let mut g = game(Level::Hard, random, false);
+        let mut lab = g.lab();
+        for id in [1, 5] {
+            lab.put(id, Kart::new(0., 3., 0., 0.));
+        }
+        lab.put(2, Kart::new(0., 9., 0., 0.));
+        lab.spend(2);
+        let mut outcomes = [0; 3];
+        for n in 0..100 {
+            lab.set_boxes(&[Spot {
+                x: 0.,
+                y: 3.,
+                z: 0.,
+            }]);
+            lab.spend(1);
+            lab.spend(5);
+            lab.roll_next((n as f64 + 0.5) / 100.);
+            lab.update_boxes(NOW);
+            assert!(!lab.boxes()[0].1);
+            assert!(lab.driver(2).weapon.is_none());
+            match (lab.driver(1).weapon, lab.driver(5).weapon) {
+                (Some(_), None) => outcomes[0] += 1,
+                (None, Some(_)) => outcomes[1] += 1,
+                (Some(_), Some(_)) => outcomes[2] += 1,
+                _ => panic!("no winner"),
+            }
+        }
+        if random {
+            assert_eq!(outcomes, [100, 0, 0]);
+        } else {
+            assert!(outcomes.iter().all(|&n| n > 0), "{outcomes:?}");
+        }
+    }
+}
+
+#[test]
+fn trade_requires_a_current_request_and_a_different_legal_item() {
+    use innerkarts_sim::{arena::Spot, kart::Kart};
+    for (random, alternative) in [(false, true), (true, true), (false, false)] {
+        let config = GameConfig {
+            always_run: true,
+            bots: false,
+            random,
+            items: if alternative {
+                vec![Weapon::Mine, Weapon::Rocket]
+            } else {
+                vec![Weapon::Mine]
+            },
+            ..GameConfig::default()
+        };
+        let mut g = Game::new(config, Arena::stormspire(), Rng::from_seed(42), NOW);
+        let conn = ConnId(50);
+        g.connect(conn);
+        g.receive(conn, r#"{"t":"join","name":"test","team":"red"}"#, NOW);
+        let id = g.lab().driver_of(conn).unwrap();
+        g.lab().give_weapon(id, Weapon::Mine, NOW);
+        let pid = g.lab().driver(id).pickup_id;
+        let trade = |pid| serde_json::json!({"t":"trade","pid":pid}).to_string();
+        g.lab().put(id, Kart::new(0., 3., 0., 0.));
+        g.lab().set_boxes(&[Spot {
+            x: 0.,
+            y: 3.,
+            z: 0.,
+        }]);
+        g.receive(conn, &trade(pid + 1), NOW);
+        g.lab().update_boxes(NOW);
+        assert!(g.lab().boxes()[0].1);
+        g.receive(conn, &trade(pid), NOW);
+        g.lab().update_boxes(NOW + 1501.);
+        assert!(g.lab().boxes()[0].1);
+        g.receive(conn, &trade(pid), NOW + 1600.);
+        g.lab().update_boxes(NOW + 1620.);
+        let swapped = !random && alternative;
+        assert_eq!(g.lab().boxes()[0].1, !swapped);
+        assert_eq!(
+            g.lab().driver(id).weapon,
+            Some(if swapped {
+                Weapon::Rocket
+            } else {
+                Weapon::Mine
+            })
+        );
+        g.lab().set_boxes(&[Spot {
+            x: 0.,
+            y: 3.,
+            z: 0.,
+        }]);
+        g.lab().update_boxes(NOW + 1650.);
+        assert!(g.lab().boxes()[0].1);
+    }
+}
+
+#[test]
+fn a_frozen_hunter_is_replaced_before_the_next_three_second_decision() {
+    let mut g = game(Level::Hard, false, false);
+    let base = Arena::stormspire().flag_bases.red;
+    g.lab().put(
+        5,
+        innerkarts_sim::kart::Kart::new(base.x, base.y, base.z, 0.),
+    );
+    g.lab().update_flags(NOW, net().step);
+    let mut policy = Policy::default();
+    policy.0[6] = [0., 0., 1.];
+    g.lab().set_bot_policy(Team::Red, policy);
+    advance(&mut g, 1);
+    let hunter = (1..=4)
+        .find(|&id| g.lab().brain(id).unwrap().job() == Job::Hunt)
+        .unwrap();
+    assert_eq!(g.lab().brain(hunter).unwrap().play(), Some(Play::Rush));
+    g.lab().set_frozen_until(hunter, NOW + 2000.);
+    advance(&mut g, net().tick_hz / 2);
+    let lab = g.lab();
+    for id in (1..=4).filter(|&id| id != hunter) {
+        let bot = lab.brain(id).unwrap();
+        assert_eq!(bot.play(), Some(Play::Cover));
+        assert_eq!(bot.job(), Job::Hunt);
+    }
+}
+
+#[test]
+fn a_bot_taking_the_trade_action_exchanges_its_pickup_on_contact() {
+    use innerkarts_sim::{arena::Spot, bots::tactics::Move, kart::Kart};
+    let mut g = showdown_duel(
+        Kart::new(-12.0, 8.16, 0.0, std::f64::consts::FRAC_PI_2),
+        Kart::new(12.0, 8.16, 0.0, 0.0),
+        Weapon::Rocket,
+        43,
+    );
+    g.lab().set_boxes(&[Spot {
+        x: -6.,
+        y: 8.16,
+        z: 0.,
+    }]);
+    let before = g.lab().driver(1).pickup_id;
+    g.lab().trial(1, Move::Trade);
+    for _ in 0..net().tick_hz {
+        advance(&mut g, 1);
+        let driver = g.lab().driver(1);
+        if driver.pickup_id != before {
+            assert_ne!(driver.weapon, Some(Weapon::Rocket));
+            assert!(driver.weapon.is_some());
+            assert!(!g.lab().boxes()[0].1);
+            return;
+        }
+    }
+    panic!("driver missed the box");
+}
+
+#[test]
+fn a_team_of_specialists_still_rotates_through_defense_and_attack() {
+    use innerkarts_sim::{kart::Kart, setup::BotKind};
+    let arena = Arena::stormspire();
+    for style in BotKind::ALL {
+        let cfg = GameConfig {
+            always_run: true,
+            bot_styles: vec![style],
+            ..GameConfig::default()
+        }
+        .with_bot_level(Level::Hard);
+        let mut g = Game::new(cfg, arena, Rng::from_seed(21), NOW);
+        let mut lab = g.lab();
+        lab.clear_boxes();
+        lab.set_bot_policy(Team::Red, Policy([[0., 0., 1.]; 10]));
+        // Move the two closest helpers out of play, leaving the same two
+        // teammates to cover both objectives.
+        for id in 1..=4 {
+            let at = if id <= 2 {
+                arena.flag_bases.red
+            } else {
+                arena.flag_bases.blue
+            };
+            lab.put(
+                id,
+                Kart::new(at.x + (id % 2) as f64 * 6., at.y, at.z + 9., 0.),
+            );
+        }
+        advance(&mut g, 1);
+        for id in 1..=4 {
+            assert_eq!(
+                g.lab().brain(id).unwrap().job(),
+                if id <= 2 { Job::Defend } else { Job::Attack }
+            );
+        }
+        for id in 1..=2 {
+            g.lab().set_frozen_until(id, NOW + 1800.);
+        }
+        advance(&mut g, net().tick_hz / 2);
+        let jobs = [3, 4].map(|id| g.lab().brain(id).unwrap().job());
+        assert!(
+            jobs.contains(&Job::Attack) && jobs.contains(&Job::Defend),
+            "{style:?} {jobs:?}"
+        );
+    }
+}

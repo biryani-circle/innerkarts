@@ -348,6 +348,14 @@ impl Lab<'_> {
         self.game.give_loot(slot, weapon, now);
     }
 
+    /// Ask to trade the current pickup using the same request as a live player.
+    pub fn trade(&mut self, id: u32, now: f64) {
+        let slot = self.slot(id);
+        let pickup = self.game.players[slot].pickup_id;
+        self.game
+            .on_message(slot, super::messages::Inbound::Trade(pickup), now);
+    }
+
     /// `press(p, seq)`. The JavaScript's own callers leave the number out: 0.
     pub fn press(&mut self, id: u32, seq: f64, now: f64) {
         let slot = self.slot(id);

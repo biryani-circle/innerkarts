@@ -33,6 +33,8 @@ pub(super) enum Inbound {
     Drive(Drive),
     /// `fire`: the use button went down or up.
     Fire(Fire),
+    /// Opt into trading the pickup identified by the snapshot.
+    Trade(u32),
     /// `ping`: time the trip here and back. `c` comes back in the answer.
     Ping {
         /// The sender's own counter or clock.
@@ -151,6 +153,7 @@ pub(super) fn parse(text: &str) -> Option<Inbound> {
             view: number(&m, "b"),
             held: number(&m, "h"),
         }),
+        "trade" => Inbound::Trade(u32::try_from(m.get("pid")?.as_u64()?).ok()?),
         "ping" => Inbound::Ping { c: number(&m, "c") },
         "ram" => Inbound::Ram {
             victim: number(&m, "v"),

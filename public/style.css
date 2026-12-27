@@ -283,7 +283,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 2px; 
 }
 
 /* ---------- thumbs ---------- */
-#touch, #touch-buttons, #spectate div { display: none; }
+#touch, #touch-buttons, #touch-trade, #spectate div { display: none; }
 .touch { --l: env(safe-area-inset-left, 0px); --r: env(safe-area-inset-right, 0px); --b: env(safe-area-inset-bottom, 0px); --t: env(safe-area-inset-top, 0px); overscroll-behavior: none; }
 .touch #hud kbd, .touch #sp-keys { display: none; }
 .touch #touch { display: block; position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
@@ -302,7 +302,8 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; margin: 0 2px; 
 .touch #w-ammo { font-size: 12px; }
 
 .touch #touch-buttons { display: flex; gap: 6px; position: absolute; z-index: 3; top: calc(var(--t) + 10px); right: calc(var(--r) + 12px); }
-.touch #touch-buttons button, .touch #reactions #emote-toggle, #spectate button { width: 44px; min-height: 44px; height: 44px; padding: 0; border: 3px solid #5c35a8; border-radius: 14px; background: var(--plum); box-shadow: 0 3px 0 var(--plum-deep); color: #fff; font: 400 20px/1 var(--display); pointer-events: auto; touch-action: manipulation; }
+.touch #touch-trade { display: block; margin: 4px 14px 0 0; -webkit-text-stroke: 0; }
+.touch #touch-trade, .touch #touch-buttons button, .touch #reactions #emote-toggle, #spectate button { width: 44px; min-height: 44px; height: 44px; padding: 0; border: 3px solid #5c35a8; border-radius: 14px; background: var(--plum); box-shadow: 0 3px 0 var(--plum-deep); color: #fff; font: 400 20px/1 var(--display); pointer-events: auto; touch-action: manipulation; }
 #touch-buttons svg { display: block; width: 22px; margin: auto; fill: #fff; }
 .touch #reactions { z-index: 3; inset: calc(var(--t) + 10px) calc(var(--r) + 112px) auto auto; }
 .touch #reactions #emote-toggle { font-size: 0; }

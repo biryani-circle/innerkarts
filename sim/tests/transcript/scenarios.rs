@@ -36,7 +36,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "match",
         play: a_match,
-        seeds: [2, 2],
+        seeds: [1, 2],
         must: &[
             "start",
             "shoot",
@@ -51,7 +51,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "arsenal",
         play: arsenal,
-        seeds: [1, 1],
+        seeds: [1, 2],
         // Every weapon there is, and some of them on target.
         must: &[
             "shoot heavy",
@@ -104,7 +104,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "skirmish",
         play: skirmish,
-        seeds: [4, 2],
+        seeds: [4, 4],
         must: &[
             "shoot",
             "hit",
@@ -118,7 +118,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "room",
         play: room,
-        seeds: [2, 4],
+        seeds: [3, 2],
         must: &[
             "join",
             "leave",

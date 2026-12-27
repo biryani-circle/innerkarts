@@ -1,6 +1,7 @@
 import { WEAPONS, WEAPON_LIST, LOB_LIST, MELEE_LIST } from './weapons.js';
 
 // Choices offered when creating a game. The server clamps whatever a client sends.
+// Hard is the trained teams, and the only level in the menu. The others still work when a request names them.
 export const LEVELS = ['easy', 'normal', 'hard'];
 export const PICKUPS = ['all', 'lobs', 'melee', 'random', 'custom'];
 export const BOT_TYPES = {
@@ -17,7 +18,7 @@ export const LIMITS = {
 };
 
 export function cleanSetup(raw) {
-  const setup = { level: LEVELS.includes(raw?.level) ? raw.level : 'normal', pickups: PICKUPS.includes(raw?.pickups) ? raw.pickups : 'all' };
+  const setup = { level: LEVELS.includes(raw?.level) ? raw.level : 'hard', pickups: PICKUPS.includes(raw?.pickups) ? raw.pickups : 'all' };
   if (setup.pickups === 'custom') {
     const items = WEAPON_LIST.filter((w) => Array.isArray(raw.items) && raw.items.includes(w));
     if (items.length && items.length < WEAPON_LIST.length) setup.items = items;
@@ -40,7 +41,7 @@ export function cleanSetup(raw) {
 export const pickupList = ({ pickups, items }) => ({ lobs: LOB_LIST, melee: MELEE_LIST, custom: items })[pickups] ?? null;
 
 export function describeSetup({ level, pickups, items, styles, bots, captures, minutes }) {
-  const crew = bots ? `${bots} ${level} bot${bots === 1 ? '' : 's'}${styles ? ` (${styles.map((s) => BOT_TYPES[s].label).join(', ')})` : ''}` : 'No bots';
+  const crew = bots ? `${bots} ${level === 'hard' ? '' : `${level} `}bot${bots === 1 ? '' : 's'}${styles ? ` (${styles.map((s) => BOT_TYPES[s].label).join(', ')})` : ''}` : 'No bots';
   const boxes = { lobs: 'Lobs only · ', melee: 'Melee only · ', random: 'Randomizer · ', custom: items?.length === 1 ? `${WEAPONS[items[0]].label} only · ` : `${items?.length} weapons · ` }[pickups] ?? '';
   return `${boxes}${crew} · First to ${captures} · ${minutes ? `${minutes} min` : 'No time limit'}`;
 }

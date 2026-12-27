@@ -6,7 +6,7 @@ test('game rules are clamped to safe values', () => {
   assert.deepEqual(cleanSetup({ level: 'hard', bots: 500, captures: -3, minutes: 4.4 }),
     { level: 'hard', pickups: 'all', bots: 100, captures: 1, minutes: 4 });
   assert.deepEqual(cleanSetup({ level: '__proto__', bots: 'x', captures: NaN }),
-    { level: 'normal', pickups: 'all', bots: 7, captures: 10, minutes: 0 });
+    { level: 'hard', pickups: 'all', bots: 7, captures: 10, minutes: 0 });
   assert.deepEqual(cleanSetup(null), cleanSetup({}));
 });
 
@@ -14,7 +14,7 @@ test('game rules are clamped to safe values', () => {
 test('only known kinds of bots are kept, and no kind at all means no bots', () => {
   const setup = cleanSetup({ bots: 6, styles: ['hunter', 'camper', 'nope'] });
   assert.deepEqual(setup.styles, ['hunter', 'camper']);
-  assert.match(describeSetup(setup), /6 normal bots \(Hunter, Camper\)/);
+  assert.match(describeSetup(setup), /6 bots \(Hunter, Camper\)/);
   assert.equal(cleanSetup({ bots: 6, styles: [] }).bots, 0);
   assert.match(describeSetup(cleanSetup({ bots: 6, styles: [] })), /^No bots/);
   assert.equal(cleanSetup({ bots: 11 }).styles, undefined, 'all kinds unless told otherwise');

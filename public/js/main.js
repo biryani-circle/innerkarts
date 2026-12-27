@@ -8,7 +8,7 @@ import { Sfx } from './audio.js';
 import { bindLobby } from './lobby.js';
 import { icons } from './icons.js';
 import { loadSettings, saveSettings, bindSettings } from './settings.js';
-import { Announcer, RANK, flagStatus, flagBanner, objective, mvp } from './ctf-hud.js';
+import { Announcer, RANK, flagBanner, objective, mvp } from './ctf-hud.js';
 import { isSuperName as superName } from '/shared/setup.js';
 import { MIXES, mixOf } from '/shared/mixes.js';
 import { ServerClock } from './clock.js';
@@ -23,7 +23,8 @@ import { ARENA, KILL_Y, platforms, walls, flagBases, waypoints, wpEdges, BOUNDS 
 import { WEAPONS, WEAPON_LIST, MAX_HP, PROJ, STICKY, LETHAL, SEQ, STRIKE, SLASH, slashHits, PUNCH, gloveAt, punchHits, chargePower, shownPower, ARROW, arrowBlocks, lobArrow, ballLaunch, volleyPower, chargeFraction, strikeSpot, lobLaunch, shotLaunch, orbitBall } from '/shared/weapons.js';
 
 const WEAPON_NAMES = [null, ...WEAPON_LIST];
-const HOW_LABEL = { fell: '☁️', reset: '♻️', ram: '🧊' };
+const HOW_LABEL = { ram: 'Rammed' };
+const HOW_MARK = { fell: '☁️', ram: '🧊' }; // in the log, where no weapon did it
 for (const w of WEAPON_LIST) HOW_LABEL[w] = WEAPONS[w].label;
 
 const $ = (id) => document.getElementById(id);
@@ -161,8 +162,21 @@ function applySetting(key) {
 function openSettings() {
   releaseControls();
   $('switch-mode').textContent = spectating ? 'Join match' : 'Spectate';
+  showSide();
   dialog.showModal();
 }
+// Which side I drive for, and the button to change it
+function showSide() {
+  $('side').hidden = spectating || !myTeam;
+  if ($('side').hidden) return;
+  $('side').dataset.team = myTeam;
+  $('side-name').textContent = teamName(myTeam);
+  $('change-team').textContent = `Switch to ${teamName(otherTeam(myTeam))}`;
+}
+$('change-team').addEventListener('click', () => {
+  send({ t: 'team' });
+  dialog.close();
+});
 dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
 $('switch-mode').addEventListener('click', () => {
   send(spectating ? joinAs : { t: 'spectate' });
@@ -193,13 +207,30 @@ function spectatorKey(code) {
 // The driver the camera follows, or their wreck until they respawn.
 function spectatorFocus(poses) {
   if (!roster.has(watchId)) watchNext(1);
-  const pose = poses.get(watchId);
-  if (pose && remote.get(watchId).fl & 1) {
-    if (!watchPos) world.snapCamera(pose);
+  return follow(watchId, poses);
+}
+function follow(id, poses) {
+  const pose = poses.get(id);
+  if (pose && remote.get(id).fl & 1) {
+    // Also when they were wrecked and are back at their base
+    if (!watchPos || Math.hypot(pose.x - watchPos.x, pose.z - watchPos.z) > 40) world.snapCamera(pose);
     watchPos = { ...pose, y: Math.max(pose.y, -6) };
   }
-  else if (watchPos) Object.assign(watchPos, world.wreckPose(watchId));
+  else if (watchPos) Object.assign(watchPos, world.wreckPose(id));
   return watchPos;
+}
+
+// ---------- wrecked ----------
+
+// First my own wreck, then whoever did it. After that any button puts me back on the track.
+const WRECK_VIEW_MS = 2000;
+const NOT_RESPAWN = ['Escape', 'Tab', 'KeyM', 'KeyN']; // these have a job of their own
+let killer = 0, wreckedAt = 0;
+const isWrecked = () => !!myId && !meAlive && isLive(phase);
+const canRespawn = () => isWrecked() && me.respawnIn <= 0;
+const watchesKiller = () => isWrecked() && roster.has(killer) && performance.now() - wreckedAt > WRECK_VIEW_MS;
+function wreckFocus(poses) {
+  return (watchesKiller() && follow(killer, poses)) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));
 }
 
 // ---------- reactions ----------
@@ -365,6 +396,7 @@ window.addEventListener('keydown', (e) => {
   if (document.activeElement === $('name')) return;
   if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
+  if (canRespawn() && !NOT_RESPAWN.includes(e.code)) send({ t: 'respawn' });
   if (e.code === 'KeyQ' && !spectating && meAlive) {
     // A super user's second Q takes the same weapon as last time
     if (superUser && lastPick && !$('emotes').hidden) takeWeapon(...lastPick);
@@ -398,7 +430,6 @@ window.addEventListener('keydown', (e) => {
     announce(settings.minimap ? 'Mini-map on' : 'Mini-map off', '#fff', 900);
   }
   if (spectating) spectatorKey(e.code);
-  if (e.code === 'KeyR' && meAlive) send({ t: 'reset' });
 });
 window.addEventListener('keyup', (e) => {
   keys.delete(e.code);
@@ -408,6 +439,7 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('mousedown', (e) => {
   if (world && !dialog.open && e.button === 0 && !e.target.closest('#reactions')) {
     openEmotes(false);
+    if (canRespawn()) send({ t: 'respawn' });
     firePress('Mouse');
   }
 });
@@ -507,6 +539,9 @@ function wreck(foe) {
 // this screen at once. If the server does not agree, they are back within a moment.
 const rammed = new Map();
 const isRammed = (id) => performance.now() - (rammed.get(id) ?? -1e9) < 650;
+// A bot is back on the track at once, but others are drawn a moment in the past. Until that has caught up, its old kart must not stand in its own explosion.
+const goneUntil = new Map();
+const isGone = (id) => isRammed(id) || performance.now() < (goneUntil.get(id) ?? 0);
 // Spikes and stars go through enemy karts instead of bouncing off them, whoever has them
 const solid = (id) => {
   const r = remote.get(id);
@@ -630,7 +665,7 @@ function onMsg(m) {
       if (m.su && !superUser) { mixed = !!m.random; showWeaponMenu(); }
       kart = prediction = deathPos = watchPos = null;
       meAlive = false;
-      watchId = chargeT0 = 0;
+      watchId = chargeT0 = killer = 0;
       firePid = spentPid = -1;
       gaveN = gotN = 0;
       early = nextWeapon = null;
@@ -647,14 +682,16 @@ function onMsg(m) {
       rammed.clear();
       banner.clear();
       clockKey = '';
-      $('team-id').textContent = spectating ? '' : teamName(myTeam) + ' team';
-      $('team-id').className = myTeam || '';
+      $('scorebar').dataset.me = myTeam || '';
+      if (myTeam && joinAs) joinAs.team = myTeam; // back to the same side after watching for a while
+      if (dialog.open) showSide();
       $('hud').classList.toggle('spectating', spectating);
       $('spectate').classList.toggle('hidden', !spectating);
-      setText('sp-keys', '← → driver · C camera · Esc settings');
+      setText('sp-keys', '← → driver · C camera · Esc menu');
       break;
     case 'look': looks.set(m.id, cleanLook(m.look)); break;
     case 'roster': updateRoster(m.list); break;
+    case 'noteam': announce(m.why === 'full' ? `${teamName(otherTeam(myTeam))} is full` : 'You only just changed sides', '#ffd23f', 1800, { rank: RANK.personal, sub: m.why === 'full' ? 'The teams have to stay even' : 'Try again in a few seconds' }); break;
     case 'bots': announce(m.kicked ? 'All bots kicked' : 'Bots are back', '#ffd23f', 1200, { rank: RANK.personal }); break;
     case 'noroom': announce('No room for an enemy here', '#ffd23f', 1000, { rank: RANK.personal }); break;
     case 'nofire': // someone else will never see this shot, so neither should I
@@ -701,7 +738,7 @@ function updateRoster(list) {
     world.ensureKart(p.id, p.team, p.name, p.id === myId, looks.get(p.id));
     if (p.id === myId) myTeam = p.team;
   }
-  for (const id of [...roster.keys()]) if (!ids.has(id)) { roster.delete(id); looks.delete(id); remote.delete(id); world.removeKart(id); }
+  for (const id of [...roster.keys()]) if (!ids.has(id)) { roster.delete(id); goneUntil.delete(id); looks.delete(id); remote.delete(id); world.removeKart(id); }
   boardDirty = true;
 }
 
@@ -765,6 +802,7 @@ const SHOOT_SOUND = { rocket: 'rocket', heavy: 'heavy', mine: 'mine', decoy: 'mi
 const nameOf = (id) => roster.get(id)?.name || '???';
 const teamOf = (id) => roster.get(id)?.team || 'red';
 const teamName = (t) => (t === 'red' ? 'Red' : 'Blue');
+const otherTeam = (t) => (t === 'red' ? 'blue' : 'red');
 const myPos = () => (kart && meAlive ? kart : world?.focus);
 function volAt(x, z) {
   const p = myPos();
@@ -774,8 +812,9 @@ function volAt(x, z) {
 
 function handleEvent(e) {
   switch (e.k) {
-    case 'emote': world.showEmote(e.p, e.index); break;
+    case 'emote': world.showEmote(e.p, e.index, roster.get(e.p)?.bot); break;
     case 'kill': {
+      goneUntil.set(e.v, performance.now() + timing.delay + 60);
       if (e.how === 'slash') {
         if (!(e.a === myId && isRammed(e.v))) cutKart(e.v);
       } else if (!(e.a === myId && isRammed(e.v))) { // otherwise shown on contact
@@ -783,14 +822,13 @@ function handleEvent(e) {
         if (e.how !== 'fell') world.smash(e.v, 0, e.how === 'powerpunch' ? 24 : 13); // a punched kart flies about 2 kart lengths high
         sfx.play('explode', volAt(e.x, e.z));
       }
-      feed(e.a ? `<span class="${teamOf(e.a)[0]}">${esc(nameOf(e.a))}</span> ${HOW_LABEL[e.how] || '💥'} <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span>`
-        : `${HOW_LABEL[e.how] || '💥'} <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span> ${e.how === 'fell' ? 'fell off' : 'wrecked'}`);
+      if (e.a) feed([driver(e.a), weapon(e.how), driver(e.v, 'out')], e.a === myId || e.v === myId);
+      else feed([weapon(e.how), driver(e.v, 'out')], e.v === myId);
       if (e.f && e.v !== myId) {
         const ours = e.f === myTeam; // they were running off with our flag
-        announce(spectating || ours ? 'FLAG CARRIER ELIMINATED!' : 'OUR CARRIER WAS ELIMINATED!', ours ? TONES.good : spectating ? TONES.plain : TONES.bad, 2000,
-          { rank: RANK.objective, sub: spectating ? nameOf(e.v) : e.how === 'fell' ? '' : ours ? 'Our flag has been dropped: touch it to return it' : 'Pick the enemy flag back up' });
+        announce(spectating ? 'FLAG CARRIER DOWN!' : ours ? 'THIEF DOWN!' : 'OUR CARRIER IS DOWN!', ours ? TONES.good : spectating ? TONES.plain : TONES.bad, 1600, { rank: RANK.objective });
       }
-      if (e.v === myId) { meAlive = false; announce(e.a ? `${nameOf(e.a)} · ${HOW_LABEL[e.how] || "Wrecked"}` : e.how === 'fell' ? 'Into the clouds!' : 'Wrecked!', '#ffd23f', 1800, { rank: RANK.personal, sub: e.f ? 'You dropped the flag' : '' }); }
+      if (e.v === myId) { meAlive = false; killer = e.a; wreckedAt = performance.now(); watchPos = null; announce(e.a ? `${nameOf(e.a)} · ${HOW_LABEL[e.how] || "Wrecked"}` : e.how === 'fell' ? 'Into the clouds!' : 'Wrecked!', '#ffd23f', 1800, { rank: RANK.personal, sub: e.f ? 'You dropped the flag' : '' }); }
       else if (e.a === myId) {
         // The news of a slashed kart waits until it falls apart
         setTimeout(() => { sfx.play('kill'); announce(`You wrecked ${nameOf(e.v)}!`, '#fff', 1400, { rank: RANK.personal }); }, world.cutLeft(e.v));
@@ -833,7 +871,7 @@ function handleEvent(e) {
       const at = world.karts.get(e.v)?.root.position;
       if (e.p === myId) glove?.hit.add(e.v); // shown now, not again when the glove gets there on this screen
       if (at && !(e.p === myId && performance.now() - (punched.get(e.v) ?? -1e9) < 1000)) pow(e.v, at);
-      if (e.c) feed(`<span class="${teamOf(e.p)[0]}">${esc(nameOf(e.p))}</span> 🥊 <b class="combo">COMBO x${e.c}</b> <span class="${teamOf(e.v)[0]}">${esc(nameOf(e.v))}</span>`);
+      if (e.c) feed([driver(e.p), weapon('powerpunch', '×' + e.c), driver(e.v)], e.p === myId || e.v === myId);
       break;
     }
     case 'ignite':
@@ -872,8 +910,8 @@ function handleEvent(e) {
       }
       break;
     case 'flag': flagEvent(e); break;
-    case 'join': feed(`<span class="${e.tm[0]}">${esc(e.n)}</span> joined`); break;
-    case 'leave': feed(`<span class="${e.tm[0]}">${esc(e.n)}</span> left`); break;
+    case 'join': feed([part('say ' + e.tm, `${e.n} joined`)]); break;
+    case 'leave': feed([part('say ' + e.tm, `${e.n} left`)]); break;
     case 'start':
       sfx.play('go');
       announce('CAPTURE THE FLAG!', '#ffd23f', 2000, { rank: RANK.match, sub: spectating ? '' : 'Steal their flag and bring it to your base' });
@@ -897,13 +935,10 @@ const TONES = { good: '#9dffa0', bad: '#ff8a83', plain: '#fff', red: '#ff8a83', 
 function flagEvent(e) {
   const b = flagBanner(e, { myId, myTeam: spectating ? null : myTeam, nameOf, teamOf });
   if (b?.sound) sfx.play(b.sound, b.text ? 1 : 0.7);
-  if (b?.text) announce(b.text, TONES[b.tone], 2200, { rank: b.rank ?? RANK.objective, sub: b.sub });
-  const who = e.p ? `<span class="${teamOf(e.p)[0]}">${esc(nameOf(e.p))}</span>` : '', flag = `the ${teamName(e.tm)} flag`;
-  if (e.a === 'taken') feed(`⚑ ${who} took ${flag}`);
-  else if (e.a === 'dropped') feed(`↓ ${who} dropped ${flag}`);
-  else if (e.a === 'returned') feed(who ? `⌂ ${who} returned ${flag}` : `⌂ ${teamName(e.tm)} flag returned`);
-  else if (e.a === 'captured') {
-    feed(`★ ${who} captured ${flag}`);
+  if (b?.text) announce(b.text, TONES[b.tone], b.rank ? 2200 : 1600, { rank: b.rank ?? RANK.objective, sub: b.sub });
+  const said = { taken: 'stole it', dropped: 'dropped it', returned: e.p ? 'saved it' : 'is back', captured: 'SCORED!' }[e.a];
+  if (said) feed([e.p && driver(e.p), flagMark(e.tm), part('does', said)], e.p === myId, e.a === 'captured' ? 'goal' : '');
+  if (e.a === 'captured') {
     world.celebrate(teamOf(e.p));
     if (e.p === myId) world.addShake(0.2);
   }
@@ -928,14 +963,37 @@ function announce(text, color, ms, { rank = RANK.note, sub = '' } = {}) {
   banner.push({ text, color, ms, rank, sub }, performance.now());
 }
 
-function feed(html) {
+// The log is read from the corner of the eye, so it is made of pictures: a bright name did
+// it, the disc shows with what, and a dark name was wrecked.
+function part(cls, text) {
+  const el = document.createElement('span');
+  el.className = cls;
+  el.textContent = text;
+  return el;
+}
+const driver = (id, out = '') => part(`who ${teamOf(id)} ${out}`, id === myId ? 'You' : nameOf(id));
+function weapon(how, times = '') {
+  const el = part('mark', icons[how] ? '' : HOW_MARK[how] || '💥');
+  if (icons[how]) el.append(icons[how].cloneNode());
+  if (times) el.append(part('times', times));
+  return el;
+}
+function flagMark(team) {
+  const el = part('mark flag ' + team, '');
+  el.append($('side-red').querySelector('svg').cloneNode(true));
+  return el;
+}
+const FEED_ROWS = 5, FEED_MS = 5000, MY_FEED_MS = 8000;
+function feed(parts, mine = false, cls = '') {
   const el = document.createElement('div');
-  el.className = 'feed-item';
-  el.innerHTML = html;
+  el.className = `feed-item ${mine ? 'mine' : ''} ${cls}`;
+  el.append(...parts.filter(Boolean));
   const f = $('feed');
   f.prepend(el);
-  while (f.children.length > 6) f.lastChild.remove();
-  setTimeout(() => el.remove(), 6000);
+  while (f.children.length > FEED_ROWS) f.lastChild.remove();
+  const stay = mine || cls ? MY_FEED_MS : FEED_MS;
+  setTimeout(() => el.classList.add('old'), stay - 400);
+  setTimeout(() => el.remove(), stay);
 }
 
 let dmgT = 0;
@@ -967,7 +1025,7 @@ function updateMarkers(poses) {
     const top = (1 - marker.y) * innerHeight / 2;
     const side = behind || left < 75 || left > innerWidth - 75;
     const mx = Math.max(75,Math.min(innerWidth - 75,left));
-    let my = side ? innerHeight * 0.48 : Math.max(168,Math.min(innerHeight-100,top));
+    let my = side ? innerHeight * 0.48 : Math.max(124,Math.min(innerHeight-100,top));
     if (previous && Math.abs(previous.x - mx) < 140 && Math.abs(previous.y - my) < 60) {
       my = previous.y + (previous.y > innerHeight / 2 ? -64 : 64);
     }
@@ -994,15 +1052,17 @@ function updateHud() {
   setText('sc-red', score[0]);
   setText('sc-blue', score[1]);
   const t = Math.max(0, timeLeft);
-  const clock = timeLeft === null ? `First to ${capLimit}` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-  setText('timer', { waiting: 'Warm-up', countdown: 'Ready', playing: clock, overtime: 'OT ' + clock, ended: `Next ${t}` }[phase]);
+  const clock = timeLeft === null ? capLimit : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  const goalLine = timeLeft === null ? 'First to' : `First to ${capLimit}`;
+  const [label, main] = { waiting: ['Waiting', 'Warm-up'], countdown: [`First to ${capLimit}`, 'Ready'], playing: [goalLine, clock], overtime: ['Overtime', clock], ended: ['Next match', t + 's'] }[phase];
+  setText('tm-label', label);
+  setText('tm-main', main);
   $('timer').classList.toggle('late', phase === 'overtime' || (phase === 'playing' && timeLeft !== null && t <= 30));
   setText('countdown', phase === 'countdown' && t > 0 ? t : '');
   if (flags) {
     for (const [i,team] of ['red','blue'].entries()) {
-      const chip = $('fs-' + team), state = FLAG_CLASS[flags[i][0]];
-      if (chip.dataset.state !== state) chip.dataset.state = state;
-      setText('fs-' + team, flagStatus(flags[i], nameOf(flags[i][4])));
+      const side = $('side-' + team), state = FLAG_CLASS[flags[i][0]];
+      if (side.dataset.state !== state) side.dataset.state = state;
     }
   }
   if (spectating) {
@@ -1037,7 +1097,7 @@ function updateHud() {
   setText('w-ammo', txt);
   setText('w-count', def && (def.count > 1 || own?.times) ? me.ammo : '');
   const mineI = myTeam === 'red' ? 0 : 1;
-  const goal = !spectating && flags && myTeam && (meAlive || !isLive(phase)) ? objective({ phase, team: myTeam, carrying, own: flags[mineI], enemy: flags[1 - mineI], nameOf }) : null;
+  const goal = !spectating && flags && myTeam && (meAlive || !isLive(phase)) ? objective({ phase, team: myTeam, carrying, own: flags[mineI], enemy: flags[1 - mineI] }) : null;
   $('objective').classList.toggle('hidden', !goal);
   if (goal) {
     setText('objective', goal.text);
@@ -1046,16 +1106,23 @@ function updateHud() {
   world.captureHint = carrying ? { team: myTeam, open: goal?.mode === 'go' } : null;
   $('reactions').hidden = !meAlive || !isLive(phase);
   if ($('reactions').hidden && !($('emotes').hidden && $('enemies').hidden)) openEmotes(false);
-  const dead = !meAlive && isLive(phase) && myId;
+  const dead = isWrecked();
   $('respawn').classList.toggle('hidden', !dead);
-  if (dead) setText('respawn-t', me.respawnIn > 0 ? `Respawning in ${me.respawnIn}` : 'Respawning…');
+  if (dead) {
+    const ready = canRespawn();
+    setText('respawn-who', watchesKiller() ? `Wrecked by ${nameOf(killer)}` : 'Wrecked!');
+    setText('respawn-t', ready ? 'Press any button to respawn' : `Respawn in ${me.respawnIn}`);
+    $('respawn').classList.toggle('ready', ready);
+  }
   const board = showBoard || (phase === 'ended' && performance.now() - endedAt > 2600); // after the result banner
   $('scoreboard').classList.toggle('hidden', !board);
   if (board) {
     if (boardDirty) renderScoreboard();
     setText('sb-title', phase === 'ended' ? (winner === 'draw' ? 'Draw!' : `${teamName(winner)} Team Wins!`) : 'Scoreboard');
     $('sb-title').style.color = phase === 'ended' && winner !== 'draw' ? (winner === 'red' ? '#ff8a83' : '#8fbaff') : '#fff';
-    setText('sb-foot', phase === 'ended' ? `Next match in ${t}s` : `Red ${score[0]} : ${score[1]} Blue · First to ${capLimit}`);
+    setText('sb-foot', phase === 'ended' ? `Next match in ${t}s` : `First to ${capLimit} captures`);
+    setText('sb-score-red', score[0]);
+    setText('sb-score-blue', score[1]);
   }
 }
 
@@ -1208,7 +1275,7 @@ function loop(t) {
     if (id === myId) continue;
     const p = r.track.sample(rt, dt);
     poses.set(id, p);
-    world.setKartPose(id, p, isRammed(id) ? r.fl & ~1 : r.fl, lastCarryTeam[id], dt, 0, rt - r.spin, r.om); // its blades are as old as the kart
+    world.setKartPose(id, p, isGone(id) ? r.fl & ~1 : r.fl, lastCarryTeam[id], dt, 0, rt - r.spin, r.om); // its blades are as old as the kart
   }
 
   // Own kart: local prediction
@@ -1242,11 +1309,11 @@ function loop(t) {
     }
   } else world.setAimArc(null);
 
-  const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || (deathPos && Object.assign(deathPos, world.wreckPose(myId)));
+  const focus = spectating ? spectatorFocus(poses) : poses.get(myId) || wreckFocus(poses);
   // Shots, tested against the karts exactly as they are drawn this frame
   const mine = meAlive && !world.isAway(myId) && poses.get(myId);
   foes = [];
-  for (const [id, p] of poses) if (p && id !== myId && teamOf(id) !== myTeam && remote.get(id)?.fl & 1 && !isRammed(id) && !world.isAway(id)) foes.push({ ...p, id });
+  for (const [id, p] of poses) if (p && id !== myId && teamOf(id) !== myTeam && remote.get(id)?.fl & 1 && !isGone(id) && !world.isAway(id)) foes.push({ ...p, id });
   const lead = prediction ? prediction.lead(clock - prediction.asOf) : 0;
   ram(mine, foes, clock);
   updateGlove(mine, dt);

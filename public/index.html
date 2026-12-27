@@ -87,13 +87,6 @@
             </div>
             <div id="pool" role="group" aria-label="Weapons in the boxes" hidden></div>
           </div>
-          <div class="rule"><span>Bot difficulty</span>
-            <div class="levels" role="radiogroup" aria-label="Bot difficulty">
-              <label><input type="radio" name="level" value="easy" /><span>Easy</span></label>
-              <label><input type="radio" name="level" value="normal" checked /><span>Normal</span></label>
-              <label><input type="radio" name="level" value="hard" /><span>Hard</span></label>
-            </div>
-          </div>
           <label class="rule"><span>Bots</span><input type="range" name="bots" /><output></output></label>
           <div class="kinds"><span>Kinds of bots</span><button type="button" class="flip" data-flip="bot-types"></button></div>
           <div id="bot-types" role="group" aria-label="Kinds of bots"></div>
@@ -114,8 +107,7 @@
           <div><span><kbd>Space</kbd></span>Use, hold to aim</div>
           <div><span><kbd>Tab</kbd></span>Scores</div>
           <div><span><kbd>Q</kbd></span>Emotes</div>
-          <div><span><kbd>R</kbd></span>Respawn</div>
-          <div><span><kbd>Esc</kbd></span>Settings</div>
+          <div><span><kbd>Esc</kbd></span>Menu, change team</div>
           <div><span><kbd>M</kbd></span>Mute</div>
           <div><span><kbd>N</kbd></span>Mini-map</div>
           <p class="hint">Grab the enemy flag and bring it to your base while your own flag is home. Bots fill empty slots.</p>
@@ -125,14 +117,13 @@
   </div>
 
   <div id="hud" class="hidden">
-    <div id="scorebar">
-      <div class="team red"><b id="sc-red">0</b></div>
-      <div id="timer">8:00</div>
-      <div class="team blue"><b id="sc-blue">0</b></div>
-    </div>
-    <div id="flagbar">
-      <div class="flagchip red" id="fs-red" aria-label="Red flag"></div>
-      <div class="flagchip blue" id="fs-blue" aria-label="Blue flag"></div>
+    <div id="top">
+      <div id="scorebar">
+        <div class="side red" id="side-red"><svg viewBox="0 0 32 32" aria-hidden="true"><path class="pole" d="M8 3v27" /><path class="cloth" d="M9 5q8-4 18 5-8 1-18 7z" /></svg><b id="sc-red">0</b></div>
+        <div id="timer"><small id="tm-label"></small><b id="tm-main"></b></div>
+        <div class="side blue" id="side-blue"><b id="sc-blue">0</b><svg viewBox="0 0 32 32" aria-hidden="true"><path class="pole" d="M24 3v27" /><path class="cloth" d="M23 5Q15 1 5 10q8 1 18 7z" /></svg></div>
+      </div>
+      <div id="objective" class="hidden"></div>
     </div>
     <canvas id="minimap" width="216" height="132"></canvas>
     <div id="feed"></div>
@@ -145,24 +136,28 @@
       <button id="enemy-toggle" aria-expanded="false" aria-controls="enemies" hidden><kbd>E</kbd> Enemies</button>
     </div>
     <div id="announce" role="status"><b></b><span></span></div>
-    <div id="objective" class="hidden"></div>
     <div id="countdown"></div>
-    <div id="team-id"></div>
     <div class="marker" id="marker-red" hidden><b></b><span></span></div>
     <div class="marker" id="marker-blue" hidden><b></b><span></span></div>
     <div id="bottom">
-      <div id="health"><div id="hp-fill"></div><span id="hp-text">100</span></div>
+      <div id="health"><svg viewBox="0 0 32 30" aria-hidden="true"><path d="M16 27C6 20 3 15 3 10a6.5 6.5 0 0 1 13-2 6.5 6.5 0 0 1 13 2c0 5-3 10-13 17z" /></svg><div id="hp-fill"></div><span id="hp-text">100</span></div>
       <div id="weapon" data-item=""><div id="w-slot"><div id="w-icon"></div><span id="w-count"></span></div><div id="w-text"><b id="w-name">No item</b><span id="w-ammo">Drive through a ? box</span></div></div>
     </div>
-    <div id="respawn" class="hidden"><div>WRECKED</div><span id="respawn-t"></span></div>
+    <div id="respawn" class="hidden"><b id="respawn-who"></b><span id="respawn-t"></span></div>
     <div id="spectate" class="hidden"><b id="sp-title"></b><span id="sp-keys"></span></div>
     <div id="cold"></div>
     <div id="dmg"></div>
     <div id="scoreboard" class="hidden">
       <h2 id="sb-title">Scoreboard</h2>
       <div class="cols">
-        <table class="red"><thead><tr><th>Red</th><th title="Captures">Caps</th><th title="Flags returned">Ret</th><th title="Wrecks">K</th><th title="Assists">A</th><th title="Times wrecked">D</th></tr></thead><tbody id="sb-red"></tbody></table>
-        <table class="blue"><thead><tr><th>Blue</th><th title="Captures">Caps</th><th title="Flags returned">Ret</th><th title="Wrecks">K</th><th title="Assists">A</th><th title="Times wrecked">D</th></tr></thead><tbody id="sb-blue"></tbody></table>
+        <section class="red">
+          <header><span>Red</span><b id="sb-score-red">0</b></header>
+          <table><thead><tr><th>Driver</th><th title="Flags captured">Flags</th><th title="Own flags returned">Saves</th><th title="Karts wrecked">Wrecks</th><th title="Assists">Assists</th><th title="Times wrecked">Deaths</th></tr></thead><tbody id="sb-red"></tbody></table>
+        </section>
+        <section class="blue">
+          <header><span>Blue</span><b id="sb-score-blue">0</b></header>
+          <table><thead><tr><th>Driver</th><th title="Flags captured">Flags</th><th title="Own flags returned">Saves</th><th title="Karts wrecked">Wrecks</th><th title="Assists">Assists</th><th title="Times wrecked">Deaths</th></tr></thead><tbody id="sb-blue"></tbody></table>
+        </section>
       </div>
       <p id="sb-mvp"></p>
       <p id="sb-foot"></p>
@@ -171,29 +166,40 @@
 
   <dialog id="settings" aria-labelledby="settings-title">
     <form class="card" method="dialog">
-      <h2 id="settings-title">Settings</h2>
-      <label class="row">Overall volume <input type="range" name="volume" min="0" max="100" step="5" /><output></output></label>
-      <label class="row">Sound effects <input type="range" name="effects" min="0" max="100" step="5" /><output></output></label>
-      <label class="row">Engine sound <input type="range" name="engine" min="0" max="100" step="5" /><output></output></label>
-      <fieldset class="row"><legend>Graphics</legend><div class="track">
-        <label><input type="radio" name="quality" value="auto" /><span>Auto</span></label>
-        <label><input type="radio" name="quality" value="high" /><span>High</span></label>
-        <label><input type="radio" name="quality" value="low" /><span>Low</span></label>
-      </div></fieldset>
-      <fieldset class="row"><legend>Chase camera</legend><div class="track">
-        <label><input type="radio" name="camera" value="far" /><span>Far</span></label>
-        <label><input type="radio" name="camera" value="close" /><span>Close</span></label>
-      </div></fieldset>
-      <label class="row">Camera shake <input type="checkbox" role="switch" name="shake" /></label>
-      <label class="row">Mini-map <input type="checkbox" role="switch" name="minimap" /></label>
-      <label class="row">Ping and FPS <input type="checkbox" role="switch" name="stats" /></label>
-      <button class="primary" autofocus>Resume</button>
-      <button type="button" class="copy" id="copy-invite" data-copy hidden>Copy invite link</button>
-      <div class="pair">
-        <button type="button" id="switch-mode">Spectate</button>
-        <button type="button" id="leave">Leave match</button>
-      </div>
-      <p class="hint">The match keeps running while this is open.</p>
+      <header>
+        <h2 id="settings-title">Game menu</h2>
+        <p class="hint">The match keeps running while this is open.</p>
+      </header>
+      <section class="match" aria-label="Match">
+        <button class="primary" autofocus>Resume</button>
+        <div id="side" data-team="red">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path class="pole" d="M8 3v27" /><path class="cloth" d="M9 5q8-4 18 5-8 1-18 7z" /></svg>
+          <p>You drive for<b id="side-name">Red</b></p>
+          <button type="button" id="change-team">Switch to Blue</button>
+        </div>
+        <button type="button" class="copy" id="copy-invite" data-copy hidden>Copy invite link</button>
+        <button type="button" class="plain" id="switch-mode">Spectate</button>
+        <button type="button" class="plain" id="leave">Leave match</button>
+      </section>
+      <section class="options" aria-label="Settings">
+        <h3>Sound</h3>
+        <label class="row">Overall volume <input type="range" name="volume" min="0" max="100" step="5" /><output></output></label>
+        <label class="row">Sound effects <input type="range" name="effects" min="0" max="100" step="5" /><output></output></label>
+        <label class="row">Engine sound <input type="range" name="engine" min="0" max="100" step="5" /><output></output></label>
+        <h3>Screen</h3>
+        <fieldset class="row"><legend>Graphics</legend><div class="track">
+          <label><input type="radio" name="quality" value="auto" /><span>Auto</span></label>
+          <label><input type="radio" name="quality" value="high" /><span>High</span></label>
+          <label><input type="radio" name="quality" value="low" /><span>Low</span></label>
+        </div></fieldset>
+        <fieldset class="row"><legend>Chase camera</legend><div class="track">
+          <label><input type="radio" name="camera" value="far" /><span>Far</span></label>
+          <label><input type="radio" name="camera" value="close" /><span>Close</span></label>
+        </div></fieldset>
+        <label class="row">Camera shake <input type="checkbox" role="switch" name="shake" /></label>
+        <label class="row">Mini-map <input type="checkbox" role="switch" name="minimap" /></label>
+        <label class="row">Ping and FPS <input type="checkbox" role="switch" name="stats" /></label>
+      </section>
     </form>
   </dialog>
 

@@ -418,7 +418,7 @@ mod tests {
             assert_eq!(some.len(), 6);
             assert_eq!(distinct(some), ["camper", "hunter"]);
             let told = innerkarts_sim::setup::describe_setup(&setup);
-            assert!(told.contains("6 normal bots (Hunter, Camper)"), "{told}");
+            assert!(told.contains("6 bots (Hunter, Camper)"), "{told}");
             assert!(kinds(json!({ "bots": 6, "styles": [] })).1.is_empty());
             let all = kinds(json!({ "bots": 11 })).1;
             assert_eq!(distinct(all).len(), 5, "all kinds unless told otherwise");

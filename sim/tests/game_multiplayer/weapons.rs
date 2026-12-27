@@ -443,6 +443,9 @@ fn every_straight_shot_fired_point_blank_at_a_wall_dies_there() {
         };
         let y = arena.surfaces.ground_at(x, z, 20.0);
         for w in [Weapon::Heavy, Weapon::Rocket, Weapon::Frost, Weapon::Burst] {
+            if !d.alive(red) {
+                d.spawn(red); // its own Nuke wrecked it
+            }
             d.put(red, Kart::new(x, y, z, yaw));
             d.nudge(blue, |k| (k.x, k.y, k.z) = (x + 6.0, y, z));
             d.use_weapon(red, w);

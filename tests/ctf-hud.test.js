@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Announcer, RANK, flagStatus, flagBanner, objective, mvp } from '../public/js/ctf-hud.js';
+import { Announcer, RANK, flagBanner, objective, mvp } from '../public/js/ctf-hud.js';
 
 const names = { 1: 'Ann', 2: 'Bo', 3: 'Cy' }, teams = { 1: 'red', 2: 'blue', 3: 'red' };
 const view = { myId: 1, myTeam: 'red', nameOf: (id) => names[id], teamOf: (id) => teams[id] };
@@ -24,34 +24,33 @@ test('banners never repeat, wait their turn and give way to bigger news', () => 
   assert.equal(shown.at(-1), 'taken', 'the same event may happen again later');
 });
 
-test('each flag state has its own words', () => {
-  assert.deepEqual([0, 1, 2, 3, 4].map((s) => flagStatus([s, 0, 0, 0, 2, 14], 'Bo')),
-    ['At base', 'Stolen · Bo', 'Dropped · 14s', 'Returning', 'Returning']);
-});
-
-test('the objective says why a carrier cannot score', () => {
-  const at = (own, enemy, carrying, phase = 'playing') => objective({ phase, team: 'red', carrying, own, enemy, nameOf: view.nameOf });
+test('the objective is a few words, says why a carrier cannot score, and is gone when there is no news', () => {
+  const at = (own, enemy, carrying, phase = 'playing') => objective({ phase, team: 'red', carrying, own, enemy });
   const home = [0, 0, 0, 0, 0, 0], held = [1, 0, 0, 0, 2, 0], down = [2, 0, 0, 0, 0, 9];
   assert.equal(at(home, held, true).mode, 'go');
-  assert.match(at(held, held, true).text, /Can't score yet: Bo has our flag/);
-  assert.match(at(down, held, true).text, /on the ground/);
+  assert.match(at(held, held, true).text, /Get our flag back first/);
+  assert.match(at(down, held, true).text, /go home first · 9s/);
   assert.match(at([3, 0, 0, 0, 0, 0], held, true).text, /on its way/);
-  assert.match(at(home, home, false).text, /Steal the Blue flag/);
-  assert.match(at(down, home, false).text, /return it · 9s/);
+  assert.equal(at(home, home, false), null);
+  assert.match(at(held, home, false).text, /Get our flag back/);
+  assert.match(at(down, home, false).text, /Touch our flag · 9s/);
+  for (const own of [home, held, down]) for (const enemy of [home, held, down]) for (const carrying of [true, false]) {
+    assert.ok((at(own, enemy, carrying)?.text ?? '').length <= 36, 'short enough to read while driving');
+  }
   assert.equal(at(home, home, false, 'ended'), null);
 });
 
 test('flag events read correctly from both sides and for a spectator', () => {
   const say = (e, v = view) => flagBanner(e, v);
-  assert.equal(say({ a: 'taken', tm: 'blue', p: 1 }).text, 'ENEMY FLAG PICKED UP!');
-  assert.equal(say({ a: 'taken', tm: 'red', p: 2 }).text, 'OUR FLAG HAS BEEN STOLEN!');
-  assert.equal(say({ a: 'dropped', tm: 'red', p: 2 }).text, 'OUR FLAG HAS BEEN DROPPED!');
+  assert.equal(say({ a: 'taken', tm: 'blue', p: 1 }).text, 'YOU HAVE THE FLAG!');
+  assert.equal(say({ a: 'taken', tm: 'red', p: 2 }).text, 'FLAG STOLEN!');
+  assert.equal(say({ a: 'dropped', tm: 'red', p: 2 }).text, 'OUR FLAG DROPPED!');
   assert.equal(say({ a: 'dropped', tm: 'red', p: 2, c: 1 }).text, undefined, 'the elimination banner covers it');
-  assert.equal(say({ a: 'returned', tm: 'red', p: 3 }).text, 'OUR FLAG HAS BEEN RETURNED!');
-  assert.match(say({ a: 'captured', tm: 'blue', p: 3 }).sub, /RED TEAM SCORES/);
+  assert.equal(say({ a: 'returned', tm: 'red', p: 3 }).text, 'FLAG SAVED!');
+  assert.match(say({ a: 'captured', tm: 'blue', p: 3 }).text, /RED SCORES/);
   assert.equal(say({ a: 'captured', tm: 'red', p: 2 }).sound, 'concede');
   assert.equal(say({ a: 'blocked', tm: 'red', p: 3 }), null, 'only the blocked driver is told');
-  assert.equal(say({ a: 'taken', tm: 'blue', p: 1 }, { ...view, myId: 0, myTeam: null }).text, 'BLUE FLAG PICKED UP!');
+  assert.equal(say({ a: 'taken', tm: 'blue', p: 1 }, { ...view, myId: 0, myTeam: null }).text, 'BLUE FLAG STOLEN!');
 });
 
 test('the MVP is the driver who did most for the objective', () => {

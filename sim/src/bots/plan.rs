@@ -14,6 +14,7 @@ use super::brain::{Brain, Trails};
 use super::levels::Skill;
 use super::nav::Nav;
 use super::place::{Point, gap};
+use super::policy::{self, PLAYS, Play, Policy, STEP_SECONDS};
 use super::style::Job;
 use super::world::{Driver, DriverId, World};
 
@@ -45,6 +46,9 @@ pub(super) struct TeamPlan {
     news: Option<News>,
     /// Where a teammate last saw each enemy: `sight`.
     pub trails: Trails,
+    pub policy: Option<Policy>,
+    play: Option<Play>,
+    ticks_left: u32,
 }
 
 /// Gives a job to the `count` free bots it costs least, and takes them off the list:
@@ -89,12 +93,20 @@ impl TeamPlan {
             next: 0.0,
             news: None,
             trails: Trails::new(),
+            policy: None,
+            play: None,
+            ticks_left: 0,
         }
     }
 
     /// Plans at the next chance: `plan.next = 0`, which the game does when a match begins.
     pub fn hurry(&mut self) {
         self.next = 0.0;
+        self.ticks_left = 0;
+        self.play = None;
+        if self.policy.is_some() {
+            self.trails.clear();
+        }
     }
 
     /// Hands out jobs if it is time to: `update(now)`. Draws once when it does.
@@ -121,11 +133,34 @@ impl TeamPlan {
             self.news = news;
             self.next = js::min(self.next, now + skill.react);
         }
+        if let Some(policy) = &self.policy {
+            // Use live simulation ticks, so 60 Hz rounding and server catch-up
+            // cannot move a decision across a trainer transition boundary.
+            if self.ticks_left == 0 {
+                self.play = Some(PLAYS[policy.best(policy::state(world, team))]);
+                self.ticks_left = STEP_SECONDS * crate::net::net().tick_hz;
+                self.next = now;
+            }
+            self.ticks_left -= 1;
+        }
         if now < self.next {
             return;
         }
         self.next = now + skill.plan;
 
+        let rush = self.play == Some(Play::Rush);
+        let flank = self.play == Some(Play::Flank);
+        let cover = self.play == Some(Play::Cover);
+        if self.play.is_some() {
+            for p in &alive {
+                if let Some(brain) = brains.get_mut(&p.id) {
+                    brain.play = self.play;
+                    if p.carrying {
+                        brain.lane = None;
+                    }
+                }
+            }
+        }
         let is_bot = |p: &Driver| brains.contains_key(&p.id);
         let mut free: Vec<Driver> = (alive.iter().copied())
             .filter(|p| is_bot(p) && !p.carrying)
@@ -145,16 +180,28 @@ impl TeamPlan {
             });
         }
         if own.state == FlagState::Carried {
-            let share = if carrier.is_some() { 0.75 } else { 0.5 };
+            let share = if cover {
+                1.0
+            } else if rush && carrier.is_none() {
+                0.33
+            } else if carrier.is_some() && !flank {
+                0.75
+            } else {
+                0.5
+            };
             let hunters = (n as f64 * share).ceil() as i32;
             hand_out(&mut free, brains, hunters, Job::Hunt, |p| {
                 to(p, (&own).into()) - if p.weapon.is_some() { 20.0 } else { 0.0 }
             });
         }
         if let Some(carrier) = carrier.filter(|_| skill.tactics) {
-            hand_out(&mut free, brains, few, Job::Escort, |p| {
-                to(p, carrier.kart.into())
-            });
+            hand_out(
+                &mut free,
+                brains,
+                if flank { 2 } else { few },
+                Job::Escort,
+                |p| to(p, carrier.kart.into()),
+            );
         }
         if own.safe() {
             let mut guards = match n {
@@ -163,7 +210,12 @@ impl TeamPlan {
                 _ => 2,
             };
             if skill.tactics {
-                if carrier.is_some() {
+                if rush {
+                    // Keep a defender near the scoring ring on the return leg.
+                    guards = i32::from(carrier.is_some() && n >= 3);
+                } else if cover && n >= 3 {
+                    guards = 2;
+                } else if carrier.is_some() {
                     guards += 1;
                 }
                 if late && lead > 0 {
@@ -188,7 +240,7 @@ impl TeamPlan {
 
         // Everyone left follows their own nature, as long as somebody goes for the flag.
         let first = rng.below(nav.lanes().len());
-        let push = late && lead < 0;
+        let push = (late && lead < 0) || rush || flank;
         let nature = |p: &Driver| {
             brains
                 .get(&p.id)
@@ -205,10 +257,50 @@ impl TeamPlan {
             let Some(brain) = brains.get_mut(&p.id) else {
                 continue;
             };
-            if brain.job != job {
+            if self.play.is_none() && brain.job != job {
                 brain.lane = nav.lane(first + i);
             }
             brain.set_job(job);
+        }
+        // Give each escort a distinct shoulder, even when both ids are odd.
+        // Split attackers by stable roster order, with the first on the fast route.
+        if self.play.is_some() {
+            let pursuer = alive
+                .iter()
+                .filter(|p| !p.carrying && brains.get(&p.id).is_some_and(|b| b.job == Job::Hunt))
+                .min_by(|a, b| to(a, (&own).into()).total_cmp(&to(b, (&own).into())))
+                .map(|p| p.id);
+            let mut wing = 1.0;
+            let mut attackers = 0;
+            for p in alive.iter().filter(|p| !p.carrying) {
+                let Some(brain) = brains.get_mut(&p.id) else {
+                    continue;
+                };
+                brain.pursue_thief = Some(p.id) == pursuer;
+                if !matches!(brain.job, Job::Defend | Job::Camp) {
+                    brain.spot = None;
+                }
+                let lane = match brain.job {
+                    Job::Escort | Job::Attack if carrier.is_some() => {
+                        brain.wing = wing;
+                        wing = -wing;
+                        None
+                    }
+                    Job::Attack => {
+                        attackers += 1;
+                        if rush || attackers == 1 {
+                            None
+                        } else {
+                            nav.lane(attackers - 2)
+                        }
+                    }
+                    _ => None,
+                };
+                if lane != brain.lane {
+                    brain.lane = lane;
+                    brain.repath_in = 0.0;
+                }
+            }
         }
     }
 }

@@ -9,6 +9,7 @@ use crate::team::Team;
 
 use super::brain::{Brain, Scene, Trails};
 use super::place::{Point, gap, heading, wrap};
+use super::policy::Play;
 use super::sight::line_clear;
 use super::style::Job;
 use super::world::{Driver, DriverId, Flag, World};
@@ -166,7 +167,7 @@ impl Brain {
     /// The enemy to deal with first: `pickTarget(now)`. The closest in front, with a
     /// preference for flag carriers, the mark, whoever it is already chasing and whoever
     /// shot it last.
-    fn pick_target<'a, W: World>(&self, scene: &Scene<'a, W>) -> Option<Driver<'a>> {
+    pub(super) fn pick_target<'a, W: World>(&self, scene: &Scene<'a, W>) -> Option<Driver<'a>> {
         let (p, k, now) = (scene.me, scene.me.kart, scene.now);
         let (mut best, mut lowest) = (None, f64::INFINITY);
         for e in self.enemies(scene) {
@@ -180,6 +181,9 @@ impl Brain {
             }
             if Some(e.id) == self.mark {
                 score -= 40.0;
+            }
+            if Some(e.id) == self.temper.rival {
+                score -= 16.0;
             }
             if Some(e.id) == p.last_attacker {
                 score -= 8.0;
@@ -250,6 +254,46 @@ impl Brain {
         rng: &mut Rng,
     ) -> Option<usize> {
         let spots = scene.nav.hideouts(scene.me.team);
+        if self.play.is_some() {
+            // Rotate through different firing positions. Prefer a short route
+            // to a sight line on an approaching driver over a static perch.
+            let held = self.spot.filter(|&i| {
+                scene.now < self.spot_until
+                    && (!home || spots[i].home)
+                    && gap(scene.me.kart, &spots[i]) > 5.0
+            });
+            if held.is_some() {
+                return held;
+            }
+            let enemies = self.enemies(scene);
+            let mut best = f64::NEG_INFINITY;
+            let mut next = None;
+            for (i, spot) in spots.iter().enumerate() {
+                if (home && !spot.home)
+                    || self.spot == Some(i)
+                    || scene.world.drivers().any(|m| {
+                        m.alive && scene.teammate_bot(&m).is_some_and(|b| b.spot == Some(i))
+                    })
+                {
+                    continue;
+                }
+                let at = Point::from(spot);
+                let travel = scene.nav.travel(scene.me.kart.into(), at);
+                let angle = enemies.iter().any(|e| {
+                    gap(spot, e.kart) < 50.0
+                        && super::clear_shot(scene.nav.arena(), at, e.kart.into())
+                });
+                let score = spot.score + if angle { 10.0 } else { 0.0 } + rng.random() * 3.0
+                    - travel * 0.08;
+                if score > best {
+                    next = Some(i);
+                    best = score;
+                }
+            }
+            self.spot = next;
+            self.spot_until = scene.now + 6_000.0;
+            return next;
+        }
         let held = self.spot.and_then(|index| spots.get(index));
         let stay = held.is_some_and(|spot| scene.now <= self.spot_until && (!home || spot.home));
         if stay {
@@ -280,7 +324,7 @@ impl Brain {
     /// `intercept(c)`. Nothing when the carrier is close enough to chase.
     fn intercept<W: World>(&self, scene: &Scene<W>, c: &Driver) -> Option<Point> {
         let (nav, k) = (scene.nav, Point::from(scene.me.kart));
-        if !self.skill.tactics || gap(c.kart, &k) < 25.0 {
+        if self.pursue_thief || !self.skill.tactics || gap(c.kart, &k) < 25.0 {
             return None;
         }
         let home = Point::from(&nav.arena().flag_bases[c.team]);
@@ -303,7 +347,9 @@ impl Brain {
         let surfaces = &scene.nav.arena().surfaces;
         let keep = self.patrol.filter(|patrol| {
             let strayed = gap(patrol, &centre) > 45.0;
-            scene.now <= self.patrol_until && !strayed
+            scene.now <= self.patrol_until
+                && !strayed
+                && (self.play.is_none() || gap(patrol, scene.me.kart) > 5.0)
         });
         if let Some(patrol) = keep {
             return patrol;
@@ -339,6 +385,14 @@ impl Brain {
         // flag ring.
         let goal = if nav.travel(k, base) > 50.0 {
             base
+        } else if self.play == Some(Play::Rush) {
+            // Minimize the dash to score. Other plays trade that distance
+            // for more space to dodge, or a surveyed position behind cover.
+            self.patrol_point(scene, base, 9.0, rng)
+        } else if self.play == Some(Play::Cover) {
+            let spot = self.lie_in_wait(scene, true, rng);
+            let centre = spot.map_or(base, |i| Point::from(&nav.hideouts(p.team)[i]));
+            self.patrol_point(scene, centre, 5.0, rng)
         } else {
             let spawn = nav.arena().spawns[p.team].first().map_or(base, Point::from);
             self.patrol_point(scene, spawn, 14.0, rng)
@@ -420,6 +474,18 @@ impl Brain {
             // Ride beside the carrier, and clear the way home when well ahead.
             return Errand::after(friend.id, Purpose::Escort(friend.id));
         }
+        if self.play.is_some() && self.job == Job::Defend && mine.safe() {
+            // A teammate's recent sighting near home takes priority over patrol.
+            let home = Point::from(&nav.arena().flag_bases[p.team]);
+            let threat = world
+                .drivers()
+                .filter_map(|e| Some((e.id, trails.get(&e.id)?)))
+                .filter(|(_, t)| scene.now - t.seen_at < 1_500.0 && gap(&home, &t.at) < 50.0)
+                .min_by(|(_, a), (_, b)| gap(&home, &a.at).total_cmp(&gap(&home, &b.at)));
+            if let Some((id, trail)) = threat {
+                return Errand::to(Goal::Place(trail.at), Purpose::Track(id));
+            }
+        }
         let enemy_flag_taken = theirs.state == FlagState::Carried;
         if self.job == Job::Kill || (self.style.free() == Job::Kill && enemy_flag_taken) {
             return self.stalk(scene, trails, theirs, rng);
@@ -427,6 +493,10 @@ impl Brain {
         if matches!(self.job, Job::Defend | Job::Camp) || enemy_flag_taken {
             let spot = self.lie_in_wait(scene, self.job != Job::Camp, rng);
             return match spot {
+                Some(spot) if self.play.is_some() => {
+                    let at = Point::from(&nav.hideouts(p.team)[spot]);
+                    Errand::to(Goal::Place(at), Purpose::Patrol(self.spot_until))
+                }
                 Some(spot) => Errand::to(Goal::Hideout(spot), Purpose::Hold(self.spot_until)),
                 None => {
                     // The key is made before the patrol point, so it names the old one.
@@ -460,6 +530,14 @@ impl Brain {
             .collect();
         let keen = if self.job == Job::Defend { 1.6 } else { 1.0 };
         let mut best = self.skill.box_detour * self.style.box_detour() * keen;
+        if self.play.is_some() {
+            best = best.min(match (self.play, self.job) {
+                (_, Job::Escort | Job::Hunt) => 12.0,
+                (Some(Play::Rush), _) => 6.0,
+                (_, Job::Attack) => 16.0,
+                _ => 32.0,
+            });
+        }
         let mut pick = None;
         for (i, b) in world.boxes().enumerate() {
             if !b.active || taken.contains(&Some(i)) || gap(&b, &k) > 60.0 {
@@ -487,7 +565,17 @@ impl Brain {
             && foe.shield_until <= now;
         let marked = Some(foe.id) == self.mark && self.style.reckless();
         let eager = if self.job == Job::Attack { 24.0 } else { 38.0 };
-        let reach = eager * self.nerve * self.style.reach();
+        let reach = eager * self.nerve * self.style.reach() * self.temper.aggression();
+        if self.play.is_some() && !foe.carrying {
+            let leash = match self.job {
+                Job::Attack if self.play == Some(Play::Rush) => 8.0,
+                Job::Attack | Job::Escort => 18.0,
+                _ => 40.0,
+            };
+            if d > leash {
+                return None;
+            }
+        }
         if frozen && near && d < 40.0 {
             return Some(Errand::after(foe.id, Purpose::Ram(foe.id)));
         }
@@ -547,17 +635,33 @@ impl Brain {
         if !p.carrying {
             let urgent = matches!(errand.purpose, Purpose::Return | Purpose::Chase(_))
                 || (theirs.state == FlagState::Dropped && gap(p.kart, &theirs) < 30.0);
-            if p.weapon.is_none() && !urgent {
+            // An unarmed chaser needs a weapon to stop the thief. Let one
+            // take a nearby box unless the thief is within ramming distance.
+            let arm = matches!(self.play, Some(Play::Rush | Play::Flank))
+                && matches!(errand.purpose, Purpose::Chase(_))
+                && gap(p.kart, &mine) > 12.0;
+            let taking = self.play.is_some()
+                && matches!(errand.purpose, Purpose::Attack(_))
+                && gap(p.kart, &theirs) < 25.0;
+            if p.weapon.is_none() && !taking && (!urgent || arm) {
                 self.loot = self.loot_on_the_way(scene, &errand);
                 if let Some(index) = self.loot {
                     errand = Errand::to(Goal::Loot(index), Purpose::Loot(index));
                 }
             }
-            if errand.purpose != Purpose::Return {
+            let committed = self.play.is_some()
+                && (urgent || taking || matches!(errand.purpose, Purpose::Cut(..)));
+            if errand.purpose != Purpose::Return && !committed {
                 errand = self.pick_fight(scene).unwrap_or(errand);
             }
         }
 
+        if let Some(at) = self.decision.cover {
+            errand = Errand::to(
+                Goal::Place(at),
+                Purpose::Cut(js::round(at.x), js::round(at.z)),
+            );
+        }
         self.reckless = self.worth_dying_for(scene, errand.chase);
         self.chase = errand.chase;
         self.goal = errand.goal;

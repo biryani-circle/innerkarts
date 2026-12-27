@@ -6,7 +6,7 @@
 //! repeating the last command for a short while.
 
 use super::Game;
-use super::events::{Cause, Event};
+use super::events::Event;
 use super::messages::{Drive, Fire, Inbound};
 use super::player::{Command, Player, Queued, Trigger};
 use crate::js;
@@ -84,9 +84,11 @@ impl Game {
                     self.kick_bots(p.id, now);
                 }
             }
-            Inbound::Reset => {
-                if self.players[slot].alive && self.phase.live() {
-                    self.kill(slot, None, Cause::Reset, now);
+            Inbound::SwitchTeam => self.switch_team(slot, now),
+            Inbound::Respawn => {
+                let p = &self.players[slot];
+                if !p.alive && self.phase.live() && now >= p.respawn_at {
+                    self.spawn(slot, now);
                 }
             }
             // The shell's dispatch has dealt with these before a driver's message gets here.

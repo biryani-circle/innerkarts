@@ -15,7 +15,7 @@ export function bindLobby() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
   const setup = cleanSetup({ ...saved, styles: undefined }); // the slider keeps its number when no kind is chosen
-  for (const key of ['level', 'pickups']) form.querySelector(`[name=${key}][value=${setup[key]}]`).checked = true;
+  form.querySelector(`[name=pickups][value=${setup.pickups}]`).checked = true;
   for (const [key, { min, max }] of Object.entries(LIMITS)) Object.assign(field(key), { min, max, value: setup[key] });
 
   // Custom weapons: click one to take it out of the boxes or put it back
@@ -100,7 +100,7 @@ export function bindLobby() {
   lobby.create = async () => {
     if (busy) return true;
     if (lobby.code || !custom()) return false;
-    const chosen = { level: picked('level'), pickups: picked('pickups'), items: chosenItems(), styles: chosenTypes() };
+    const chosen = { pickups: picked('pickups'), items: chosenItems(), styles: chosenTypes() };
     for (const key of Object.keys(LIMITS)) chosen[key] = Number(field(key).value);
     try { localStorage.setItem(KEY, JSON.stringify(chosen)); } catch {}
     busy = true;

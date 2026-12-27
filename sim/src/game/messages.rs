@@ -66,8 +66,10 @@ pub(super) enum Inbound {
     },
     /// `bots`: the super user sends every bot away, or lets them back in.
     Bots,
-    /// `reset`: put me back on the track.
-    Reset,
+    /// `team`: drive for the other side from now on.
+    SwitchTeam,
+    /// `respawn`: a wrecked driver has pressed a button to go on.
+    Respawn,
 }
 
 /// What `join` asks for.
@@ -192,7 +194,8 @@ pub(super) fn parse(text: &str) -> Option<Inbound> {
             after: safe_integer(&m, "i"),
         },
         "bots" => Inbound::Bots,
-        "reset" => Inbound::Reset,
+        "team" => Inbound::SwitchTeam,
+        "respawn" => Inbound::Respawn,
         _ => return None,
     })
 }
@@ -345,7 +348,9 @@ mod tests {
         ] {
             assert_eq!(parse(text), None, "{text}");
         }
-        assert_eq!(parse(r#"{"t":"reset","x":[{}]}"#), Some(Inbound::Reset));
+        // Respawning by hand is gone. An old tab that still asks for it is not answered.
+        assert_eq!(parse(r#"{"t":"reset"}"#), None);
+        assert_eq!(parse(r#"{"t":"team","x":[{}]}"#), Some(Inbound::SwitchTeam));
         assert_eq!(
             parse(r#"{"t":"emote","index":-1}"#),
             Some(Inbound::Emote { index: None })

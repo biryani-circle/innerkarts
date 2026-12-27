@@ -317,7 +317,8 @@ pub(super) struct Player {
     pub kart: Kart,
     /// Health, from `MAX_HP` down.
     pub hp: f64,
-    /// On the track. A wrecked kart waits for [`Player::respawn_at`].
+    /// On the track. A wrecked kart waits for [`Player::respawn_at`], and a human then for
+    /// a press of any button.
     pub alive: bool,
     /// When a wrecked kart comes back.
     pub respawn_at: f64,
@@ -427,6 +428,8 @@ pub(super) struct Player {
     pub ram: Option<Ram>,
     /// No sign before this.
     pub next_emote: f64,
+    /// When this driver may change sides again.
+    pub next_switch: f64,
     /// No reminder that a capture is blocked before this.
     pub blocked_until: f64,
 }
@@ -502,6 +505,7 @@ impl Player {
             shot_n: 0.0,
             ram: None,
             next_emote: 0.0,
+            next_switch: 0.0,
             blocked_until: 0.0,
         }
     }

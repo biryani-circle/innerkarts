@@ -171,6 +171,14 @@ const HOP_HIGH: Hop = Hop {
     most: 12.1,
 };
 
+/// The share of its weight that pulls a kart down a slope the way its wheels point. The
+/// motor is stronger than that, so it only takes longer to get going uphill.
+const ROLL: f64 = 0.9;
+/// The share that makes it slip sideways down the slope.
+const SLIP: f64 = 0.35;
+/// How fast a kart that rolls down a slope loses speed.
+const ROLL_DRAG: f64 = 2.5;
+
 /// How fast a kart still goes with frostbite. Only the Randomizer has it.
 const FROSTBITE: f64 = 0.55;
 
@@ -375,6 +383,17 @@ fn bump_spin(k: &mut Kart, [ahead, beside]: [f64; 2], px: f64, pz: f64, lost: f6
     );
 }
 
+/// How steeply the ground rises along x and along z where a kart stands at height `y`:
+/// `slopeAt`. Edges and steps do not count.
+fn slope_at(arena: &Arena, k: &Kart, y: f64) -> [f64; 2] {
+    let ground = &arena.surfaces;
+    [(1.0, 0.0), (0.0, 1.0)].map(|(x, z)| {
+        let up = ground.ground_at(k.x + x, k.z + z, k.y + 0.5) - y;
+        let down = y - ground.ground_at(k.x - x, k.z - z, k.y + 0.5);
+        if (up - down).abs() < 0.1 { up } else { 0.0 }
+    })
+}
+
 /// How much of a ramp a kart stands on: 0 on level ground or in the air, 1 on any real
 /// ramp. Edges and steps are no ramps.
 ///
@@ -388,11 +407,7 @@ pub fn on_ramp(arena: &Arena, k: &Kart, yaw: Option<f64>) -> f64 {
     if k.y - y > 0.6 {
         return 0.0;
     }
-    let lean = [(1.0, 0.0), (0.0, 1.0)].map(|(x, z)| {
-        let up = ground.ground_at(k.x + x, k.z + z, k.y + 0.5) - y;
-        let down = y - ground.ground_at(k.x - x, k.z - z, k.y + 0.5);
-        if (up - down).abs() < 0.1 { up } else { 0.0 }
-    });
+    let lean = slope_at(arena, k, y);
     let steep = js::hypot(lean[0], lean[1]);
     let along = match yaw {
         Some(yaw) if truthy(steep) => (js::sin(yaw) * lean[0] + js::cos(yaw) * lean[1]) / steep,
@@ -818,7 +833,7 @@ fn run_timers(s: &mut Kart, dt: f64) -> Timers {
 }
 
 /// A frozen kart has no motor. On the ground it slides to a stop.
-fn slide_frozen(s: &mut Kart, dt: f64) {
+fn slide_frozen(s: &mut Kart, slope: Option<[f64; 2]>, dt: f64) {
     s.ice_t = js::max(0.0, s.ice_t - dt);
     s.speed = 0.0;
     if s.grounded {
@@ -829,11 +844,22 @@ fn slide_frozen(s: &mut Kart, dt: f64) {
         };
         s.vx *= keep;
         s.vz *= keep;
+        if let Some([x, z]) = slope {
+            s.vx -= x * GRAVITY * dt;
+            s.vz -= z * GRAVITY * dt;
+        }
     }
 }
 
 /// The motor, the steering and the grip of a kart on its wheels.
-fn drive(s: &mut Kart, inp: Input, boosting: bool, multiplier: f64, dt: f64) {
+fn drive(
+    s: &mut Kart,
+    inp: Input,
+    boosting: bool,
+    multiplier: f64,
+    slope: Option<[f64; 2]>,
+    dt: f64,
+) {
     let mut target = if boosting {
         BOOST_SPEED
     } else {
@@ -866,7 +892,11 @@ fn drive(s: &mut Kart, inp: Input, boosting: bool, multiplier: f64, dt: f64) {
     let rate = if boosting {
         43.0
     } else if released(inp.throttle) {
-        COAST_DRAG
+        if slope.is_some() {
+            ROLL_DRAG
+        } else {
+            COAST_DRAG
+        }
     } else if s.speed * target < 0.0 {
         40.0 / MOMENTUM / PACE
     } else if s.speed.abs() > corner_limit {
@@ -874,6 +904,9 @@ fn drive(s: &mut Kart, inp: Input, boosting: bool, multiplier: f64, dt: f64) {
     } else {
         ACCELERATION * multiplier
     };
+    if let Some([x, z]) = slope.filter(|_| !boosting) {
+        s.speed -= (x * js::sin(s.yaw) + z * js::cos(s.yaw)) * GRAVITY * ROLL * dt;
+    }
     s.speed = approach(s.speed, target, rate * dt);
 
     let coasting = !boosting && released(inp.throttle);
@@ -918,13 +951,18 @@ fn drive(s: &mut Kart, inp: Input, boosting: bool, multiplier: f64, dt: f64) {
     s.vx += fx * gain - (s.vx - fx * along) * k;
     s.vz += fz * gain - (s.vz - fz * along) * k;
     // Allow sideways momentum through the turn, then roll to a definite stop.
-    if coasting {
+    if coasting && slope.is_none() {
         let speed = js::hypot(s.vx, s.vz);
         let cap = s.speed.abs() * 1.08;
         if speed > cap {
             s.vx *= cap / speed;
             s.vz *= cap / speed;
         }
+    }
+    if let Some([x, z]) = slope {
+        let side = (x * fz - z * fx) * GRAVITY * SLIP * dt;
+        s.vx -= fz * side;
+        s.vz += fx * side;
     }
 }
 
@@ -1166,8 +1204,11 @@ pub fn step_kart(
         }
     }
     let frozen = s.ice_t > 0.0;
+    let slope = (s.grounded && !sliding)
+        .then(|| slope_at(arena, s, s.y))
+        .filter(|[x, z]| js::hypot(*x, *z) > 0.05);
     if frozen {
-        slide_frozen(s, dt);
+        slide_frozen(s, slope, dt);
     } else if sliding && s.grounded {
         let keep = js::exp(-SLIDE_DRAG * dt);
         s.vx *= keep;
@@ -1175,7 +1216,7 @@ pub fn step_kart(
         s.corner = 0.0;
         s.speed = rolling(s); // drives on from here
     } else if s.grounded {
-        drive(s, inp, boosting, multiplier, dt);
+        drive(s, inp, boosting, multiplier, slope, dt);
     } else if !sliding {
         // After a punch the driver cannot steer against the turn. Otherwise the same way
         // round as when it left the ground

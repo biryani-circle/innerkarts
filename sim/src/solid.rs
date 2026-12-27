@@ -34,7 +34,6 @@ pub enum Kind {
     Bollard,
     Rail,
     Baffle,
-    Neck,
     Tower,
     Court,
     Ramp,
@@ -63,11 +62,26 @@ pub enum Axis {
     X,
     /// From `z0` to `z1`.
     Z,
+    /// Along the [`Line`] that comes with the slope.
+    Line,
+}
+
+/// Where a slope that faces neither along x nor along z begins, and which way it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct Line {
+    /// The direction it runs in.
+    pub nx: f64,
+    /// See [`Line::nx`].
+    pub nz: f64,
+    /// How far along that direction it begins.
+    pub c: f64,
+    /// How long it is.
+    pub run: f64,
 }
 
 /// A sloped top: `y0` high at the low edge of the axis and `y1` at the high edge.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "SlopeEntry")]
 pub struct Slope {
     /// The direction it rises or falls along.
     pub axis: Axis,
@@ -75,6 +89,43 @@ pub struct Slope {
     pub y0: f64,
     /// The height at the high edge.
     pub y1: f64,
+    /// Only with [`Axis::Line`].
+    pub line: Option<Line>,
+}
+
+/// A slope as the export writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SlopeEntry {
+    axis: Axis,
+    y0: f64,
+    y1: f64,
+    nx: Option<f64>,
+    nz: Option<f64>,
+    c: Option<f64>,
+    run: Option<f64>,
+}
+
+impl TryFrom<SlopeEntry> for Slope {
+    type Error = &'static str;
+
+    fn try_from(e: SlopeEntry) -> Result<Self, Self::Error> {
+        let line = match (e.axis, e.nx, e.nz, e.c, e.run) {
+            (Axis::Line, Some(nx), Some(nz), Some(c), Some(run)) => Some(Line { nx, nz, c, run }),
+            (Axis::X | Axis::Z, None, None, None, None) => None,
+            _ => {
+                return Err(
+                    "a slope along a line needs nx, nz, c and run, and no other slope has them",
+                );
+            }
+        };
+        Ok(Slope {
+            axis: e.axis,
+            y0: e.y0,
+            y1: e.y1,
+            line,
+        })
+    }
 }
 
 /// One side of an outline: the points with `x * nx + z * nz >= c` are on the inside.
@@ -221,9 +272,10 @@ impl Solid {
         let Some(slope) = self.slope else {
             return self.top;
         };
-        let t = match slope.axis {
-            Axis::X => (x - self.x0) / (self.x1 - self.x0),
-            Axis::Z => (z - self.z0) / (self.z1 - self.z0),
+        let t = match (slope.line, slope.axis) {
+            (Some(line), _) => (x * line.nx + z * line.nz - line.c) / line.run,
+            (None, Axis::X) => (x - self.x0) / (self.x1 - self.x0),
+            (None, _) => (z - self.z0) / (self.z1 - self.z0),
         };
         slope.y0 + (slope.y1 - slope.y0) * js::clamp(t, 0.0, 1.0)
     }

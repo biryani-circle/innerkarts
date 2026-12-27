@@ -11,7 +11,7 @@ use super::lagcomp::At;
 use super::messages::Fire;
 use super::mixed::Unleashed;
 use super::player::{Action, By, Charge, MixAsked, Ram};
-use super::roster::RESPAWN_MS;
+use super::roster::{KILLCAM_MS, RESPAWN_MS};
 use super::shots::shake_off;
 use super::sight::los;
 use super::traps::{StrikeCall, StrikeOver};
@@ -787,7 +787,13 @@ impl Game {
         v.alive = false;
         v.hp = 0.0;
         v.deaths += 1;
-        v.respawn_at = now + RESPAWN_MS;
+        // A bot is back at once. A human can take as long as they like after their wait.
+        v.respawn_at = now
+            + match (v.is_bot() && v.dummy.is_none(), v.conn, credited) {
+                (true, ..) => 0.0,
+                (false, Some(_), Some(_)) => KILLCAM_MS,
+                _ => RESPAWN_MS,
+            };
         self.cancel_actions(slot);
         let v = &mut self.players[slot];
         v.weapon = None;

@@ -1,4 +1,4 @@
-//! A way into a game for tests, and for nothing else.
+//! A way into a game for tests and offline training scenarios.
 //!
 //! The JavaScript tests reach straight into `Game`: they park a kart somewhere, hand it a
 //! weapon, call `explode` and read `game.projectiles`. A [`Game`] keeps its insides to
@@ -853,6 +853,17 @@ impl Lab<'_> {
 
 // ---------- bots ----------
 impl Lab<'_> {
+    /// Install the trainer’s weights before the next team decision.
+    pub fn set_bot_policy(&mut self, team: Team, policy: crate::bots::policy::Policy) {
+        assert!(!self.game.config.random);
+        self.game.bots.set_policy(team, policy);
+    }
+
+    /// Compare one maneuver with alternatives in matched offline simulations.
+    pub fn trial(&mut self, id: u32, action: crate::bots::tactics::Move) {
+        self.game.bots.trial(id, action);
+    }
+
     /// The brain of a bot (`p.brain`). A human has none.
     pub fn brain(&self, id: u32) -> Option<&crate::bots::Brain> {
         self.game.bots.brain(id)
@@ -1060,5 +1071,28 @@ impl Lab<'_> {
     /// `balanceBots()`.
     pub fn balance_bots(&mut self, now: f64) {
         self.game.balance_bots(now);
+    }
+}
+
+impl Lab<'_> {
+    /// Hand a bot to the offline controller without adding a network connection.
+    pub fn take_wheel(&mut self, id: u32) {
+        self.set_bot(id, false);
+        self.game.bots.dismiss(id);
+    }
+
+    /// Queue one physics tick through the normal driver input path.
+    pub fn drive_tick(&mut self, id: u32, throttle: f64, steer: f64, now: f64) {
+        let slot = self.slot(id);
+        let p = &mut self.game.players[slot];
+        if p.alive {
+            p.last_input += 1.0;
+            p.controls.push_back(super::player::Command {
+                seq: p.last_input,
+                time: now,
+                throttle: throttle.clamp(-1.0, 1.0),
+                steer: steer.clamp(-1.0, 1.0),
+            });
+        }
     }
 }

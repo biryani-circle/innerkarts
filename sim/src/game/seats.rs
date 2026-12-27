@@ -127,6 +127,20 @@ impl Game {
         }
     }
 
+    /// `noteam`: you stay on your side, because the other is `full` or because you have
+    /// only just changed (`wait`).
+    pub(super) fn refuse_team(&mut self, slot: usize, why: &str) {
+        self.tell(
+            slot,
+            frame(|w| {
+                w.object(|o| {
+                    o.key("t").string("noteam");
+                    o.key("why").string(why);
+                });
+            }),
+        );
+    }
+
     /// `respawn`: where the kart was put, and which life this is.
     pub(super) fn tell_respawn(&mut self, slot: usize, at: Spawn) {
         let seq = self.players[slot].spawn_seq;

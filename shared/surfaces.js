@@ -13,7 +13,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export function topAt(p, x, z) {
   if (!p.ramp) return p.top ?? p.y1;
   const r = p.ramp;
-  const t = r.axis === 'x' ? (x - p.x0) / (p.x1 - p.x0) : (z - p.z0) / (p.z1 - p.z0);
+  const t = r.axis === 'line' ? (x * r.nx + z * r.nz - r.c) / r.run
+    : r.axis === 'x' ? (x - p.x0) / (p.x1 - p.x0) : (z - p.z0) / (p.z1 - p.z0);
   return r.y0 + (r.y1 - r.y0) * clamp(t, 0, 1);
 }
 

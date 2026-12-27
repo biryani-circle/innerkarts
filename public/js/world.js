@@ -14,6 +14,16 @@ import { HITS } from '/shared/mixes.js';
 
 import { FLAG, CAPTURE_RADIUS, RETURN_MS } from '/shared/ctf.js';
 
+// Bot callouts use existing wire indices so older clients can still show
+// the corresponding emote. Human drivers keep their own wheel and sprites.
+const BOT_EMOTES = {
+  5: ['😤', 'Rematch!'],
+  7: ['😰', 'On my tail!'],
+  8: ['🔥', 'On a roll!'],
+  10: ['😨', 'Cover me!'],
+  11: ['🏁', 'Flag in!'],
+};
+
 const side = (team) => team === 'red' ? 0 : 1;
 export const TEAM_COLORS = { red: 0xff4d43, blue: 0x3d8bff };
 
@@ -30,7 +40,7 @@ function canvasTex(w, h, draw, repeat = true) {
   return t;
 }
 
-const HORIZON = ARENA === 'showdown' ? 0xffe3d2 : 0xd6ecff;
+const HORIZON = ARENA === 'showdown' ? 0xf6fbff : 0xd6ecff;
 const CLOUD_LEVEL = -47;
 // Retina screens gain little above this, while the pixel cost grows with its square
 const MAX_PIXEL_RATIO = 1.5;
@@ -435,7 +445,7 @@ const AIM_TOP = 14; // the landing circle climbs platforms, not the pillars on t
 const AIM_HALF = 1.6; // half the width of the arrowhead
 const AIM_MATERIAL = new THREE.ShaderMaterial({
   side: THREE.DoubleSide, toneMapped: false,
-  uniforms: { t: { value: 0 }, len: { value: 1 }, blocks: { value: 0 }, tint: { value: new THREE.Color(0xffb300) } },
+  uniforms: { t: { value: 0 }, len: { value: 1 }, blocks: { value: 0 }, tint: { value: new THREE.Color(0xffffff) } },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4( position, 1.0 ); }',
   // blocks: the stem is made of that many separate blocks, the last of them still growing. Otherwise it is
   // a stem with arrows running along it, then a wide head. The arrows all have one real size and
@@ -449,7 +459,7 @@ const AIM_MATERIAL = new THREE.ShaderMaterial({
       if ( blocks > 0.0 && ! head && mod( vUv.x, ${ARROW.block.toFixed(2)} ) > ${(ARROW.block - ARROW.gap).toFixed(2)} ) discard;
       float at = fract( ( vUv.x + side * gap * 0.9 ) / gap - t * 2.5 );
       float arrow = head || blocks > 0.0 ? 0.0 : smoothstep( 0.45, 0.5, at ) * smoothstep( 1.0, 0.95, at ) * smoothstep( 0.36, 0.32, side );
-      gl_FragColor = vec4( mix( tint * mix( 0.6, 1.05, smoothstep( 0.0, 0.7, vUv.x / len ) ), vec3( 1.0 ), arrow * 0.85 ), 1.0 );
+      gl_FragColor = vec4( mix( tint * mix( 0.86, 1.0, smoothstep( 0.0, 0.5, vUv.x / len ) ), vec3( 0.5, 0.56, 0.7 ), arrow * 0.6 ), 1.0 );
       #include <colorspace_fragment>
     }`,
 });
@@ -723,12 +733,13 @@ export class World {
   }
 
   buildSky() {
-    this.sunDir = new THREE.Vector3(60, 100, 48).normalize();
+    const showdown = ARENA === 'showdown';
+    this.sunDir = (showdown ? new THREE.Vector3(-70, 100, -32) : new THREE.Vector3(60, 100, 48)).normalize();
     const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
       uniforms: {
-        top: { value: new THREE.Color(0x1f6fe0) },
-        mid: { value: new THREE.Color(0x86c8ff) },
+        top: { value: new THREE.Color(showdown ? 0x6db8f8 : 0x1f6fe0) },
+        mid: { value: new THREE.Color(showdown ? 0xcfeaff : 0x86c8ff) },
         bot: { value: new THREE.Color(HORIZON) },
         sun: { value: this.sunDir },
       },
@@ -1165,12 +1176,12 @@ export class World {
     this.karts.delete(id);
   }
 
-  showEmote(id, index) {
+  showEmote(id, index, bot = false) {
     const k = this.karts.get(id);
     if (!k || !EMOTES[index]) return;
     if (k.bubble) k.root.remove(k.bubble);
-    const [icon, word] = EMOTES[index];
-    k.bubble = this.spawnModel('emote:' + index, () => {
+    const [icon, word] = (bot && BOT_EMOTES[index]) || EMOTES[index];
+    k.bubble = this.spawnModel((bot ? 'bot-emote:' : 'emote:') + index, () => {
       const font = '900 46px system-ui', ruler = document.createElement('canvas').getContext('2d');
       ruler.font = font;
       const w = Math.ceil(ruler.measureText(word).width) + 146, mid = w / 2; // as wide as the words need

@@ -63,6 +63,8 @@ fn eight_drivers_fight_for_half_a_minute() {
             for (i, seat) in seats.iter().enumerate() {
                 let me = table.lab().driver(seat.id);
                 if !me.alive {
+                    let press = json!({ "t": "respawn" }).to_string();
+                    table.game.receive(seat.conn, &press, table.now);
                     continue;
                 }
                 steer[i] = (steer[i] + (dice.random() - 0.5) * 0.2).clamp(-1.0, 1.0);

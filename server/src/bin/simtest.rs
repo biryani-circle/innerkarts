@@ -64,7 +64,7 @@ impl std::fmt::Display for Tally {
     }
 }
 
-/// `BOT_LEVELS[name] || BOT_LEVELS.normal`, for the level named in a variable.
+/// The level named in a variable, or Hard, as in the game.
 fn level(variable: &str) -> Level {
     let name = env::var(variable).unwrap_or_default();
     Level::ALL
@@ -112,6 +112,7 @@ fn main() {
         cap_limit: 99,
         match_seconds: 99999.0,
         always_run: true,
+        trained_bots: env::var("BOT_RL").as_deref() != Ok("0"),
         random: env::var("RANDOMIZER").is_ok_and(|value| value == "1"),
         bot_count: env::var("BOTS").ok().and_then(|n| n.parse().ok()),
         items: items(&env::var("ITEMS").unwrap_or_default()),

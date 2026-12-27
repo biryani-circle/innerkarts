@@ -553,6 +553,12 @@ impl Pilot {
     /// Before each tick: what this driver's browser would send in the frame.
     pub fn act(&mut self, stage: &mut Stage) {
         if !self.drives(stage) {
+            // Wrecked: a press of a button once the wait is over.
+            if stage.driver_of(self.c) == Some(self.id)
+                && stage.now >= stage.game.lab().driver(self.id).respawn_at
+            {
+                stage.send(self.c, &obj! { "t" => "respawn" });
+            }
             return;
         }
         let now = stage.now;
@@ -582,8 +588,8 @@ impl Pilot {
                 match thought.act {
                     Some(Act::Press) => self.fire(stage, true),
                     Some(Act::Release) => self.fire(stage, false),
-                    // Hopelessly wedged: it presses R, as a person would.
-                    Some(Act::GiveUp) => stage.send(self.c, &obj! { "t" => "reset" }),
+                    // Hopelessly wedged: it drives itself free, as the game's own bots do.
+                    Some(Act::GiveUp) => self.brain.work_free(self.id, &mut stage.dice),
                     None => {}
                 }
             }

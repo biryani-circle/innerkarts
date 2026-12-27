@@ -18,11 +18,18 @@ test('a new player gets no numbers on screen, and sound effects and engines at f
 });
 
 test('a player from before these settings keeps their own and gets the new defaults', () => {
-  browser({ volume: 35, quality: 'low', camera: 'close', shake: false, minimap: false });
+  browser({ volume: 35, quality: 'low', camera: 'close', shake: false, minimap: true });
   assert.deepEqual(loadSettings(), { volume: 35, effects: 100, engine: 100, quality: 'low', camera: 'close', shake: false, minimap: false, stats: false });
   // The frame rate could be chosen once. Whoever saved one is not left with a setting that does nothing.
   browser({ volume: 35, fps: 'max', stats: true });
-  assert.deepEqual(loadSettings(), { volume: 35, effects: 100, engine: 100, quality: 'auto', camera: 'far', shake: true, minimap: true, stats: true });
+  assert.deepEqual(loadSettings(), { volume: 35, effects: 100, engine: 100, quality: 'auto', camera: 'far', shake: true, minimap: false, stats: true });
+});
+
+test('the mini-map starts off, and stays on for whoever switches it on', () => {
+  browser();
+  assert.equal(loadSettings().minimap, false);
+  saveSettings({ ...loadSettings(), minimap: true });
+  assert.equal(loadSettings().minimap, true);
 });
 
 test('the numbers switch and the volumes are remembered', () => {

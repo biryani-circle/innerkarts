@@ -32,7 +32,7 @@ pub(super) struct MatchClock {
     overtime_ms: f64,
     /// Without a countdown a match starts at once and never waits for players, for tests
     /// and simulations.
-    countdown_ms: f64,
+    pub countdown_ms: f64,
 }
 
 impl MatchClock {

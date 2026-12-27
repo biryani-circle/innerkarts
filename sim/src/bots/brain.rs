@@ -14,8 +14,10 @@ use crate::team::Team;
 
 use super::goal::{Goal, Purpose};
 use super::levels::Skill;
+use super::mood::{Mood, Temper};
 use super::nav::{Lane, Nav};
 use super::place::{Point, gap, heading, wrap};
+use super::policy::Play;
 use super::sight::clear_shot;
 use super::style::{Job, Style};
 use super::world::{Act, Driver, DriverId, ShotId, Thought, World};
@@ -108,6 +110,13 @@ pub struct Brain {
     pub(super) skill: Skill,
     pub(super) style: Style,
     pub(super) job: Job,
+    pub(super) play: Option<Play>,
+    pub(super) temper: Temper,
+    pub(super) decision: super::tactics::Decision,
+    /// Which shoulder of the carrier to cover.
+    pub(super) wing: f64,
+    /// The closest hunter applies pressure while others intercept.
+    pub(super) pursue_thief: bool,
     /// The one enemy a hunter is after. It survives dying.
     pub(super) mark: Option<DriverId>,
     /// When the hunter looks for a new mark: `markT`.
@@ -198,6 +207,11 @@ impl Brain {
             skill,
             style,
             job: Job::Attack,
+            play: None,
+            temper: Temper::default(),
+            decision: Default::default(),
+            wing: 1.0,
+            pursue_thief: false,
             mark: None,
             mark_until: 0.0,
             kills_at: 0,
@@ -249,6 +263,14 @@ impl Brain {
     /// A new life: `reset()`. Forgets the route, the goal and everyone it saw, and draws
     /// a lane. The job, the mark and the nerve stay.
     pub(super) fn reset(&mut self, nav: &Nav, rng: &mut Rng) {
+        // A comparison trial stays on its neutral continuation after a wreck.
+        let trial = self.decision.trial;
+        let sample = self.decision.sample;
+        self.decision = super::tactics::Decision {
+            trial,
+            sample,
+            ..Default::default()
+        };
         self.path.clear();
         self.at = 0;
         self.goal = None;
@@ -282,6 +304,19 @@ impl Brain {
     /// A driver has left the game: it is no longer among those this one has noticed.
     pub(super) fn forget(&mut self, id: DriverId) {
         self.seen.retain(|(seen, _)| *seen != id);
+        if self.temper.rival == Some(id) {
+            self.temper.rival = None;
+        }
+    }
+
+    /// Current learned instruction, absent for classic bots.
+    pub fn play(&self) -> Option<Play> {
+        self.play
+    }
+
+    /// Current response to danger and recent events.
+    pub fn mood(&self) -> Mood {
+        self.temper.mood
     }
 
     /// What it is doing for its team.
@@ -479,6 +514,11 @@ impl Brain {
             self.think_in = skill.think * (0.8 + rng.random() * 0.4);
             if self.chaser.is_none() {
                 self.look(scene, trails);
+                if self.play.is_some() {
+                    self.decide(scene, trails);
+                    self.temper
+                        .update(scene.me, &self.enemies(scene), scene.now);
+                }
             }
             self.choose_goal(scene, trails, rng);
         }

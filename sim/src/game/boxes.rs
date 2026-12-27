@@ -3,13 +3,23 @@
 use super::Game;
 use super::events::Event;
 use crate::arena::Spot;
+use crate::kart::Kart;
 use crate::rules::rules;
+use crate::surfaces::{Pose, body_dist2};
 
 /// A collected box is back after this long (`BOX_RESPAWN_MS`).
 const BOX_RESPAWN_MS: f64 = 7000.0;
-/// How close a kart has to come, on the ground and in height.
-const REACH: f64 = 2.7;
+/// How close any part of a kart has to come, from nose to tail. A little more than it takes
+/// to touch the box, so one that is clipped with a corner counts.
+const REACH: f64 = 3.2;
+/// And in height.
 const REACH_UP: f64 = 2.5;
+
+/// Whether a kart is close enough on the ground to a box at this point to set it off or
+/// collect it. A Fake Loot Box goes off where a real one would be collected.
+pub(super) fn reaches_box(k: &Kart, x: f64, z: f64) -> bool {
+    body_dist2(Pose::from(k), x, z) <= REACH * REACH
+}
 
 /// One loot box.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,8 +56,8 @@ impl Game {
                 continue;
             }
             let taker = self.players.iter().position(|p| {
-                let (dx, dz) = (p.kart.x - b.at.x, p.kart.z - b.at.z);
-                let far = dx * dx + dz * dz > REACH * REACH || (p.kart.y - b.at.y).abs() > REACH_UP;
+                let far =
+                    !reaches_box(&p.kart, b.at.x, b.at.z) || (p.kart.y - b.at.y).abs() > REACH_UP;
                 let free = p.weapon.is_none() && p.carrying.is_none() && p.dummy.is_none();
                 p.alive && free && !far
             });
@@ -76,5 +86,19 @@ impl Game {
             let player = self.players[taker].id;
             self.events.push(Event::Box { player, weapon });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_box_is_reached_with_any_part_of_the_kart() {
+        // Facing along z: its nose and tail reach further than its sides.
+        let kart = Kart::new(0.0, 0.0, 0.0, 0.0);
+        assert!(reaches_box(&kart, 0.0, 4.0) && reaches_box(&kart, 0.0, -4.0));
+        assert!(reaches_box(&kart, 3.1, 0.0) && !reaches_box(&kart, 3.3, 0.0));
+        assert!(!reaches_box(&kart, 0.0, 4.2));
     }
 }

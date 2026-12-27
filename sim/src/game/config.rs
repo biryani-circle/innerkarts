@@ -27,6 +27,8 @@ pub struct GameConfig {
     /// both teams or one per team). Whoever reads a name from outside turns one it does
     /// not know into [`Level::Normal`], as `BOT_LEVELS[name] || BOT_LEVELS.normal` does.
     pub bot_level: PerTeam<Level>,
+    /// Use the embedded CTF policy on Hard teams outside the Randomizer.
+    pub trained_bots: bool,
     /// The kinds of bots that may join. Empty means all of them (`botStyles`).
     pub bot_styles: Vec<BotKind>,
     /// The weapons loot boxes may hold. Empty means all of them (`items`).
@@ -73,6 +75,7 @@ impl Default for GameConfig {
             match_seconds: 0.0,
             bots: true,
             bot_count: None,
+            trained_bots: false,
             bot_level: PerTeam {
                 red: Level::Normal,
                 blue: Level::Normal,

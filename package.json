@@ -6,6 +6,11 @@
   "scripts": {
     "start": "cargo run -j 3 -p innerkarts-server",
     "build": "cargo build -j 3 -p innerkarts-server",
+    "bots:tactics": "cargo run --release -j 3 -p innerkarts-sim --example ctf_tactics --",
+    "bots:train": "cargo run --release -j 3 -p innerkarts-sim --example ctf_rl -- train",
+    "bots:refine": "cargo run --release -j 3 -p innerkarts-sim --example ctf_rl -- refine",
+    "bots:crises": "cargo run --release -j 3 -p innerkarts-sim --example ctf_rl -- crises",
+    "bots:eval": "cargo run --release -j 3 -p innerkarts-sim --example ctf_rl -- eval",
     "simtest": "cargo run -j 3 -p innerkarts-server --bin simtest --",
     "icons": "node tools/render-icons.mjs",
     "golden": "node tools/export-rules.mjs && node tools/export-golden.mjs",

@@ -305,7 +305,7 @@ impl Replay {
         let conn = || ConnId(row[1].as_u64().expect("a socket's number"));
         let kind = row[0].as_str().expect("a row starts with its kind");
         let acts = !matches!(kind, "got" | "snaps" | "whole" | "congest");
-        if acts && let Some((to, frame)) = self.sent.front() {
+        if let Some((to, frame)) = self.sent.front().filter(|_| acts) {
             return Err(format!(
                 "nothing more was recorded, but socket {to} got {frame}"
             ));

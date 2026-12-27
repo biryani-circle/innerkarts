@@ -1,6 +1,7 @@
 // Player preferences: saved in the browser, edited in the Escape window.
 const KEY = 'innerkarts-settings';
-const defaults = { volume: 70, effects: 100, engine: 100, quality: 'auto', camera: 'far', shake: true, minimap: true, stats: false };
+const defaults = { volume: 70, effects: 100, engine: 100, quality: 'auto', camera: 'far', shake: true, minimap: false, stats: false };
+const VERSION = 2; // since 2 the mini-map starts switched off
 const allowed = { quality: ['auto', 'high', 'low'], camera: ['far', 'close'] };
 
 export function loadSettings() {
@@ -8,6 +9,8 @@ export function loadSettings() {
   if (new URLSearchParams(location.search).get('camera') === 'classic') s.camera = 'close';
   try {
     const saved = JSON.parse(localStorage.getItem(KEY)) || {};
+    // Older saves hold every setting, touched or not, so theirs says nothing about the mini-map.
+    if (saved.version !== VERSION) delete saved.minimap;
     for (const k of Object.keys(defaults)) {
       const v = saved[k];
       if (typeof v !== typeof defaults[k] || (allowed[k] && !allowed[k].includes(v))) continue;
@@ -18,7 +21,7 @@ export function loadSettings() {
 }
 
 export function saveSettings(s) {
-  try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+  try { localStorage.setItem(KEY, JSON.stringify({ ...s, version: VERSION })); } catch {}
 }
 
 // Connects the form fields to the settings object. Each field is named after its key.

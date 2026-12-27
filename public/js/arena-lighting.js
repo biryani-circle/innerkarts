@@ -59,13 +59,17 @@ export function arenaMaterial(options = {}) {
           vec2 above = arenaSample( vArenaPos.xz + n.xz * 1.2 );
           float open = 1.0 - smoothstep( 0.4, 1.2, above.r - vArenaPos.y );
           // The tunnel stays bright. Shadows elsewhere are a light tint.
-          vec3 shadow = mix( vec3( 0.92, 0.9, 0.94 ), vec3( 0.8, 0.76, 0.84 ), open );
+          // These are the original's own tones: red and the floor turn warmer in the shade, purple turns deeper.
+          float violet = step( diffuseColor.g, diffuseColor.r ) * step( diffuseColor.r, diffuseColor.b );
+          vec3 shadow = mix( vec3( 0.92, 0.9, 0.94 ), mix( vec3( 0.68, 0.45, 0.52 ), vec3( 0.5, 0.47, 0.43 ), violet ), open );
+          vec3 away = mix( vec3( 0.85, 0.52, 0.6 ), mix( vec3( 0.57, 0.62, 0.45 ), vec3( 0.46, 0.38, 0.55 ), step( 0.4, diffuseColor.g ) ), violet );
           // Walls shade by the way they face. Long shadows down their sides would streak.
-          float facing = smoothstep( 0.0, 0.6, dot( normal, directionalLights[ 0 ].direction ) );
-          vec3 tone = mix( shadow, vec3( 1.0 ), mix( facing, smoothstep( 0.0, 0.45, lit ), smoothstep( 0.3, 0.7, n.y ) ) );
+          float facing = smoothstep( -0.15, 0.5, dot( normal, directionalLights[ 0 ].direction ) );
+          float level = smoothstep( 0.3, 0.7, n.y );
+          vec3 tone = mix( mix( away, vec3( 1.0 ), facing ), mix( shadow, vec3( 1.0 ), smoothstep( 0.0, 0.45, lit ) ), level );
           tone += max( 0.0, lit - 1.1 ) * 0.4; // explosions still light the ground
           float contact = mix( 1.0, above.g, open * smoothstep( 0.3, 0.8, n.y ) * arenaBake );
-          outgoingLight = diffuseColor.rgb * tone * mix( 0.8, 1.0, contact );
+          outgoingLight = diffuseColor.rgb * tone * mix( 0.88, 1.0, contact );
         }
         #include <opaque_fragment>`,
       );

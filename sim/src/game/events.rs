@@ -12,7 +12,7 @@ use crate::team::Team;
 /// What wrecked a kart or caused a blast: the `how` of a kill and the `w` of an explosion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cause {
-    /// The driver asked to be put back on the track.
+    /// For no reason in the game. Only the tests wreck a kart this way.
     Reset,
     /// Off the arena.
     Fell,

@@ -1,4 +1,5 @@
-//! The bots: `server/bots.js`.
+//! The classic bots from `server/bots.js` and the optional trained Hard team.
+//! The latter uses [policy] for play selection. The recordings below cover classic play.
 //!
 //! A team's plan hands out jobs (attack, defend, escort, return, hunt, kill, camp) from
 //! the state of the match and each driver's personality. A brain drives: it finds its way
@@ -32,11 +33,14 @@ mod drive;
 mod goal;
 mod hideouts;
 mod levels;
+mod mood;
 mod nav;
 mod place;
 mod plan;
+pub mod policy;
 mod sight;
 mod style;
+pub mod tactics;
 pub mod world;
 
 use std::collections::HashMap;
@@ -52,6 +56,7 @@ pub use combat::lob_hold;
 pub use goal::Purpose;
 pub use hideouts::Hideout;
 pub use levels::Skill;
+pub use mood::Mood;
 pub use nav::{Lane, Nav};
 pub use place::{Placed, Point, gap};
 pub use sight::{clear_shot, line_clear};
@@ -174,8 +179,29 @@ impl Bots {
         }
     }
 
+    pub(crate) fn set_policy(&mut self, team: Team, policy: policy::Policy) {
+        self.plans[team].policy = Some(policy);
+    }
+
+    pub(crate) fn trial(&mut self, id: DriverId, action: tactics::Move) {
+        let brain = self.brains.get_mut(&id).expect("trial bot");
+        brain.decision = tactics::Decision {
+            trial: Some(action),
+            ..Default::default()
+        };
+        brain.think_in = 0.0;
+    }
+
+    pub(crate) fn take_sign(&mut self, id: DriverId) -> Option<usize> {
+        self.brains.get_mut(&id)?.temper.sign.take()
+    }
+
     /// A match begins: both teams plan at the next chance (`plans[t].next = 0`).
     pub fn restart(&mut self) {
+        for brain in self.brains.values_mut() {
+            brain.temper = Default::default();
+            brain.play = None;
+        }
         self.plans.red.hurry();
         self.plans.blue.hurry();
     }

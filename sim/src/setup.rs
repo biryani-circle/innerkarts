@@ -19,10 +19,12 @@ use crate::rules::{Limit, Weapon, rules};
 pub enum Level {
     /// Slow to react and a poor shot.
     Easy,
-    /// What a game gets when nothing else is asked for.
-    #[default]
+    /// Leads its shots and dodges.
     Normal,
-    /// Quick and accurate.
+    /// Quick and accurate, and trained to play as a team. What a game gets when nothing
+    /// else is asked for. The menu offers no other: the two above are kept for a server
+    /// (`BOT_LEVEL`) or a request that names them.
+    #[default]
     Hard,
 }
 
@@ -174,7 +176,7 @@ fn lists(list: Option<&Value>, name: &str) -> bool {
 
 /// What a browser asked for, brought inside the limits: `cleanSetup`.
 ///
-/// A level that is not one of the three is `normal`, and boxes that are not one of the
+/// A level that is not one of the three is `hard`, and boxes that are not one of the
 /// choices hold everything. Custom boxes keep the weapons that were named, and hold
 /// everything when that is none or all of them. A count that is a number is rounded and
 /// clamped, and anything else, also a number written as text, is that limit's `start`.
@@ -257,7 +259,11 @@ pub fn describe_setup(setup: &GameSetup) -> String {
             format!(" ({})", labels.join(", "))
         });
         let plural = if *bots == 1 { "" } else { "s" };
-        format!("{bots} {} bot{plural}{kinds}", level.name())
+        let level = match level {
+            Level::Hard => String::new(),
+            other => format!("{} ", other.name()),
+        };
+        format!("{bots} {level}bot{plural}{kinds}")
     };
     let boxes = match pickups {
         Pickups::All => String::new(),
@@ -363,7 +369,7 @@ mod tests {
     fn nothing_asked_for_is_the_starting_game() {
         let limits = &rules().setup.limits;
         let setup = clean_setup(&Value::Null);
-        assert_eq!(setup.level, Level::Normal);
+        assert_eq!(setup.level, Level::Hard);
         assert_eq!(setup.pickups, Pickups::All);
         assert_eq!(f64::from(setup.bots), limits.bots.start);
         assert_eq!(f64::from(setup.captures), limits.captures.start);
@@ -396,7 +402,7 @@ mod tests {
         );
         assert_eq!(
             describe_setup(&setup),
-            "2 weapons · 2 normal bots (Runner, Guard) · First to 10 · No time limit"
+            "2 weapons · 2 bots (Runner, Guard) · First to 10 · No time limit"
         );
         let none = clean_setup(&json!({ "pickups": "custom", "items": [], "styles": [] }));
         assert_eq!(

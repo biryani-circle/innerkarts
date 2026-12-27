@@ -80,7 +80,7 @@ test('rust server: rooms are created, looked up and refused over HTTP', async (t
   if ('origin' in room) assert.match(room.origin, new RegExp(`^http://\\d+\\.\\d+\\.\\d+\\.\\d+:${server.port}$`));
   const elsewhere = json(await post(server.base, '/api/rooms', '{}', { Host: 'karts.example.com' }));
   assert.equal('origin' in elsewhere, false, 'a public host needs no other address');
-  assert.deepEqual(elsewhere.setup, { level: 'normal', pickups: 'all', bots: 7, captures: 10, minutes: 0 });
+  assert.deepEqual(elsewhere.setup, { level: 'hard', pickups: 'all', bots: 7, captures: 10, minutes: 0 });
 
   // What the boxes hold and which kinds of bots join are cleaned the way shared/setup.js does
   const setupOf = async (asked) => json(await post(server.base, '/api/rooms', JSON.stringify(asked))).setup;
@@ -90,8 +90,8 @@ test('rust server: rooms are created, looked up and refused over HTTP', async (t
     { bots: 4, styles: ['guard', 'runner', 'pilot'] }, { bots: 4, styles: [] }, { bots: 4, styles: Object.keys(BOT_TYPES) }, { bots: 0, styles: ['guard'] },
     { captures: 99, bots: -3, minutes: 4.6, level: 'brutal' },
   ]) assert.deepEqual(await setupOf(asked), cleanSetup(asked), JSON.stringify(asked));
-  assert.deepEqual(await setupOf({ pickups: 'custom', items: ['rocket', 'mine'] }), { level: 'normal', pickups: 'custom', items: ['rocket', 'mine'], bots: 7, captures: 10, minutes: 0 });
-  assert.deepEqual(await setupOf({ bots: 4, styles: ['guard', 'runner'] }), { level: 'normal', pickups: 'all', bots: 4, captures: 10, minutes: 0, styles: ['runner', 'guard'] });
+  assert.deepEqual(await setupOf({ pickups: 'custom', items: ['rocket', 'mine'] }), { level: 'hard', pickups: 'custom', items: ['rocket', 'mine'], bots: 7, captures: 10, minutes: 0 });
+  assert.deepEqual(await setupOf({ bots: 4, styles: ['guard', 'runner'] }), { level: 'hard', pickups: 'all', bots: 4, captures: 10, minutes: 0, styles: ['runner', 'guard'] });
 
   for (const code of [room.code, room.code.toLowerCase()]) {
     const found = await request(server.base, `/api/rooms/${code}`);

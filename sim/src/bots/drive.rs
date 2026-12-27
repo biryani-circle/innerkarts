@@ -8,7 +8,9 @@ use crate::rules::{Weapon, rules};
 use super::brain::{Brain, Scene, Target};
 use super::goal::{Goal, Purpose};
 use super::place::{Point, clamp, gap, heading, or_one, wrap};
+use super::policy::Play;
 use super::sight::line_clear;
+use super::tactics::Move;
 use super::world::{Driver, Hazard, World, Zone};
 
 /// Seconds between two looks at whether the goal can be driven to in a straight line.
@@ -60,9 +62,31 @@ impl Brain {
             }
             self.pursue(scene, gp)
         };
+        // The learned action can spend speed to turn the nose. The ordinary
+        // hazard and cliff checks still have priority over the shot.
+        let track = self.decision.focus.as_ref().filter(|_| {
+            matches!(self.decision.action, Move::Sight | Move::Wait)
+                && scene.me.weapon.is_some()
+                && !scene.me.carrying
+        });
+        let aim = track.map_or(aim, |e| {
+            let t = self.intercept_time(k, e, scene.me.weapon, gap(k, e));
+            (e.x + t * e.vx, e.z + t * e.vz)
+        });
+        let tracking = track.is_some();
         let (tx, tz) = self.avoid(scene, aim);
 
         let mut input = self.steer_to(scene, tx, tz, dt, distance);
+        if tracking && !self.careful && (tx, tz) == aim {
+            let off = wrap(js::atan2(tx - k.x, tz - k.z) - k.yaw);
+            input.throttle = if k.speed > 5.0 {
+                -0.7
+            } else if off.abs() > 0.09 {
+                0.32
+            } else {
+                0.0
+            };
+        }
         if input.throttle > 0.0 {
             input.throttle = js::min(input.throttle, self.skill.pace);
         }
@@ -83,12 +107,27 @@ impl Brain {
     ) -> (f64, f64) {
         let (mut tx, mut tz) = (target.at.x, target.at.z);
         if let Some(kart) = target.kart {
-            let t = self.lead_time(scene.me.weapon, distance);
+            let t = self.intercept_time(scene.me.kart, kart, scene.me.weapon, distance);
             tx += kart.vx * t;
             tz += kart.vz * t;
             // An escort drives alongside so it does not shove the carrier.
             if matches!(self.purpose, Purpose::Escort(_)) && distance < 12.0 {
-                let side = if scene.me.id % 2 == 1 { 5.0 } else { -5.0 };
+                let side = if self.play.is_some() {
+                    self.wing * 5.0
+                } else if scene.me.id % 2 == 1 {
+                    5.0
+                } else {
+                    -5.0
+                };
+                if self.play.is_some() {
+                    let x = kart.x + js::sin(kart.yaw) * 8.0 + js::cos(kart.yaw) * side;
+                    let z = kart.z + js::cos(kart.yaw) * 8.0 - js::sin(kart.yaw) * side;
+                    let k = scene.me.kart;
+                    if line_clear(scene.nav.arena(), k.x, k.y, k.z, x, z) {
+                        return (x, z);
+                    }
+                    return (kart.x, kart.z);
+                }
                 tx += js::sin(kart.yaw) * 6.0 + js::cos(kart.yaw) * side;
                 tz += js::cos(kart.yaw) * 6.0 - js::sin(kart.yaw) * side;
             }
@@ -187,6 +226,11 @@ impl Brain {
             3.0
         } else {
             0.8 * self.style.fear()
+        };
+        let fear = if self.play.is_some() {
+            fear.max(0.45) / self.temper.aggression()
+        } else {
+            fear
         };
         let foes = self.enemies(scene);
         let theirs = |hazard: &Hazard| hazard.team != p.team;
@@ -364,7 +408,11 @@ impl Brain {
                 self.at += 1;
                 continue;
             }
-            let look = 4.5 + sp * 0.14;
+            let look = match self.play {
+                Some(Play::Rush) => 5.0 + sp * 0.19,
+                Some(Play::Cover) if !scene.me.carrying => 4.0 + sp * 0.12,
+                _ => 4.5 + sp * 0.14,
+            };
             let remain = (1.0 - t) * length;
             let after = self.path.get(self.at + 1).map(|&next| points[next]);
             self.corner_slow = false;
@@ -459,7 +507,7 @@ impl Brain {
         if self.corner_slow {
             throttle = js::min(throttle, if sp > 15.0 { -0.4 } else { 0.2 });
         }
-        if goal_dist < 5.0 && matches!(self.purpose, Purpose::Patrol(_)) {
+        if self.play.is_none() && goal_dist < 5.0 && matches!(self.purpose, Purpose::Patrol(_)) {
             throttle = 0.0;
         }
         // A target inside the turning circle can only be orbited. Slow down until the

@@ -10,14 +10,19 @@ use super::{ConnId, Game};
 use crate::garage::{clean_look, preset_look};
 use crate::js;
 use crate::kart::Kart;
-use crate::rules::rules;
-use crate::team::Team;
+use crate::rules::{Phase, rules};
+use crate::team::{PerTeam, Team};
 use crate::weapons::KART_LENGTH;
 
-/// A wrecked kart is back after this long (`RESPAWN_MS`), and nothing hurts it for this
-/// long after (`SPAWN_GUARD_MS`).
+/// A wrecked human can press a button to come back after this long (`RESPAWN_MS`), and
+/// nothing hurts a new kart for this long (`SPAWN_GUARD_MS`).
 pub(super) const RESPAWN_MS: f64 = 3000.0;
 const SPAWN_GUARD_MS: f64 = 2500.0;
+/// A human wrecked by someone first sees their own wreck for two seconds and then that
+/// driver for three.
+pub(super) const KILLCAM_MS: f64 = 5000.0;
+/// A driver can change sides this often, so it is no way to dodge a fight.
+const SWITCH_MS: f64 = 5000.0;
 /// Enemies one super user can have on the track. The oldest makes way (`MAX_DUMMIES`).
 const MAX_DUMMIES: usize = 8;
 /// A spawn closer than this to another kart is taken. Squared.
@@ -38,18 +43,72 @@ impl Game {
         self.reset_match(now);
     }
 
+    /// Whether one more human can drive for `wish`, next to the `humans` already there.
+    fn has_room(&self, humans: PerTeam<u32>, wish: Team) -> bool {
+        let room = humans[wish.other()] + 1; // an even match without any bots
+        let limit = match (self.config.bots, self.config.bot_count) {
+            (false, _) => room,
+            (true, None) => room.max(self.config.team_size),
+            (true, Some(bots)) => room + bots,
+        };
+        humans[wish] < limit
+    }
+
+    /// The driver in `slot` changes sides, keeping their name, kart and numbers on the
+    /// scoreboard. Bots make up the difference. A driver on the track starts at the new
+    /// base at once, a wrecked one when they respawn.
+    pub(super) fn switch_team(&mut self, slot: usize, now: f64) {
+        let p = &self.players[slot];
+        let (Some(conn), id, team, super_user) = (p.conn, p.id, p.team.other(), p.super_user)
+        else {
+            return;
+        };
+        if now < p.next_switch {
+            self.refuse_team(slot, "wait");
+            return;
+        }
+        let mut others = self.humans();
+        others[team.other()] -= 1;
+        if !self.has_room(others, team) {
+            self.refuse_team(slot, "full");
+            return;
+        }
+        self.drop_flag(slot, false, now);
+        self.cancel_actions(slot);
+        // The enemies a super user spawned would now be on their own side.
+        self.dismiss_dummies(id, now);
+        let Some(slot) = self.slot_of(id) else {
+            return;
+        };
+        self.bots.dismiss(id); // what either team knew about this driver
+        let p = &mut self.players[slot];
+        p.team = team;
+        p.next_switch = now + SWITCH_MS;
+        let (name, alive) = (p.name.clone(), p.alive);
+        self.balance_bots(now);
+        self.send_welcome(conn, Some((id, team, super_user)));
+        if let Some(slot) = self.slot_of(id).filter(|_| alive) {
+            self.spawn(slot, now);
+        }
+        self.events.push(Event::Join { name, team });
+        self.send_roster(now);
+    }
+
+    /// The enemies this super user spawned leave.
+    fn dismiss_dummies(&mut self, id: u32, now: f64) {
+        let owned = |d: &&Player| d.dummy.is_some_and(|dummy| dummy.owner == id);
+        let dummies: Vec<u32> = self.players.iter().filter(owned).map(|d| d.id).collect();
+        for dummy in dummies {
+            self.remove_player(dummy, true, now);
+        }
+    }
+
     /// The side a newcomer drives for: `pickTeam`. A chosen team is granted while the
     /// sides stay even, counting the bots that can make up the difference.
     fn pick_team(&mut self, wish: Option<Team>) -> Team {
         let humans = self.humans();
         if let Some(wish) = wish {
-            let room = humans[wish.other()] + 1; // an even match without any bots
-            let limit = match (self.config.bots, self.config.bot_count) {
-                (false, _) => room,
-                (true, None) => room.max(self.config.team_size),
-                (true, Some(bots)) => room + bots,
-            };
-            if humans[wish] < limit {
+            if self.has_room(humans, wish) {
                 return wish;
             }
         }
@@ -122,11 +181,7 @@ impl Game {
             self.bots_kicked = 0; // whoever kicked them has left
         }
         // The enemies a super user spawned leave with them.
-        let owned = |d: &&Player| d.dummy.is_some_and(|dummy| dummy.owner == id);
-        let dummies: Vec<u32> = self.players.iter().filter(owned).map(|d| d.id).collect();
-        for dummy in dummies {
-            self.remove_player(dummy, true, now);
-        }
+        self.dismiss_dummies(id, now);
         if !silent {
             self.events.push(Event::Leave {
                 name: p.name,
@@ -202,12 +257,17 @@ impl Game {
         p.hp = rules().weapons.max_hp;
         p.alive = true;
         self.cancel_actions(slot);
+        // Nobody can move before the start signal, so the protection counts from there.
+        let off = match self.phase.phase {
+            Phase::Countdown => js::max(now, self.phase.since + self.phase.countdown_ms),
+            _ => now,
+        };
         let p = &mut self.players[slot];
         p.weapon = None;
         p.ammo = 0;
         p.away_until = 0.0;
         p.blade_until = 0.0;
-        p.shield_until = now + SPAWN_GUARD_MS;
+        p.shield_until = off + SPAWN_GUARD_MS;
         p.guarded = true;
         p.hurt_by.clear();
         p.last_attacker = 0;

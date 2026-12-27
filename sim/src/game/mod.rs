@@ -247,6 +247,14 @@ impl Game {
             steering: Vec::new(),
             stood: Vec::new(),
         };
+        if game.config.trained_bots && !game.config.random {
+            for team in Team::ALL {
+                if game.config.bot_level[team] == crate::setup::Level::Hard {
+                    game.bots
+                        .set_policy(team, crate::bots::policy::Policy::trained(arena));
+                }
+            }
+        }
         game.reset_match(now_ms);
         game.balance_bots(now_ms);
         game
@@ -399,7 +407,7 @@ impl Game {
         let mut slot = 0;
         while slot < self.players.len() {
             let p = &self.players[slot];
-            if !p.alive && playing && now >= p.respawn_at {
+            if !p.alive && p.conn.is_none() && playing && now >= p.respawn_at {
                 // A wrecked dummy is not replaced. The next driver moves into its slot.
                 if p.dummy.is_some() {
                     let id = p.id;

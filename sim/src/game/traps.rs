@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use super::Game;
+use super::boxes::reaches_box;
 use super::combat::Muzzle;
 use super::events::{Cause, Event};
 use super::mixed::Unleashed;
@@ -21,8 +22,6 @@ const DROP_BEHIND: f64 = 2.8;
 /// A mine nobody drove over is gone after this long, with a small puff this wide.
 pub(super) const TRAP_LIFE_MS: f64 = 40000.0;
 const FIZZLE_RADIUS: f64 = 1.5;
-/// A Fake Loot Box goes off where a real one would be collected.
-const BOX_REACH: f64 = 2.7;
 /// The golden angle, near enough: each rocket of an Airstrike lands this much further
 /// round the circle than the one before, which spreads them evenly.
 const ROCKET_TURN: f64 = 2.4;
@@ -265,7 +264,7 @@ impl Game {
                 // A fake box triggers where a real one would be collected, a mine when
                 // the kart touches it.
                 let near = if trap.decoy {
-                    flat2 < js::pow(BOX_REACH, 2.0)
+                    reaches_box(k, x, z)
                 } else {
                     body_dist2(Pose::from(k), x, z) < js::pow(mine_reach, 2.0)
                 };

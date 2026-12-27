@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inner Karts • Replay</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.min.js"}}</script>
+<style>
+*{box-sizing:border-box}
+body{background:#10161e;color:#fafbff;font:600 14px system-ui;margin:0;overflow:hidden}
+canvas{display:block}
+#panel{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);width:min(94%,940px);background:#101b2af2;border:1px solid #ffffff35;box-shadow:0 6px 20px #0c1c2840;padding:14px 16px;border-radius:16px}
+.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.row:first-child{margin-bottom:12px}
+#clock{font-variant-numeric:tabular-nums;min-width:96px}
+input{flex:1;accent-color:#54f0c8;cursor:pointer}
+button,select{font:inherit;background:#263948;color:white;border:1px solid #506271;cursor:pointer;padding:8px;border-radius:7px;max-width:100%}
+#play{background:#54f0c8;color:#122b36;min-width:70px}
+#save{margin-left:auto;background:#922f48} #save:disabled{opacity:.5}
+#match{font-size:13px;letter-spacing:.04em} #marks{max-width:240px}
+#score{position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#101b2aec;padding:10px 20px;border-radius:14px;font-size:18px}
+</style></head>
+<body>
+<canvas id="game"></canvas>
+<div id="score">Loading replay…</div>
+<div id="panel">
+<div class="row"><span id="match"></span><input id="seek" type="range" min="0" value="0" aria-label="Timeline"><span id="clock"></span></div>
+<div class="row">
+<button id="play">Play</button>
+<select id="cam" aria-label="Camera"><option value="-3">Overhead</option><option value="-1">Red side</option><option value="-2">Blue side</option></select>
+<select id="rate" aria-label="Playback speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+<select id="marks" aria-label="Highlight"><option value="">Jump to a play</option></select>
+<button id="save">Record WebM</button>
+</div></div>
+<script type="module" src="/player.js"></script></body></html>

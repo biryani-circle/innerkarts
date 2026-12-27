@@ -257,18 +257,64 @@ impl Game {
     /// `balanceBots`. The dice are rolled in the JavaScript's order: the brain's (its
     /// style, its nerve, its lane), the kart's look, then the spawn's.
     fn add_bot(&mut self, team: Team, now: f64) -> u32 {
-        let taken = |name: &str| self.players.iter().any(|p| p.name == name);
-        let name = BOT_NAMES
-            .iter()
-            .find(|name| !taken(name))
-            .map_or_else(|| format!("Bot{}", self.next_id), |name| (*name).to_owned());
         let id = self.take_id();
         // The kinds of bots that may join, or all of them for none named.
         let styles: Vec<Style> = (self.config.bot_styles.iter())
             .map(|kind| style_of(*kind))
             .collect();
         let allowed = (!styles.is_empty()).then_some(styles.as_slice());
-        self.bots.enlist_of(id, team, allowed, &mut self.rng);
+        let style = self.bots.enlist_of(id, team, allowed, &mut self.rng);
+        let callsigns = match style {
+            Style::Runner => [
+                "Slipstream",
+                "Kite",
+                "Rush Hour",
+                "Zipline",
+                "Piston",
+                "Dash",
+            ],
+            Style::Guard => [
+                "Lockjaw",
+                "Anchor",
+                "Gatekeeper",
+                "Bulwark",
+                "Bouncer",
+                "Rook",
+            ],
+            Style::Hunter => [
+                "Vendetta",
+                "Redline",
+                "Jinx",
+                "Crosshair",
+                "Wasp",
+                "Knuckles",
+            ],
+            Style::Camper => [
+                "Deadeye",
+                "Tripwire",
+                "Periscope",
+                "Trapdoor",
+                "Lurker",
+                "Sly",
+            ],
+            Style::Allround => [
+                "Wildcard",
+                "Switch",
+                "Lucky Seven",
+                "Dynamo",
+                "Gambit",
+                "Ace",
+            ],
+        };
+        let trained = self.config.trained_bots
+            && !self.config.random
+            && self.config.bot_level[team] == crate::setup::Level::Hard;
+        let name = callsigns
+            .iter()
+            .filter(|_| trained)
+            .chain(BOT_NAMES.iter())
+            .find(|&&name| !self.players.iter().any(|p| p.name == name))
+            .map_or_else(|| format!("Bot{id}"), |name| (*name).to_owned());
         let karts = &rules().garage.presets;
         let look = karts
             .keys()
@@ -359,6 +405,13 @@ impl Game {
             }
             let (bots, field, rng) = self.bots_and_field();
             let thought = bots.think(&field, id, net().bot_step, now, rng);
+            if let Some(index) = bots.take_sign(id) {
+                self.on_message(
+                    slot,
+                    super::messages::Inbound::Emote { index: Some(index) },
+                    now,
+                );
+            }
             match thought.act {
                 Some(Act::Press) => self.press(slot, 0.0, now),
                 Some(Act::Release) => self.release(slot, false, None, now),

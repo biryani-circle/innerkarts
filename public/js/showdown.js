@@ -1,18 +1,21 @@
 import * as THREE from 'three';
-import { W, FLAG_HEIGHT, DECK_HEIGHT, hasApproach } from '../../shared/showdown.js';
+import { W, FLAG_HEIGHT, DECK_HEIGHT, FLAG_X, DECK, BANK, PILLAR, PILLARS, CREST, STRIPES, NEAR_EDGE, FAR_EDGE, CLOSED_EDGE, turned } from '../../shared/showdown.js';
 import { topAt } from '../../shared/surfaces.js';
 import { arenaMaterial } from './arena-lighting.js';
 
-// Sampled from the recording
-const gold = 0xffee4a,
-  violet = 0x7a2bc0,
+// Measured in screenshots of the original, on surfaces in full sun. arena-lighting.js has the shadow tones.
+const gold = 0xfcfd60,
+  violet = 0x9327ea,
   plum = 0x6a22a4,
-  purple = 0x9636ea,
-  bright = 0xb05cfb,
-  lilac = 0xe6c8f8;
+  purple = 0xa848f7,
+  bright = 0xb965fb,
+  crown = 0x9c34f2,
+  lilac = 0xf9ccfd,
+  magenta = 0xa812f8;
+// A wall runs from main under its rounded edge to foot at the floor.
 const teams = [
-  { main: 0xf0523a, light: 0xffa98c, dark: 0xe8432c, trim: 0xfff0d8, deck: 0xff845c, shaft: 0xff7a48, patch: 0xffa27e },
-  { main: 0x12aeef, light: 0x74e0ff, dark: 0x0a7ff2, trim: 0xd4fcff, deck: 0x08c4ff, shaft: 0x2fb6fa, patch: 0x66deff },
+  { main: 0xfd6c44, foot: 0xf65f40, light: 0xfda680, top: 0xfda680, cell: 0xff9274, dark: 0xd84c30, trim: 0xfff3d8, deck: 0xfd8257, shaft: 0xfb7149, patch: 0xfda681 },
+  { main: 0x24b5fb, foot: 0x2499f6, light: 0x6ddafd, top: 0x50ccfc, cell: 0x68c8fc, dark: 0x2967fa, trim: 0xcdfefe, deck: 0x24b8fb, shaft: 0x24b5fb, patch: 0x6ed9fc },
 ];
 const signs = [-1, 1];
 const UP = [0, 1, 0],
@@ -33,19 +36,20 @@ function builder() {
     color = new THREE.Color();
   function face(points, tint, normal) {
     const at = (i) => (Array.isArray(normal[0]) ? normal[i] : normal);
-    color.setHex(tint);
+    const tones = [tint].flat().map((c) => color.setHex(c).toArray());
     for (let j = 2; j < points.length; j++) {
       const [a, b, c] = [points[0], points[j - 1], points[j]];
       const u = b.map((v, i) => v - a[i]),
         v = c.map((n, i) => n - a[i]);
       const g = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
       if (Math.hypot(...g) < 1e-7) continue;
-      const n = at(0),
+      // All three normals decide which way it faces. One alone can lie flat in a thin, twisted face.
+      const n = [0, 1, 2].map((k) => at(0)[k] + at(j - 1)[k] + at(j)[k]),
         order = g[0] * n[0] + g[1] * n[1] + g[2] * n[2] < 0 ? [0, j, j - 1] : [0, j - 1, j];
       for (const i of order) {
         xyz.push(...points[i]);
         nrm.push(...at(i));
-        rgb.push(color.r, color.g, color.b);
+        rgb.push(...(tones[i] ?? tones[0]));
       }
     }
   }
@@ -93,9 +97,9 @@ function drawSolid(solid, paint, p) {
     kind = p.kind;
   const trim = ['apron', 'wing', 'fin'].includes(kind);
   const top = trim
-    ? team.light
+    ? (kind === 'apron' ? team.top : team.light)
     : ({
-        court: 0xfbb556,
+        court: 0xfdaf55,
         deck: team.deck,
         bank: team.deck,
         pillar: team.shaft,
@@ -104,7 +108,8 @@ function drawSolid(solid, paint, p) {
       }[kind] ?? (['tower', 'block', 'baffle'].includes(kind) ? bright : purple));
   const side = trim
     ? team.main
-    : ({ court: 0xee7a35, deck: team.main, bank: team.main, tower: purple }[kind] ?? violet);
+    : ({ court: 0xee7a35, deck: team.main, bank: team.main, tower: purple, baffle: purple }[kind] ?? violet);
+  const foot = trim || kind === 'deck' || kind === 'bank' ? team.foot : kind === 'baffle' ? 0x9c3cee : side;
   const bands = {
     pillar: [
       [0.26, team.dark],
@@ -113,7 +118,7 @@ function drawSolid(solid, paint, p) {
     ],
     tower: [
       [0.3, violet],
-      [0.65, 0x8730d4],
+      [0.65, 0x9e38f1],
       [1, purple],
     ],
     post: [
@@ -128,31 +133,38 @@ function drawSolid(solid, paint, p) {
     ],
   }[kind] ?? [[1, side]];
   // Layers climb the side, round over the lip, then step in across the top.
-  const bevel = { pillar: 0.5, tower: 0.55, baffle: 0.45, block: 0.4, post: 0.3, bollard: 0.35, wing: 0.26, fin: 0.26, apron: 0.26 }[
+  const bevel = { pillar: 1, tower: 1.3, baffle: 1.1, block: 0.8, post: 1.1, bollard: 0.4, wing: 0.85, fin: 0.8, apron: 1.1, hub: 1.2, ramp: 0.9, bridge: 0.55, access: 0.55, deck: 0.9, bank: 0.95 }[
     kind
   ];
   const h = p.top - p.bottom,
     layers = [{ r: 0, f: 0, d: 0, up: 0 }];
+  // Blocks are rounded at the foot too.
+  if (['tower', 'baffle', 'block', 'apron', 'wing', 'fin'].includes(kind)) {
+    Object.assign(layers[0], { r: 0.3, up: -1.2 });
+    layers.push({ r: 0.09, f: 0.17 / h, d: 0, up: -0.6, c: foot }, { r: 0, f: 0.4 / h, d: 0, up: 0, c: foot });
+  }
+  if (kind === 'tower') for (const l of layers.slice(1)) l.c = violet;
   const limit = 1 - (bevel ?? 0) / h;
-  for (const [f, c] of bands) layers.push({ r: 0, f: Math.min(f, limit), d: 0, up: 0, c });
+  for (const [f, c] of bands) layers.push({ r: 0, f: Math.min(f, limit), d: 0, up: 0, c, from: c === side ? foot : c });
   if (bevel) {
     layers.at(-1).f = 1;
     layers.at(-1).d = bevel;
-    const lip = trim ? team.light : kind === 'pillar' ? team.deck : bright;
+    const lip = trim ? side : { pillar: team.deck, bank: team.deck, deck: team.trim, ramp: purple, access: purple }[kind] ?? bright;
     for (let i = 1; i <= 4; i++) {
       const a = (i * Math.PI) / 8;
       layers.push({ r: bevel * (1 - Math.cos(a)), f: 1, d: bevel * (1 - Math.sin(a)), up: a, c: lip });
     }
   }
-  if (trim)
-    for (const [r, c] of [
-      [0.5, team.light],
-      [1.05, team.trim],
-    ])
-      layers.push({ r, f: 1, d: 0, up: Math.PI / 2, c });
+  const pale = { fin: 0.75, wing: 1.1, block: 0.55 }[kind];
+  if (pale) layers.push({ r: bevel + pale, f: 1, d: 0, up: Math.PI / 2, c: trim ? team.trim : lilac });
   const normals = edgeNormals(p);
+  // Where a slope runs out on the court its rounded edge runs out with it.
+  const taper = (y) => (p.ramp ? Math.min(1, Math.max(0, y - Math.max(0, p.bottom)) / (4 * bevel)) : 1);
   const rings = layers.map(({ r, f, d }) =>
-    inset(p, r).map(([x, z]) => [x, p.bottom + (topAt(p, x, z) - p.bottom) * f - d, z]),
+    inset(p, r).map(([x, z]) => {
+      const y = topAt(p, x, z);
+      return [x, p.bottom + (y - p.bottom) * f - d * taper(y), z];
+    }),
   );
   const count = p.points.length;
   const slope = topNormal(p);
@@ -163,7 +175,8 @@ function drawSolid(solid, paint, p) {
       const [A, B] = normals[i],
         lo = layers[k - 1].up,
         hi = layers[k].up;
-      face4(solid, [rings[k - 1][i], rings[k - 1][j], rings[k][j], rings[k][i]], layers[k].c, [
+      const { c, from = c } = layers[k];
+      face4(solid, [rings[k - 1][i], rings[k - 1][j], rings[k][j], rings[k][i]], [from, from, c, c], [
         tilt(A, lo),
         tilt(B, lo),
         tilt(B, hi),
@@ -172,15 +185,35 @@ function drawSolid(solid, paint, p) {
     }
     wallPaint(paint, p, i, team, bevel ?? 0);
   }
+  if (kind === 'apron') flagPlatformPaint(paint, p, team, bevel);
+  // The rounded edges of the bank and the deck would leave a groove where the two meet.
+  if (kind === 'bank') {
+    const s = Math.sign(p.x0), edge = s * DECK.z0 * W, reach = 1.1;
+    const across = (z, y) => [s * (BANK.x0 * W + 0.3), s * BANK.x1 * W].map((x) => [x, y ?? topAt(p, x, z), z]);
+    const [a, b] = across(edge - s * reach), [c, d] = across(edge, p.top), [e, f] = across(edge + s * reach, p.top);
+    solid.face([a, b, d, c], team.deck, slope);
+    solid.face([c, d, f, e], team.trim, UP);
+  }
+  // The same where a ramp meets the crossing, with a slight dip left in between.
+  if (kind === 'ramp') {
+    const s = Math.sign(p.x0), z = 11.8 * W - 0.8;
+    const line = (u, dip = 0) => signs.map((d) => [s * (13 * W + u), topAt(p, s * Math.max(13 * W, 13 * W + u), 0) - dip, d * z]);
+    const [a, b, c] = [line(-1.25), line(0, 0.14), line(1)];
+    solid.face([a[0], a[1], b[1], b[0]], 0x9a3cf0, UP);
+    solid.face([b[0], b[1], c[1], c[0]], purple, slope);
+  }
   solid.face(rings.at(-1), top, slope);
   solid.face(
     rings[0],
     kind === 'court' ? 0xb8472c : plum,
     DOWN,
   );
-  if (trim) band(paint, p, -1.02, -0.5, gold, p.bottom + 0.03);
+  const line = { apron: [-2.4, -1.05], wing: [-1.9, -0.75], fin: [-1.6, -0.6] }[kind];
+  // On the bank's side the line leaves the platform where it runs straight on along the deck.
+  const past = ([x, z]) => kind === 'apron' && Math.abs(x) > 57.3 * W && x * z < 0;
+  if (line) band(paint, p, ...line, gold, p.bottom + 0.03, (a, b) => past(a) && past(b));
   // Bollards stand on the edge line of the wall behind them, so theirs sits a little higher.
-  if (kind === 'under') band(paint, p, -0.95, -0.35, gold, 0.03);
+  if (kind === 'under') band(paint, p, -1.6, -0.75, gold, 0.03, (a, b) => [a, b].every(([x]) => Math.abs(x) > 12.9 * W) || [a, b].every(([, z]) => Math.abs(z) > 20.6 * W));
   if (kind === 'bollard') band(paint, p, -0.95, -0.35, gold, 0.055);
   if (kind === 'pillar') {
     // Protective collar at kart height
@@ -195,7 +228,7 @@ function drawSolid(solid, paint, p) {
         [A, B] = normals[i];
       [0, 0.75, 1.5].forEach((a, k) => {
         const n = ([x, , z]) => [x * Math.cos(a), Math.sin(a), z * Math.cos(a)];
-        solid.face([ring[k][i], ring[k][j], ring[k + 1][j], ring[k + 1][i]], k ? purple : violet, [
+        solid.face([ring[k][i], ring[k][j], ring[k + 1][j], ring[k + 1][i]], k ? crown : violet, [
           n(A),
           n(B),
           n(B),
@@ -207,20 +240,28 @@ function drawSolid(solid, paint, p) {
 }
 const face4 = (b, points, tint, normal) => b.face(points, tint, normal);
 
-function topNormal(p) {
-  if (!p.ramp) return UP;
-  const { axis, y0, y1 } = p.ramp;
-  const g = (y1 - y0) / (axis === 'x' ? p.x1 - p.x0 : p.z1 - p.z0);
-  return unit(axis === 'x' ? [-g, 1, 0] : [0, 1, -g]);
+// The direction a slope runs in, or a bridge
+function along({ ramp }) {
+  if (!ramp) return [Math.SQRT1_2, -Math.SQRT1_2];
+  return ramp.axis === 'line' ? [ramp.nx, ramp.nz] : ramp.axis === 'x' ? [1, 0] : [0, 1];
 }
 
-function band(paint, p, r, R, tint, y) {
+function topNormal(p) {
+  if (!p.ramp) return UP;
+  const { axis, y0, y1, run } = p.ramp,
+    [x, z] = along(p);
+  const g = (y1 - y0) / (run ?? (axis === 'x' ? p.x1 - p.x0 : p.z1 - p.z0));
+  return unit([-g * x, 1, -g * z]);
+}
+
+function band(paint, p, r, R, tint, y, skip = () => false) {
   const inner = inset(p, r),
     outer = inset(p, R);
   inner.forEach(([x, z], i) => {
     const [X, Z] = inner.at(i - 1),
       [a, b] = outer[i],
       [c, d] = outer.at(i - 1);
+    if (skip(p.points.at(i - 1), p.points[i])) return;
     paint.face(
       [
         [X, y, Z],
@@ -234,7 +275,58 @@ function band(paint, p, r, R, tint, y) {
   });
 }
 
-// Checkers and hazard stripes sit inside a panel and never cross its trim.
+// The flag platform as far as it can be seen: a wide pale edge all the way around the top, also along the
+// foot of the deck, and checkers that run around its nose from one round corner to the other.
+function flagPlatformPaint(paint, p, team, bevel) {
+  const end = DECK.x0 * W, points = [];
+  p.points.forEach((a, i) => {
+    const b = p.points[(i + 1) % p.points.length], [u, v] = [Math.abs(a[0]), Math.abs(b[0])];
+    if (u <= end) points.push(a);
+    if (u > end !== v > end) points.push(lerp(a, b, (end - u) / (v - u)));
+  });
+  const edges = points.map(([x, z], i) => {
+    const [a, b] = points[(i + 1) % points.length], d = Math.hypot(a - x, b - z);
+    const nx = (z - b) / d, nz = (a - x) / d;
+    return { nx, nz, c: x * nx + z * nz };
+  });
+  const seen = { points, edges }, y = p.top + 0.03;
+  band(paint, seen, bevel * 0.9, bevel + 2, team.trim, y);
+  // Fill the two inner corners at the deck, so the pale edge turns there in a curve.
+  const inner = inset(seen, bevel + 2), foot = points.findIndex(([x], i) => Math.abs(x) > end - 0.01 && Math.abs(points[(i + 1) % points.length][0]) > end - 0.01);
+  for (const [i, step] of [[foot, -1], [(foot + 1) % points.length, 1]]) {
+    const at = inner[i], far = inner.at((i + step + points.length) % points.length), other = inner[i === foot ? (foot + 1) % points.length : foot];
+    const [u, v] = [far, other].map((q) => unit([q[0] - at[0], q[1] - at[1]]).map((n) => n * 2.4));
+    const arc = Array.from({ length: 7 }, (_, k) => { const t = k / 6; return [at[0] + u[0] * (1 - t) ** 2 + v[0] * t * t, y, at[1] + u[1] * (1 - t) ** 2 + v[1] * t * t]; });
+    for (let k = 1; k < arc.length; k++) paint.face([[at[0], y, at[1]], arc[k - 1], arc[k]], team.trim, UP);
+  }
+
+  const normals = edgeNormals(p), h = p.top - p.bottom, lo = 0.4, size = (h - bevel - lo) / 2;
+  const limit = 54.9 * W, side = p.points.map((a, i) => ({ i, a, b: p.points[(i + 1) % p.points.length] }));
+  const first = side.findIndex(({ a, b }, i) => Math.max(Math.abs(a[0]), Math.abs(b[0])) <= limit && Math.abs(side.at(i - 1).a[0]) > limit);
+  const run = [];
+  let total = 0;
+  for (let k = 0; k < side.length; k++) {
+    const { i, a, b } = side[(first + k) % side.length];
+    if (Math.max(Math.abs(a[0]), Math.abs(b[0])) > limit) break;
+    const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    run.push({ a, b, n: normals[i], from: total, long });
+    total += long;
+  }
+  const count = Math.round(total / (1.74 * W)), wide = total / count;
+  for (const { a, b, n, from, long } of run)
+    for (let k = Math.floor(from / wide); k * wide < from + long - 0.01; k++) {
+      const [u, v] = [Math.max(0, k * wide - from), Math.min(long, (k + 1) * wide - from)].map((t) => t / long);
+      if (v - u < 1e-4) continue;
+      const y0 = p.bottom + lo + (k % 2) * size;
+      const at = (t, y) => {
+        const [x, z] = lerp(a, b, t), m = lerp(n[0], n[1], t);
+        return [x + m[0] * 0.03, y, z + m[2] * 0.03];
+      };
+      paint.face([at(u, y0), at(v, y0), at(v, y0 + size), at(u, y0 + size)], team.cell, [lerp(n[0], n[1], u), lerp(n[0], n[1], v), lerp(n[0], n[1], v), lerp(n[0], n[1], u)]);
+    }
+}
+
+// Hazard stripes sit inside a panel and never cross its trim.
 function wallPaint(paint, p, i, team, bevel) {
   const a = p.points[i],
     b = p.points[(i + 1) % p.points.length],
@@ -246,18 +338,6 @@ function wallPaint(paint, p, i, team, bevel) {
     const [x, z] = lerp(a, b, u / length);
     return [x - edge.nx * 0.03, p.bottom + (v * (topAt(p, x, z) - p.bottom)) / h, z - edge.nz * 0.03];
   };
-  if (p.kind === 'apron' && length > 8) {
-    const lo = h * 0.14,
-      size = (h - bevel - 0.25 - lo) / 2,
-      n = Math.round(length / size),
-      w = length / n;
-    for (let j = 0; j < 2; j++)
-      for (let k = j; k < n; k += 2) {
-        const x = k * w,
-          y = lo + j * size;
-        paint.face([point(x, y), point(x + w, y), point(x + w, y + size), point(x, y + size)], team.light, normal);
-      }
-  }
   if (p.kind === 'bollard' && i % 2) paint.face([point(0, 0), point(length, 0), point(length, h - bevel), point(0, h - bevel)], 0xf6e8fd, normal);
   // White arrows point to the nearest way out of the tunnel.
   if (p.kind === 'under' && length > 8) {
@@ -272,7 +352,9 @@ function wallPaint(paint, p, i, team, bevel) {
         paint.face([point(v, y), point(v + s * wide, y), point(v + s * (wide + lean), mid), point(v + s * lean, mid)], 0xf6e8fd, normal);
     }
   }
-  if ((p.kind === 'baffle' || p.kind === 'block') && length > 5) {
+  // The side of a tall wedge that faces the middle of the arena stays plain.
+  const inward = p.kind === 'baffle' && edge.nx * (a[0] + b[0]) + edge.nz * (a[1] + b[1]) > 0;
+  if ((p.kind === 'baffle' || p.kind === 'block') && length > 5 && !inward) {
     const l = 0.7,
       r = length - 0.7,
       lo = h * 0.1 + 0.45,
@@ -337,7 +419,7 @@ export function railChains(walls) {
 function drawRail(solid, chain) {
   const w = 0.43 * W,
     depth = 1.6 * W,
-    r = 0.42;
+    r = 0.95;
   // Half profile from the footing to the crown: offset, height, angle, color
   const half = [
     [w, -depth, 0],
@@ -345,7 +427,7 @@ function drawRail(solid, chain) {
   ];
   for (let i = 1; i <= 4; i++) {
     const a = (i * Math.PI) / 8;
-    half.push([w - r + r * Math.cos(a), -r + r * Math.sin(a), a, purple]);
+    half.push([w - r + r * Math.cos(a), -r + r * Math.sin(a), a, crown]);
   }
   const dirs = chain.slice(1).map(([x, , z], i) => unit([x - chain[i][0], z - chain[i][2]]));
   const across = chain.map((_, i) => {
@@ -368,7 +450,7 @@ function drawRail(solid, chain) {
         ]);
       }
     const crown = w - r;
-    solid.face([at(i, crown, 0), at(i + 1, crown, 0), at(i + 1, -crown, 0), at(i, -crown, 0)], purple, UP);
+    solid.face([at(i, crown, 0), at(i + 1, crown, 0), at(i + 1, -crown, 0), at(i, -crown, 0)], 0x9c34f2, UP);
     solid.face([at(i, w, -depth), at(i + 1, w, -depth), at(i + 1, -w, -depth), at(i, -w, -depth)], plum, DOWN);
   });
   for (const [i, s] of [
@@ -384,7 +466,7 @@ function drawRail(solid, chain) {
 // Square tube between two pillar faces, with pennants below it.
 function drawGantry(solid, paint, a, b, y, team) {
   const [dx, dz] = unit([b[0] - a[0], b[1] - a[1]]),
-    cut = 2.26 * W;
+    cut = (PILLAR - 0.04) * W;
   const start = [a[0] + dx * cut, a[1] + dz * cut],
     length = Math.hypot(b[0] - a[0], b[1] - a[1]) - 2 * cut;
   const pt = (u, v, h) => [start[0] + dx * u - dz * v, y + h, start[1] + dz * u + dx * v];
@@ -444,19 +526,23 @@ function drawGroundPaint(paint, platforms) {
   // Chevrons on the slopes, inset from both edges
   for (const p of platforms) {
     if (!['ramp', 'bank', 'access', 'bridge'].includes(p.kind)) continue;
-    const alongX = p.kind === 'ramp' || p.kind === 'bridge',
-      bridge = p.kind === 'bridge';
-    let [x, X, z, Z] = alongX ? [p.x0, p.x1, p.z0, p.z1] : [p.z0, p.z1, p.x0, p.x1];
-    const margin = bridge || p.kind === 'access' ? 0.43 * W : 0;
-    z += margin;
-    Z -= margin;
-    const count = bridge ? 18 : 5,
+    const bridge = p.kind === 'bridge',
+      [ux, uz] = along(p);
+    const us = p.points.map(([a, b]) => a * ux + b * uz),
+      vs = p.points.map(([a, b]) => b * ux - a * uz);
+    const lip = { bank: 1, access: 0.55 }[p.kind] ?? 0.95, // the rounded edge stays clear of paint
+      x = Math.min(...us) + (bridge ? 0 : lip),
+      X = Math.max(...us) - (bridge ? 0 : lip),
+      margin = bridge || p.kind === 'access' ? 0.43 * W : lip,
+      z = Math.min(...vs) + margin,
+      Z = Math.max(...vs) - margin;
+    const count = bridge ? STRIPES : 5,
       pitch = (X - x) / count,
       mid = (z + Z) / 2;
-    // Point toward the middle of the arena on ramps and bridges alike
-    const lean = bridge ? 0 : pitch * (x + X > 0 ? -1 : 1);
+    // Point toward the middle of the arena, and up to the bridge. The bridge has plain stripes.
+    const lean = bridge ? 0 : pitch * (p.kind === 'access' || x + X > 0 ? -1 : 1);
     const pt = (u, v) => {
-      const [a, b] = alongX ? [u, v] : [v, u];
+      const [a, b] = [u * ux - v * uz, u * uz + v * ux];
       return [a, topAt(p, a, b) + lift, b];
     };
     for (let j = 0; j < count; j += 2)
@@ -476,140 +562,113 @@ function drawGroundPaint(paint, platforms) {
       }
   }
 
-  // Broad lanes run the length of the crossing.
-  for (const d of signs)
-    for (const [z, Z] of [[0, 3.8], [8, 12.5], [17, 24]])
-      paint.face([[-14, z], [14, z], [14, Z], [-14, Z]].map(([x, v]) => [x * W, bridgeY, v * d * W]), bright, UP);
   for (const s of signs) {
     const team = teams[Number(s > 0)],
-      fx = s * 55 * W;
-    ring(fx, 0, flagY, 6.6, 6.95, 72, () => team.trim);
-    ring(fx, 0, flagY, 6.95, 8.65, 72, (i) => (Math.floor(i / 3) % 2 ? violet : 0xffffff));
-    ring(fx, 0, flagY, 8.65, 9, 72, () => team.trim);
-    // A cross marks the scoring zone even when the flag is away.
-    line([[55 * s - 1.25, 0], [55 * s + 1.25, 0]], 0.58, team.trim, flagY);
-    line([[55 * s, -1.25], [55 * s, 1.25]], 0.58, team.trim, flagY);
-    for (const d of signs) {
-      const poly = (points, y, tint) =>
-        paint.face(
-          points.map(([x, z]) => [x * s * W, y, z * d * W]),
-          tint,
-          UP,
-        );
-      const track = (points, width, tint = gold, y = lift) =>
-        line(
-          points.map(([x, z]) => [x * s, z * d]),
-          width,
-          tint,
-          y,
-        );
-      // Half a chevron. Its mirror image completes the shape.
-      const chevron = (x, z, y, tint, half = 4.2, side = 1) =>
-        poly(
-          [
-            [x, z],
-            [x + 1.9, z],
-            [x + 1.9 + half * 0.5, z + side * half],
-            [x + half * 0.5, z + side * half],
-          ],
-          y,
-          tint,
-        );
-      track(
-        [
-          [10.6, 22.1],
-          [24.8, 22.1],
-          [47.8, 33.05],
-          [49.2, 33.05],
-        ],
-        0.28,
+      place = turned(s);
+    const poly = (points, y, tint) =>
+      paint.face(
+        points.map((p) => {
+          const [x, z] = place(p);
+          return [x * W, y, z * W];
+        }),
+        tint,
+        UP,
       );
-      track(
-        [
-          [62.8, 33.05],
-          [64.9, 33.05],
-          ...(hasApproach(s, d) ? [[82.6, 31.05], [84.1, 29.6]] : [[79.2, 29.25]]),
-        ],
-        0.28,
-      );
-      // Neck arrows lead out to the bridge
-      for (const z of [27, 29.4, 31.8])
-        poly(
-          [
-            [0, z + 1.5],
-            [2.8, z],
-            [2.8, z + 1],
-            [0, z + 2.5],
-          ],
-          bridgeY,
-          bright,
-        );
-      // Checker strip along the full top of each home bank.
-      if (hasApproach(s, d)) for (let i = 0; i < 15; i++) for (let j = 0; j < 2; j++) {
-        const u = 70 + i, v = 16 + j;
-        poly([[u,v],[u+1,v],[u+1,v+1],[u,v+1]], deckY, (i+j)%2 ? violet : 0xffffff);
-      }
-      track([[14.5, 14.65], [25, 14.65]], 0.3);
-      // Pale stripe across the raised lip, with a painted X behind the pillars.
-      poly([[65,0],[65.65,0],[65.65,15.9],[65,15.9]], deckY, team.trim);
-      for (const side of signs) track([[74,0],[74+side*4.6,4.8]], 3.2, team.patch, deckY);
-      // Ladder cut between the triangular barriers
-      const o = 1.15;
-      for (const q of [-o, o])
-        track(
-          [
-            [46.6 + q, 4.2 - q],
-            [61.6 + q, 19.2 - q],
-          ],
-          0.26,
-        );
-      for (let i = 1; i < 16; i++) {
-        const t = (15 * i) / 16,
-          e = o - 0.2;
-        track(
-          [
-            [46.6 - e + t, 4.2 + e + t],
-            [46.6 + e + t, 4.2 - e + t],
-          ],
-          0.42,
-        );
-      }
-      for (const x of [28.4, 32.2, 36]) for (const side of signs) chevron(x, 8, lift, gold, 3.8, side);
+    const track = (points, width, tint = gold, y = lift) => line(points.map(place), width, tint, y);
+    // The same shape moved sideways by d, to the left of its direction for d > 0
+    const beside = (points, d) => {
+      const dirs = points.slice(1).map(([x, z], i) => unit([x - points[i][0], z - points[i][1]]));
+      return points.map(([x, z], i) => {
+        const a = dirs[Math.max(0, i - 1)],
+          b = dirs[Math.min(i, dirs.length - 1)];
+        const f = d / (1 + a[0] * b[0] + a[1] * b[1]);
+        return [x - (a[1] + b[1]) * f, z + (a[0] + b[0]) * f];
+      });
+    };
 
-      if (!hasApproach(s, d)) continue;
-      // Lightning crest, scaled to clear the wing trim and the outer rail
-      const k = 0.6,
-        cx = 56 * s * W,
-        cz = 28.95 * d * W;
-      const crest = (x, z) => [56 + x * k, 28.95 + z * k];
-      ring(cx, cz, lift, 6.3 * k * W, 6.55 * k * W, 96, () => gold);
-      ring(cx, cz, lift, 5.35 * k * W, 5.6 * k * W, 96, () => gold);
-      for (let row = 0; row < 2; row++)
-        ring(cx, cz, lift, (5.65 + row * 0.3) * k * W, (5.95 + row * 0.3) * k * W, 64, (i) => ((i + row) % 2 ? gold : null));
-      // One outline, split into convex pieces that share edges
-      for (const part of [
-        [
-          [-4, 0.8],
-          [0.9, -2.3],
-          [0.2, 0.1],
-          [-1, 0.9],
-        ],
-        [
-          [0.2, 0.1],
-          [4, -0.8],
-          [-0.9, 2.3],
-          [-1, 0.9],
-        ],
-      ])
-        poly(
-          part.map(([x, z]) => crest(x, z)),
-          lift,
-          gold,
-        );
-      for (let i = 0; i < 3; i++)
-        for (const h of signs)
-          track([crest(-2 + i * 1.4, h * 3.9), crest(-1 + i * 1.4, h * 3.1)], 0.36);
+    // Broad lanes run the length of the crossing.
+    for (const [z, Z] of [[0, 3.8], [8, 12.5]]) poly([[-12.5, -z], [12.5, -z], [12.5, -Z], [-12.5, -Z]], bridgeY, bright);
+    poly([[-12.5, -17], [11.9, -17], [8.3, -20.6], [-12.5, -20.6]], bridgeY, bright);
+
+    // The checkered ring is the zone where a flag is taken and scored.
+    const fx = s * FLAG_X * W;
+    ring(fx, 0, flagY, 0, 5, 72, () => 0x89a2fb);
+    ring(fx, 0, flagY, 5, 6.05, 72, (i) => (Math.floor(i / 3) % 2 ? magenta : 0xffffff));
+    ring(fx, 0, flagY, 6.05, 6.6, 72, () => 0x6977fa);
+    // A cross marks it even when the flag is away.
+    track([[FLAG_X - 1, 0], [FLAG_X + 1, 0]], 0.46, 0xffffff, flagY + 0.03);
+    track([[FLAG_X, -1], [FLAG_X, 1]], 0.46, 0xffffff, flagY + 0.03);
+
+    // Lines along the outer edges of the court
+    track(beside([[10.4, NEAR_EDGE[0][1]], ...NEAR_EDGE.slice(1)], 0.95).slice(0, -1), 0.32);
+    track(beside(FAR_EDGE, 0.95).slice(1), 0.32);
+    track(beside([[10.4, CLOSED_EDGE[0][1]], ...CLOSED_EDGE.slice(1)], -0.95).slice(0, -1), 0.32);
+
+    // Checker strip along the full top of the home bank
+    for (let i = BANK.x0; i < BANK.x1; i++) for (let j = 0; j < 2; j++) {
+      const v = DECK.z0 + 0.97 + j;
+      poly([[i, v], [i + 1, v], [i + 1, v + 1], [i, v + 1]], deckY, (i + j) % 2 ? violet : 0xffffff);
     }
+    // Pale edge along the front and the bank's side, with a painted X behind the pillars
+    const [lx, lz] = [DECK.x0, DECK.z0];
+    track([[lx + 0.61, DECK.z1 - 0.6], [lx + 0.61, lz + 1.1], [lx + 0.65, lz + 0.91], [lx + 0.75, lz + 0.75], [lx + 0.91, lz + 0.65], [lx + 1.1, lz + 0.61], [DECK.x1 - 0.5, lz + 0.61]], 0.62, team.trim, deckY);
+    const p0 = 0.03;
+    // The line around the flag platform goes on along the deck as far as the bank
+    track([[57.19, -12.835], [BANK.x0 - 0.1, -12.835]], 0.496, gold, p0);
+    // and a thin one follows the foot of the deck on the other side
+    track([[DECK.x0 - 0.42, 12], [DECK.x0 - 0.42, DECK.z1 - 0.3]], 0.2, gold, p0);
+    for (const x of signs) for (const z of signs) track([[72, 3], [72 + x * 4.2, 3 + z * 4.4]], 3, team.patch, deckY);
+
+    for (const d of signs) {
+      const mirror = (points) => points.map(([x, z]) => [x, z * d]);
+      // The tunnel's edge line runs on a little way beside the ramp
+      track(mirror([[13, 12.235], [15.4, 12.235]]), 0.31);
+      // Broad rungs across the alley join the yellow lines around the platform and the triangle. Bars and gaps
+      // are the same size.
+      const [ux, uz] = unit([8.31, 9.05]),
+        rung = (t, e) => [46.39 + ux * t - uz * e, 2.06 + uz * t + ux * e];
+      for (let i = 0; i < 8; i++) track(mirror([rung(0.75 + 1.55 * i, 0.6), rung(0.75 + 1.55 * i, 4.1)]), 0.77);
+      // Half a chevron. Its mirror image completes the shape. They lead in to the flag on the closed side and
+      // back out on the other.
+      for (const x of [27.3, 30.8, 34.3])
+        for (const side of signs) {
+          const half = 3.4,
+            u = (v) => (d > 0 ? 65.1 - v : v);
+          poly(mirror([[u(x), 7.5], [u(x + 1.8), 7.5], [u(x + 1.8 + half / 2), 7.5 + side * half], [u(x + half / 2), 7.5 + side * half]]), lift, gold);
+        }
+    }
+
+    // Lightning crest
+    const k = 0.98,
+      [cx, cz] = place(CREST).map((v) => v * W);
+    const crest = (x, z) => [CREST[0] + x * k, CREST[1] - z * k];
+    ring(cx, cz, lift, 6.3 * k * W, 6.55 * k * W, 96, () => gold);
+    ring(cx, cz, lift, 5.35 * k * W, 5.6 * k * W, 96, () => gold);
+    for (let row = 0; row < 2; row++)
+      ring(cx, cz, lift, (5.65 + row * 0.3) * k * W, (5.95 + row * 0.3) * k * W, 64, (i) => ((i + row) % 2 ? gold : null));
+    // One outline, split into convex pieces that share edges
+    for (const part of [
+      [
+        [-4, 0.8],
+        [0.9, -2.3],
+        [0.2, 0.1],
+        [-1, 0.9],
+      ],
+      [
+        [0.2, 0.1],
+        [4, -0.8],
+        [-0.9, 2.3],
+        [-1, 0.9],
+      ],
+    ])
+      poly(
+        part.map(([x, z]) => crest(x, z)),
+        lift,
+        gold,
+      );
+    for (let i = 0; i < 3; i++)
+      for (const h of signs)
+        track([crest(-2 + i * 1.4, h * 3.9), crest(-1 + i * 1.4, h * 3.1)], 0.5);
   }
 }
 
@@ -685,18 +744,12 @@ export function buildShowdown(scene, platforms, walls) {
   for (const p of [...platforms, ...walls]) if (!p.line) drawSolid(solid, paint, p);
   for (const chain of railChains(walls)) drawRail(solid, chain);
   for (const s of signs) {
-    const at = (x, z) => [x * s * W, z * W],
-      team = teams[Number(s > 0)],
-      y = 11.6 * W;
-    for (const [a, b] of [
-      [at(68, -15), at(68, -5)],
-      [at(68, -5), at(68, 5)],
-      [at(68, 5), at(68, 15)],
-      [at(82, -15), at(82, 15)],
-      [at(68, -15), at(82, -15)],
-      [at(68, 15), at(82, 15)],
-    ])
-      drawGantry(overhead, paint, a, b, y, team);
+    const team = teams[Number(s > 0)],
+      y = 11.6 * W,
+      posts = PILLARS.map((p) => turned(s)(p).map((v) => v * W));
+    // Along the front row, and back from its corner
+    for (const [a, b] of [[0, 1], [1, 2], [0, 3]])
+      drawGantry(overhead, paint, posts[a], posts[b], y, team);
   }
   drawGroundPaint(paint, platforms);
 

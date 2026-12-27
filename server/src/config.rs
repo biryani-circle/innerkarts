@@ -92,6 +92,7 @@ impl Config {
             None => var("RENDER").is_none(),
         };
         let room = GameConfig {
+            trained_bots: var("BOT_RL").as_deref() != Some("0"),
             items: var("ITEMS").map(|list| weapons(&list)).unwrap_or_default(),
             countdown_seconds: seconds("COUNTDOWN_SECONDS", 3.0),
             overtime_seconds: seconds("OVERTIME_SECONDS", 120.0),
@@ -237,7 +238,8 @@ mod tests {
         assert!(quick.bots && quick.bot_count.is_none() && quick.items.is_empty());
         assert!(!quick.random && quick.bot_styles.is_empty());
         assert!(config.debug_tools && quick.debug_tools && config.room.debug_tools);
-        assert_eq!(quick.bot_level.red, Level::Normal);
+        assert_eq!(quick.bot_level.red, Level::Hard);
+        assert!(quick.trained_bots);
         assert_eq!(
             (
                 quick.countdown_seconds,
@@ -321,19 +323,27 @@ mod tests {
     }
 
     #[test]
+    fn the_trained_bot_switch_applies_to_quick_and_private_games() {
+        let enabled = config(&[]);
+        let classic = config(&[("BOT_RL", "0")]);
+        assert!(enabled.quick.trained_bots && enabled.room.trained_bots);
+        assert!(!classic.quick.trained_bots && !classic.room.trained_bots);
+    }
+
+    #[test]
     fn rooms_do_not_inherit_the_quick_match() {
         let config = config(&[
             ("TEAM_SIZE", "2"),
-            ("BOT_LEVEL", "hard"),
+            ("BOT_LEVEL", "easy"),
             ("SUPER_PASSWORD", "s3cret"),
         ]);
-        assert_eq!(config.quick.bot_level.blue, Level::Hard);
+        assert_eq!(config.quick.bot_level.blue, Level::Easy);
         assert_eq!(
             (config.room.team_size, config.room.bot_level.blue),
             (4, Level::Normal)
         );
         let unknown = super::tests::config(&[("BOT_LEVEL", "godlike")]);
-        assert_eq!(unknown.quick.bot_level.red, Level::Normal);
+        assert_eq!(unknown.quick.bot_level.red, Level::Hard);
         assert_eq!(config.room.super_password, "s3cret");
     }
 

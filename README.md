@@ -42,9 +42,11 @@ On the **Image** tab, click **+ Add image** or drop a PNG, JPG or WebP file up t
 
 The browser saves your choices locally. Drivers and spectators receive a 48 × 48 pixel copy when you join as a driver. The original file stays on your device. Simple, high-contrast artwork works best.
 
-**Create a game with your own rules.** Choose **Create game** on the start screen, choose the weapons, set the bot difficulty, number and kinds of bots, captures to win and an optional time limit, then share the invite link. **Lobs** fills the boxes with Cannonballs, Lob-Grenukes, Lob Sentries, Molotovs and Airstrikes, and **Melee** with Spiky-Go-Rounds, Invincibility, Sonic Slashes and Power Punches. **Randomizer** hands out every weapon with a different effect, see [Randomizer](#randomizer). With **Custom**, click a weapon to take it out or put it back. Teams stay as even as possible as people join. Everyone can pick the same side and play against the bots. The link expires ten minutes after the last person leaves, or when the server restarts.
+**Create a game with your own rules.** Choose **Create game** on the start screen, choose the weapons, set the number and kinds of bots, captures to win and an optional time limit, then share the invite link. **Lobs** fills the boxes with Cannonballs, Lob-Grenukes, Lob Sentries, Molotovs and Airstrikes, and **Melee** with Spiky-Go-Rounds, Invincibility, Sonic Slashes and Power Punches. **Randomizer** hands out every weapon with a different effect, see [Randomizer](#randomizer). With **Custom**, click a weapon to take it out or put it back. Teams stay as even as possible as people join. Everyone can pick the same side and play against the bots. The link expires ten minutes after the last person leaves, or when the server restarts.
 
-**Bots come in three levels.** Easy bots react slowly and miss traps. Normal bots lead their shots and dodge. Hard bots react fastest and aim best.
+**Every game has the trained CTF teams.** They split routes, escort a carrier on opposite sides, and send one hunter straight after the thief while others try to get ahead. Guards rotate through firing positions. Watch for “Cover me!” when a bot is hurt, or “Rematch!” when it comes back for a rival. Randomizer keeps the classic Hard bots.
+
+The older bots are still in the code. `BOT_RL=0` brings back classic Hard, and `BOT_LEVEL=easy` or `BOT_LEVEL=normal` puts one of the two weaker levels in the quick match. [Train and benchmark the bots](docs/ctf-bots.md).
 
 **Each bot has a personality**, shown next to its name on the scoreboard:
 
@@ -97,6 +99,8 @@ The bar at the top shows where both flags are, and the line below it says what t
 
 A match starts with a three-second countdown once both teams have a driver. The first team to **ten captures** wins, and there is no time limit. In a match with one, a tie goes to **overtime**: the next capture wins, and after two minutes it is a draw. The results rank captures and flag returns above wrecks.
 
+When someone wrecks you, you see your wreck for two seconds and then follow the driver who did it. After three more seconds, press any button to respawn, or keep watching for as long as you like. If nobody else was involved, you can respawn after three seconds. Bots are back on the track at once.
+
 After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends the protection early.
 
 ## Controls
@@ -110,10 +114,9 @@ After a respawn you are protected for 2.5 seconds. Firing or taking a flag ends 
 | Show scoreboard | Hold **Tab** |
 | Open or close emotes | **Q** or click **Emotes** |
 | Send Hi, Nice, Haha, Oops, Help or GG | **1** through **6**, respectively |
-| Respawn | **R** |
 | Toggle sound | **M** |
-| Show or hide the mini-map | **N** |
-| Settings | **Esc** |
+| Show or hide the mini-map (off at first) | **N** |
+| Game menu: change team, settings, spectate, leave | **Esc** |
 
 Forward and reverse reach the same speed. Hold the opposite direction to brake, then keep holding to change direction. Release **W** and hold **A** or **D** to steer as you coast to a stop. Braking to change direction, either way, leaves a tenth of the steering until the kart stops, and it comes back over the next second. While it still rolls the old way it keeps steering that way, and the steering turns over as the kart does. Anything faster than normal driving, such as a boost, takes off when flat ground turns into a slope down. Steering slides the kart on its own. Tap a steering key for a small correction, or straighten up to get your grip back. Hold **W+D** or **W+A** on open ground for a [tight circle](docs/showdown/turn.png) about two kart lengths across.
 
@@ -123,7 +126,9 @@ Choose a reaction from the [emote menu](docs/showdown/emote.png) or use its key 
 
 For debugging on your own computer, enter `super user` as your name. This login does not exist on Render. Set `DEBUG_TOOLS` to `1` or `0` to turn it on or off anywhere. The start screen then asks for the password (`super user`) and a nickname, which is the only name other players see. The emote menu (Q) then hands you any weapon. Its **Randomizer** tab has every mix, in any game. Press Q twice to get the last one again. Three kinds of enemies appear half a kart length in front of you: press E, then 1 for one that stands still, 2 for one that keeps driving straight on or 3 for one that follows you and bumps into you. Press E twice to get the last kind again. None of them shoots. K kicks every bot, and pressing it again brings the usual ones back. They stay until they are wrecked, up to eight at a time. A panel on the left shows live FPS, ping, jitter, late updates, prediction corrections and server load, and names the likeliest cause of uneven movement. The game's connection resends lost packets by itself, so packet loss shows up there as late updates. A shot is drawn on the shooter's screen at once. If the server refuses it, it tells the shooter and the shot disappears again. On an uneven connection the other karts are drawn up to 200 ms in the past instead of 32, so they keep moving evenly. Set `SUPER_PASSWORD` on the server to use another password.
 
-Press **Esc** to change the overall volume, the sound effects and the engine sound on their own, graphics quality, chase camera distance, camera shake and the mini-map. **Ping and FPS** shows both numbers at the top left while you play. Choices are saved in your browser. The match keeps running while the window is open.
+Press **Esc** and choose **Switch to Blue** or **Switch to Red** to change sides in the middle of a match. You keep your numbers on the scoreboard, drop the flag if you have it, and start at your new base. Bots make up the difference. Without enough bots, you cannot join the side that already has more drivers. You can change sides once every five seconds.
+
+The same window changes the overall volume, the sound effects and the engine sound on their own, graphics quality, chase camera distance, camera shake and the mini-map. **Ping and FPS** shows both numbers at the top left while you play. Choices are saved in your browser. The match keeps running while the window is open.
 
 ### Spectating
 
@@ -234,7 +239,8 @@ PORT=8080 npm start
 | `ARENA` | `showdown` | Selects `showdown` or `stormspire`. |
 | `TEAM_SIZE` | `4` | Sets the target number of drivers per team. |
 | `BOTS` | `1` | Set to `0` to disable bots. |
-| `BOT_LEVEL` | `normal` | Bot difficulty in the quick match: `easy`, `normal` or `hard`. |
+| `BOT_LEVEL` | `hard` | Bots in the quick match: `hard` for the trained teams, or the older `easy` and `normal`. |
+| `BOT_RL` | `1` | Set to `0` to use classic Hard bots in both quick and private games. |
 | `CAPTURE_LIMIT` | `10` | Captures needed to win. |
 | `MATCH_SECONDS` | `0` | Match duration in seconds. `0` is no time limit. |
 | `OVERTIME_SECONDS` | `120` | Longest overtime after a tie. `0` ends a tied match as a draw. |

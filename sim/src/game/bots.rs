@@ -16,7 +16,6 @@
 //! [`Act`], which the game carries out once the view is gone and before the next bot
 //! thinks.
 
-use super::Game;
 use super::boxes::LootBox;
 use super::fires::Blaze;
 use super::flags::Flags;
@@ -24,6 +23,7 @@ use super::phase::MatchClock;
 use super::player::{DummyKind, Player};
 use super::shots::Shot;
 use super::traps::{Barrage, Trap, Turret};
+use super::{Game, slot_of};
 use crate::bots::{self, Act, Bots, Driver, DriverId, Hazard, Style, World, Zone};
 use crate::garage::preset_look;
 use crate::js;
@@ -67,6 +67,9 @@ pub(super) struct Bot {
 
 /// The match as bots see it: everything in a [`Game`] that [`World`] is asked about.
 pub(super) struct Field<'a> {
+    /// Whether any of them may be a super user's dummy. Nearly always none is, and then
+    /// nobody has to be looked up.
+    dummies: bool,
     players: &'a [Player],
     flags: &'a Flags,
     score: PerTeam<u32>,
@@ -85,31 +88,40 @@ fn somebody(id: u32) -> Option<DriverId> {
     (id != 0).then_some(id)
 }
 
+/// What the bots may know of a player.
+fn as_driver(p: &Player) -> Driver<'_> {
+    Driver {
+        id: p.id,
+        team: p.team,
+        alive: p.alive,
+        kart: &p.kart,
+        hp: p.hp,
+        weapon: p.weapon,
+        running: p.acting(),
+        charging: p.charge.is_some(),
+        carrying: p.carrying.is_some(),
+        cooldown_until: p.cd_until,
+        shield_until: p.shield_until,
+        frozen_until: p.frozen_until,
+        kills: p.kills,
+        deaths: p.deaths,
+        captures: p.caps,
+        killed_by: somebody(p.killed_by),
+        last_attacker: somebody(p.last_attacker),
+    }
+}
+
 impl World for Field<'_> {
     fn can_trade(&self, held: Weapon) -> bool {
         self.trade_pool.iter().any(|&w| w != held)
     }
 
     fn drivers(&self) -> impl Iterator<Item = Driver<'_>> {
-        self.players.iter().map(|p| Driver {
-            id: p.id,
-            team: p.team,
-            alive: p.alive,
-            kart: &p.kart,
-            hp: p.hp,
-            weapon: p.weapon,
-            running: p.acting(),
-            charging: p.charge.is_some(),
-            carrying: p.carrying.is_some(),
-            cooldown_until: p.cd_until,
-            shield_until: p.shield_until,
-            frozen_until: p.frozen_until,
-            kills: p.kills,
-            deaths: p.deaths,
-            captures: p.caps,
-            killed_by: somebody(p.killed_by),
-            last_attacker: somebody(p.last_attacker),
-        })
+        self.players.iter().map(as_driver)
+    }
+
+    fn driver(&self, id: DriverId) -> Option<Driver<'_>> {
+        slot_of(self.players, id).map(|slot| as_driver(&self.players[slot]))
     }
 
     fn flag(&self, team: Team) -> bots::Flag {
@@ -191,7 +203,8 @@ impl World for Field<'_> {
     }
 
     fn is_dummy(&self, id: DriverId) -> bool {
-        (self.players.iter()).any(|p| p.id == id && p.dummy.is_some())
+        self.dummies
+            && slot_of(self.players, id).is_some_and(|slot| self.players[slot].dummy.is_some())
     }
 }
 
@@ -311,9 +324,8 @@ impl Game {
                 "Ace",
             ],
         };
-        let trained = self.config.trained_bots
-            && !self.config.random
-            && self.config.bot_level[team] == crate::setup::Level::Hard;
+        let trained =
+            self.config.trained_bots && self.config.bot_level[team] == crate::setup::Level::Hard;
         let name = callsigns
             .iter()
             .filter(|_| trained)
@@ -338,6 +350,7 @@ impl Game {
     fn bots_and_field(&mut self) -> (&mut Bots, Field<'_>, &mut Rng) {
         let field = Field {
             players: &self.players,
+            dummies: self.dummies,
             flags: &self.flags,
             score: self.score,
             clock: &self.phase,
@@ -361,6 +374,7 @@ impl Game {
     pub(super) fn field(&self) -> Field<'_> {
         Field {
             players: &self.players,
+            dummies: self.dummies,
             flags: &self.flags,
             score: self.score,
             clock: &self.phase,

@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn a_room_plays_by_its_cleaned_settings() {
         let mut rooms = rooms(2);
-        let raw = json!({ "bots": 500, "captures": 5, "minutes": 4.4, "level": "hard" });
+        let raw = json!({ "bots": 5000, "captures": 5, "minutes": 4.4, "level": "hard" });
         let room = rooms.create(&raw, T0, Rng::from_seed(1)).unwrap();
         assert_eq!(
             room.setup,
@@ -230,7 +230,7 @@ mod tests {
                 level: Level::Hard,
                 pickups: Pickups::All,
                 items: None,
-                bots: 100,
+                bots: 1000,
                 captures: 5,
                 minutes: 4,
                 styles: None,

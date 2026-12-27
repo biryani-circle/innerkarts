@@ -705,6 +705,34 @@ fn thirty_bots_all_get_a_name_and_their_own_place_to_start() {
 }
 
 #[test]
+fn a_thousand_bots_can_play() {
+    in_each_arena(|arena| {
+        let config = GameConfig {
+            bot_count: Some(1000),
+            random: true,
+            trained_bots: true,
+            always_run: true,
+            ..GameConfig::default()
+        };
+        let mut table = Table::seeded(arena, config, 5);
+        table.wait(8_000.0);
+        let lab = table.lab();
+        assert_eq!(lab.drivers().len(), 1000);
+        let mut alive = 0;
+        for id in lab.drivers() {
+            let (p, k) = (lab.driver(id), lab.kart(id));
+            assert!(
+                [k.x, k.y, k.z, k.yaw, k.vx, k.vy, k.vz]
+                    .iter()
+                    .all(|v| v.is_finite())
+            );
+            alive += u32::from(p.alive);
+        }
+        assert!(alive > 300, "{alive}");
+    });
+}
+
+#[test]
 fn thirty_bots_play_the_randomizer_without_trouble() {
     in_each_arena(|arena| {
         let config = GameConfig {

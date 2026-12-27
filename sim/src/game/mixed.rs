@@ -301,6 +301,14 @@ impl Game {
     /// Every kart that a mix has hit hands that on to the teammates it touches, who hand
     /// it on in turn. Nobody gets the same one twice.
     pub(super) fn update_spreads(&mut self, now: f64) {
+        if self.players.iter().all(|p| p.spread.is_none()) {
+            return;
+        }
+        // Where everyone is, side by side: with a thousand karts nearly all the time goes
+        // into finding out that two of them are nowhere near each other.
+        let places: Vec<[f64; 2]> = (self.players.iter())
+            .map(|p| [p.kart.x, p.kart.z])
+            .collect();
         for s in 0..self.players.len() {
             let p = &mut self.players[s];
             let Some(mut spread) = p.spread.take() else {
@@ -309,7 +317,12 @@ impl Game {
             if !p.alive || now >= spread.until {
                 continue;
             }
-            for e in 0..self.players.len() {
+            let [x, z] = places[s];
+            for (e, &[ex, ez]) in places.iter().enumerate() {
+                // Karts further apart than this never touch.
+                if (ex - x).powi(2) + (ez - z).powi(2) > 100.0 {
+                    continue;
+                }
                 let (from, to) = (&self.players[s], &self.players[e]);
                 let safe = js::max(to.shield_until, to.away_until) > now;
                 if !to.alive || to.team != from.team || safe || spread.met.contains(&to.id) {

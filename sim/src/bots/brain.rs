@@ -378,12 +378,17 @@ impl Brain {
     /// on the map. What one bot sees its whole team knows about.
     fn look<W: World>(&mut self, scene: &Scene<W>, trails: &mut Trails) {
         let (k, now) = (scene.me.kart, scene.now);
+        self.seen.retain(|(id, _)| {
+            (scene.world.driver(*id)).is_none_or(|e| e.alive || e.team == scene.me.team)
+        });
+        // Where each of them is in the list, by id: in a big game a walk through it for
+        // every enemy in view takes too long.
+        let mut places: Vec<(DriverId, usize)> = (self.seen.iter().enumerate())
+            .map(|(place, (id, _))| (*id, place))
+            .collect();
+        places.sort_unstable();
         for e in scene.world.drivers() {
-            if e.team == scene.me.team {
-                continue;
-            }
-            if !e.alive {
-                self.seen.retain(|(id, _)| *id != e.id);
+            if e.team == scene.me.team || !e.alive {
                 continue;
             }
             let d = gap(e.kart, k);
@@ -401,9 +406,12 @@ impl Brain {
             if !(d < NOTICED_AT || in_view() || rear()) {
                 continue;
             }
-            match self.seen.iter_mut().find(|(id, _)| *id == e.id) {
-                Some((_, seen)) if now - seen.last < FORGOTTEN_MS => seen.last = now,
-                Some((_, seen)) => {
+            let known = (places.binary_search_by_key(&e.id, |(id, _)| *id))
+                .ok()
+                .map(|i| &mut self.seen[places[i].1].1);
+            match known {
+                Some(seen) if now - seen.last < FORGOTTEN_MS => seen.last = now,
+                Some(seen) => {
                     *seen = Seen {
                         since: now,
                         last: now,

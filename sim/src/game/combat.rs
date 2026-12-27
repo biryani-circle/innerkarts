@@ -929,12 +929,21 @@ impl Game {
     /// or spikes wreck whoever they touch, and anyone wrecks a frozen kart.
     pub(super) fn update_contacts(&mut self, now: f64) {
         let all_balls = (1_u32 << rules().weapons.seq.orbit_balls) - 1;
+        // A kart that is not frozen can only be run over by a star or a Spiky, and few are.
+        let everyone: Vec<usize> = (0..self.players.len()).collect();
+        let armed: Vec<usize> = (everyone.iter().copied())
+            .filter(|&e| {
+                let p = &self.players[e];
+                p.acts(Weapon::Shield) || p.acts(Weapon::Orbit)
+            })
+            .collect();
         for t in 0..self.players.len() {
             let victim = &self.players[t];
             if !victim.alive || victim.shield_until > now || victim.away_until > now {
                 continue;
             }
-            for e in 0..self.players.len() {
+            let frozen = victim.frozen_until > now;
+            for &e in if frozen { &everyone } else { &armed } {
                 let (victim, enemy) = (&self.players[t], &self.players[e]);
                 if !enemy.alive || enemy.team == victim.team {
                     continue;

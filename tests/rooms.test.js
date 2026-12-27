@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { cleanSetup, describeSetup, pickupList } from '../shared/setup.js';
 
 test('game rules are clamped to safe values', () => {
-  assert.deepEqual(cleanSetup({ level: 'hard', bots: 500, captures: -3, minutes: 4.4 }),
-    { level: 'hard', pickups: 'all', bots: 100, captures: 1, minutes: 4 });
+  assert.deepEqual(cleanSetup({ level: 'hard', bots: 5000, captures: -3, minutes: 4.4 }),
+    { level: 'hard', pickups: 'all', bots: 1000, captures: 1, minutes: 4 });
   assert.deepEqual(cleanSetup({ level: '__proto__', bots: 'x', captures: NaN }),
     { level: 'hard', pickups: 'all', bots: 7, captures: 10, minutes: 0 });
   assert.deepEqual(cleanSetup(null), cleanSetup({}));

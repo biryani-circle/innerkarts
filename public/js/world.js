@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { referenceCamera } from './reference-camera.js';
 import { ease, trail, turn } from './follow.js';
 import { gunTarget } from './gun-aim.js';
+import { Crowd } from './crowd.js';
 import { MAX_SPEED, tiltKart, seenHit, supportAt, groundTilt, groundLift } from '/shared/physics.js';
 import { ARENA, BOUNDS, platforms, walls, pads, flagBases, boxSpots, groundAt, solidAt, blocked, KILL_Y } from '/shared/map.js';
 import { ARROW, PROJ, PROJ_KINDS, MAX_HP, WEAPON_LIST, SEQ, WEAPONS, STRIKE, FIRE, PUNCH, gloveAt, inFire, fireRadius, orbitBall } from '/shared/weapons.js';
@@ -666,6 +667,7 @@ export class World {
     this.buildObjectives();
 
     this.karts = new Map();
+    this.crowd = null;
     this.shots = new Map(); // projectile -> its model
     this.bullets = [];
     this.freeBullets = [];
@@ -1422,6 +1424,12 @@ export class World {
     k.root.rotation.y = pose.yaw;
     k.vx = pose.vx ?? k.vx;
     k.vz = pose.vz ?? k.vz;
+    if (k.far) { // one of a crowd: where it is, is all that shows
+      k.lastX = pose.x; k.lastZ = pose.z;
+      k.carry.visible = !!carryTeam; // a carrier is drawn in full from the next look
+      k.skid = null;
+      return;
+    }
     if (k.equipped === 'cannon') k.mount.position.z = Math.min(1.52,k.mount.position.z + dt * 3);
 
     // My own kart brings its simulated tilt. Others are worked out from the ground they are on.
@@ -2655,6 +2663,9 @@ export class World {
       f.m.scale.setScalar(f.r * (1 - 0.7 * (1 - k) ** 3));
       f.m.material.opacity = f.opacity * (1 - k);
     }
+    this.crowd ??= new Crowd(this.scene, TEAM_COLORS);
+    this.crowd.sort(this.karts, this.camera.position, performance.now());
+    this.crowd.draw(this.karts);
     this.updateWrecks(dt);
     this.particles.update(dt, this.camera.position);
 

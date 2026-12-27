@@ -1,6 +1,6 @@
 # Training CTF teams
 
-Every game uses these bots unless told otherwise. The server includes the [team policy](../sim/src/bots/policy.json) and [driver model](../sim/src/bots/tactics.json). It needs no GPU, Python, network service or training process. Set `BOT_RL=0` and restart to restore classic Hard. `BOT_LEVEL=easy` and `BOT_LEVEL=normal` put the older, weaker bots in the quick match. Easy, Normal and Randomizer always use classic play.
+Every game uses these bots unless told otherwise. The server includes the [team policy](../sim/src/bots/policy.json) and [driver model](../sim/src/bots/tactics.json). It needs no GPU, Python, network service or training process. Set `BOT_RL=0` and restart to restore classic Hard. `BOT_LEVEL=easy` and `BOT_LEVEL=normal` put the older, weaker bots in the quick match. Easy and Normal always use classic play. In the Randomizer the trained bots play too, although they never trained with its weapons, and they do not trade there.
 
 ## Neural training pilot
 

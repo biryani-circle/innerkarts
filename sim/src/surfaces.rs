@@ -10,8 +10,6 @@
 //! compares and subtracts heights without asking first, and minus infinity gives the right
 //! answer each time: nothing is below it and everything is far above it.
 
-use std::collections::HashMap;
-
 use crate::js;
 use crate::kart::Kart;
 use crate::solid::{
@@ -25,8 +23,6 @@ const WALL_SLACK: f64 = 1.5;
 
 /// The side of a square of the index.
 const CELL: f64 = 24.0;
-/// Columns are numbered `column * COLUMN + row`, as the JavaScript numbers them.
-const COLUMN: f64 = 1024.0;
 
 /// Where a kart's body is on the ground: what [`body_dist2`] and [`bodies_touch`] need.
 /// The server also keeps these for where a kart was a moment ago.
@@ -73,6 +69,11 @@ pub fn body_dist2(k: Pose, x: f64, z: f64) -> f64 {
 /// Do two karts touch, counting their full length? `pad` is the extra room allowed.
 pub fn bodies_touch(a: Pose, b: Pose, pad: f64) -> bool {
     let reach = KART_RADIUS * 2.0 + pad;
+    // Too far apart whichever way they point: nearly every pair, and quick to tell.
+    let (dx, dz, far) = (a.x - b.x, a.z - b.z, reach + KART_REACH * 2.0 + 0.01);
+    if dx * dx + dz * dz > far * far {
+        return false;
+    }
     let r2 = reach * reach;
     for (k, o) in [(a, b), (b, a)] {
         let (fx, fz) = (js::sin(o.yaw) * KART_REACH, js::cos(o.yaw) * KART_REACH);
@@ -94,7 +95,10 @@ pub struct Surfaces {
     solids: Vec<Solid>,
     platforms: usize,
     /// For each square of the ground, the pieces a kart standing in it could touch.
-    grid: HashMap<i64, Vec<u32>>,
+    /// They lie in columns of `rows` squares, the first one at `corner`.
+    grid: Vec<Vec<u32>>,
+    corner: [f64; 2],
+    rows: usize,
 }
 
 impl Surfaces {
@@ -104,8 +108,14 @@ impl Surfaces {
         let mut solids = platforms;
         solids.extend(walls);
 
-        let mut grid: HashMap<i64, Vec<u32>> = HashMap::new();
         let r = KART_RADIUS + KART_REACH;
+        let (mut corner, mut end) = ([0.0_f64; 2], [0.0_f64; 2]);
+        for p in &solids {
+            corner = [corner[0].min(cell(p.x0 - r)), corner[1].min(cell(p.z0 - r))];
+            end = [end[0].max(cell(p.x1 + r)), end[1].max(cell(p.z1 + r))];
+        }
+        let rows = (end[1] - corner[1]) as usize + 1;
+        let mut grid = vec![Vec::new(); ((end[0] - corner[0]) as usize + 1) * rows];
         for (index, p) in solids.iter().enumerate() {
             let (i0, i1) = (cell(p.x0 - r), cell(p.x1 + r));
             let (j0, j1) = (cell(p.z0 - r), cell(p.z1 + r));
@@ -113,8 +123,7 @@ impl Surfaces {
             while i <= i1 {
                 let mut j = j0;
                 while j <= j1 {
-                    grid.entry((i * COLUMN + j) as i64)
-                        .or_default()
+                    grid[(i - corner[0]) as usize * rows + (j - corner[1]) as usize]
                         .push(index as u32);
                     j += 1.0;
                 }
@@ -125,6 +134,8 @@ impl Surfaces {
             solids,
             platforms: count,
             grid,
+            corner,
+            rows,
         }
     }
 
@@ -145,10 +156,10 @@ impl Surfaces {
 
     /// The pieces a kart at this point could touch, in the order the arena built them.
     fn near(&self, x: f64, z: f64) -> impl Iterator<Item = &Solid> + Clone {
-        let id = cell(x) * COLUMN + cell(z);
-        // A cast would turn "not a number" into square 0. There is nothing out there.
-        let found = if id.is_finite() {
-            self.grid.get(&(id as i64))
+        let (i, j) = (cell(x) - self.corner[0], cell(z) - self.corner[1]);
+        // Nothing is out there, and "not a number" is no square either.
+        let found = if i >= 0.0 && j >= 0.0 && j < self.rows as f64 {
+            self.grid.get(i as usize * self.rows + j as usize)
         } else {
             None
         };

@@ -526,11 +526,11 @@ impl Brain {
             None => Point::from(world.driver(errand.chase?)?.kart),
         };
         let direct = nav.travel(k, to);
-        let taken: Vec<Option<usize>> = (world.drivers())
-            .filter(|m| m.alive)
-            .filter_map(|m| scene.teammate_bot(&m))
-            .map(|mate| mate.loot)
-            .collect();
+        let taken = |i: usize| {
+            (world.drivers()).any(|m| {
+                m.alive && (scene.teammate_bot(&m)).is_some_and(|mate| mate.loot == Some(i))
+            })
+        };
         let keen = if self.job == Job::Defend { 1.6 } else { 1.0 };
         let preference = if self.play.is_some() {
             1.0
@@ -548,12 +548,13 @@ impl Brain {
         }
         let mut pick = None;
         for (i, b) in world.boxes().enumerate() {
-            if !b.active || taken.contains(&Some(i)) || gap(&b, &k) > 60.0 {
+            if !b.active || gap(&b, &k) > 60.0 {
                 continue;
             }
             let at = Point::from(&b);
             let extra = nav.travel(k, at) + nav.travel(at, to) - direct;
-            if extra < best {
+            // Asked last, because it takes a walk through the whole team.
+            if extra < best && !taken(i) {
                 (best, pick) = (extra, Some(i));
             }
         }

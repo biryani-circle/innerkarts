@@ -863,7 +863,6 @@ impl Lab<'_> {
 impl Lab<'_> {
     /// Install the trainer’s weights before the next team decision.
     pub fn set_bot_policy(&mut self, team: Team, policy: crate::bots::policy::Policy) {
-        assert!(!self.game.config.random);
         self.game.bots.set_policy(team, policy);
     }
 

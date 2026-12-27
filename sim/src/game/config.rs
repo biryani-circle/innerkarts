@@ -27,7 +27,7 @@ pub struct GameConfig {
     /// both teams or one per team). Whoever reads a name from outside turns one it does
     /// not know into [`Level::Normal`], as `BOT_LEVELS[name] || BOT_LEVELS.normal` does.
     pub bot_level: PerTeam<Level>,
-    /// Use the embedded CTF policy on Hard teams outside the Randomizer.
+    /// Use the embedded CTF policy on Hard teams.
     pub trained_bots: bool,
     /// The kinds of bots that may join. Empty means all of them (`botStyles`).
     pub bot_styles: Vec<BotKind>,

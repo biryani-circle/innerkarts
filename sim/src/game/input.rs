@@ -5,6 +5,8 @@
 //! intent only: a backlog cannot buy extra simulation time, and a gap is covered by
 //! repeating the last command for a short while.
 
+use std::collections::HashMap;
+
 use super::Game;
 use super::events::Event;
 use super::messages::{Drive, Fire, Inbound};
@@ -13,7 +15,6 @@ use crate::js;
 use crate::net::net;
 use crate::physics::{Input, Stood, collide_karts, ramming, step_kart};
 use crate::rules::rules;
-use crate::team::Team;
 
 /// A shot waits this long for the drive commands sent before it (`FIRE_WAIT_MS`).
 const FIRE_WAIT_MS: f64 = 250.0;
@@ -25,6 +26,12 @@ const GIVES_MAX: usize = 64;
 fn axis(v: f64) -> f64 {
     js::max(-1.0, js::min(1.0, v))
 }
+
+/// With more karts than this, bumps are looked for square by square.
+const CROWD: usize = 100;
+
+/// How wide such a square is.
+const BUMP_SQUARE: f64 = 8.0;
 
 impl Game {
     /// One message from the driver in `slot`: `onMessage`.
@@ -248,13 +255,39 @@ impl Game {
         let on_track = |p: &&Player| p.alive;
         let standing = |p: &Player| (Stood::from(&p.kart), p.team, ramming(&p.kart));
         stood.extend(self.players.iter().filter(on_track).map(standing));
+        // Only karts in the same square or the ones around it can touch. A square is several
+        // times as wide as a bump reaches, which leaves room for how far bumps move them.
+        // In a small game a list by square is not worth it.
+        let square = |at: &Stood| {
+            let of = |v: f64| (v / BUMP_SQUARE).floor() as i32;
+            (of(at.x), of(at.z))
+        };
+        let mut squares: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let crowded = stood.len() > CROWD;
+        if crowded {
+            for (i, (at, _, _)) in stood.iter().enumerate() {
+                squares.entry(square(at)).or_default().push(i);
+            }
+        }
+        let mut near: Vec<usize> = (0..stood.len()).collect();
         let karts = self.players.iter_mut().filter(|p| p.alive);
         for (i, p) in karts.enumerate() {
-            let (_, team, rams) = stood[i];
-            let bumps = |&(j, &(_, other, other_rams)): &(usize, &(Stood, Team, bool))| {
+            let (at, team, rams) = stood[i];
+            if crowded {
+                near.clear();
+                let (a, b) = square(&at);
+                for a in a - 1..=a + 1 {
+                    for b in b - 1..=b + 1 {
+                        near.extend(squares.get(&(a, b)).into_iter().flatten());
+                    }
+                }
+                near.sort_unstable();
+            }
+            let bumps = |&&j: &&usize| {
+                let (_, other, other_rams) = stood[j];
                 j != i && (team == other || !(rams || other_rams))
             };
-            let others = stood.iter().enumerate().filter(bumps).map(|(_, o)| o.0);
+            let others = near.iter().filter(bumps).map(|&j| stood[j].0);
             collide_karts(self.arena, &mut p.kart, others);
             let k = &p.kart;
             let place = &mut stood[i].0;

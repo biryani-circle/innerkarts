@@ -44,7 +44,7 @@ The browser saves your choices locally. Drivers and spectators receive a 48 × 4
 
 **Create a game with your own rules.** Choose **Create game** on the start screen, choose the weapons, set the number and kinds of bots, captures to win and an optional time limit, then share the invite link. **Lobs** fills the boxes with Cannonballs, Lob-Grenukes, Lob Sentries, Molotovs and Airstrikes, and **Melee** with Spiky-Go-Rounds, Invincibility, Sonic Slashes and Power Punches. **Randomizer** hands out every weapon with a different effect, see [Randomizer](#randomizer). With **Custom**, click a weapon to take it out or put it back. Teams stay as even as possible as people join. Everyone can pick the same side and play against the bots. The link expires ten minutes after the last person leaves, or when the server restarts.
 
-**Every game has the trained CTF teams.** They split routes, escort a carrier on opposite sides, and send one hunter straight after the thief while others try to get ahead. Guards rotate through firing positions. Watch for “Cover me!” when a bot is hurt, or “Rematch!” when it comes back for a rival. Randomizer keeps the classic Hard bots.
+**Every game has the trained CTF teams.** They split routes, escort a carrier on opposite sides, and send one hunter straight after the thief while others try to get ahead. Guards rotate through firing positions. Watch for “Cover me!” when a bot is hurt, or “Rematch!” when it comes back for a rival.
 
 The older bots are still in the code. `BOT_RL=0` brings back classic Hard, and `BOT_LEVEL=easy` or `BOT_LEVEL=normal` puts one of the two weaker levels in the quick match. [Train and benchmark the bots](docs/ctf-bots.md).
 

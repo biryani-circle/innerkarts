@@ -35,11 +35,12 @@ fn advance(game: &mut Game, ticks: u32) {
 }
 
 #[test]
-fn only_enabled_hard_teams_use_the_policy_and_randomizer_is_unchanged() {
+fn only_enabled_hard_teams_use_the_policy_in_the_randomizer_too() {
     for (level, random, enabled, active) in [
         (Level::Normal, false, true, false),
         (Level::Easy, false, true, false),
-        (Level::Hard, true, true, false),
+        (Level::Hard, true, true, true),
+        (Level::Hard, true, false, false),
         (Level::Hard, false, false, false),
         (Level::Hard, false, true, true),
     ] {

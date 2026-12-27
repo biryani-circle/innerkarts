@@ -198,6 +198,16 @@ pub struct Game {
     wire: Wire,
     steering: Vec<(usize, Input)>,
     stood: Vec<(Stood, Team, bool)>,
+    /// Whether a super user's dummy may be on the track. Checked once in each tick.
+    dummies: bool,
+}
+
+/// Where the player with this id is. They stand in the order they joined, so their ids only
+/// ever go up. With a thousand bots that all look each other up, a walk through the list
+/// would take longer than the match has.
+fn slot_of(players: &[Player], id: u32) -> Option<usize> {
+    debug_assert!(players.is_sorted_by_key(|p| p.id));
+    players.binary_search_by_key(&id, |p| p.id).ok()
 }
 
 impl Game {
@@ -246,8 +256,9 @@ impl Game {
             wire: Wire::with_capacity(4096),
             steering: Vec::new(),
             stood: Vec::new(),
+            dummies: false,
         };
-        if game.config.trained_bots && !game.config.random {
+        if game.config.trained_bots {
             for team in Team::ALL {
                 if game.config.bot_level[team] == crate::setup::Level::Hard {
                     game.bots
@@ -397,6 +408,7 @@ impl Game {
             self.events.clear();
             return;
         }
+        self.dummies = self.players.iter().any(|p| p.dummy.is_some());
         self.advance_phase(now);
         let playing = self.phase.live();
         if playing {
@@ -514,12 +526,12 @@ impl Game {
 
     /// Where a driver is in the order of joining.
     fn slot_of(&self, id: u32) -> Option<usize> {
-        self.players.iter().position(|p| p.id == id)
+        slot_of(&self.players, id)
     }
 
     /// The driver with this id: `players.get(id)`.
     fn player(&self, id: u32) -> Option<&Player> {
-        self.players.iter().find(|p| p.id == id)
+        self.slot_of(id).map(|slot| &self.players[slot])
     }
 
     /// Nothing is in the air or on the ground any more: `clearField`.

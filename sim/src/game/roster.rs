@@ -221,14 +221,23 @@ impl Game {
         if best_d < SPAWN_ROOM2 {
             let ground = &self.arena.surfaces;
             let level = |x: f64, z: f64, y: f64| ground.ground_at(x, z, y + 1.0) == y;
-            let taken = |x: f64, z: f64| {
-                self.players.iter().enumerate().any(|(other, o)| {
-                    let (dx, dz) = (o.kart.x - x, o.kart.z - z);
-                    o.alive && other != slot && dx * dx + dz * dz < SPAWN_ROOM2
-                })
-            };
             let mut near = f64::INFINITY;
             for s in spawns {
+                // Only who stands around this spot can be in the way there.
+                let reach = f64::from(GRID) * GRID_STEP + SPAWN_ROOM2;
+                let around: Vec<[f64; 2]> = (self.players.iter().enumerate())
+                    .filter(|&(other, o)| {
+                        let (dx, dz) = (o.kart.x - s.x, o.kart.z - s.z);
+                        o.alive && other != slot && dx.abs() < reach && dz.abs() < reach
+                    })
+                    .map(|(_, o)| [o.kart.x, o.kart.z])
+                    .collect();
+                let taken = |x: f64, z: f64| {
+                    around.iter().any(|&[ox, oz]| {
+                        let (dx, dz) = (ox - x, oz - z);
+                        dx * dx + dz * dz < SPAWN_ROOM2
+                    })
+                };
                 for i in -GRID..=GRID {
                     for j in -GRID..=GRID {
                         let (x, z) = (
@@ -236,7 +245,7 @@ impl Game {
                             s.z + f64::from(j) * GRID_STEP,
                         );
                         let far = f64::from(i * i + j * j);
-                        if far >= near || ground.blocked(x, z, s.y, Some(s.yaw)) || taken(x, z) {
+                        if far >= near || taken(x, z) || ground.blocked(x, z, s.y, Some(s.yaw)) {
                             continue;
                         }
                         let flat = [(0.0, 0.0), (2.5, 0.0), (-2.5, 0.0), (0.0, 2.5), (0.0, -2.5)]
@@ -348,6 +357,7 @@ impl Game {
         let mut e = Player::new(id, kind.name().to_owned(), team.other(), look);
         e.bot = Some(Bot::default());
         e.dummy = Some(Dummy { owner, kind, yaw });
+        self.dummies = true;
         self.players.push(e);
         self.send_looks(None, Some(id));
         let at = self.players.len() - 1;
